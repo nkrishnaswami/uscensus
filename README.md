@@ -3,7 +3,7 @@
 
 This module fetches metadata for the Census Data API to make it easier to find relevant data sets and variables to query, and returns data as a Pandas dataframe.
 
-See the example notebook for basic usage.
+See the example notebook, [Data API example.ipynb](Data%20API%20example.ipynb), for usage.
 
 # Installation
 The package is available on PyPi, so you can install the latest version using `pip`:
@@ -15,21 +15,18 @@ pip install uscensus
 You will need an API key to invoke the census APIs.  You can request one here:  
   http://api.census.gov/data/key_signup.html
 
-In the example notebook, I read an API key from a config file, viz. `~/.census` using `RawConfigParser`.
+The example notebook reads an API key from a config file, `~/.census`, using `ConfigParser`.
 
 # Census APIs
 The official Census API documention is at
   https://www.census.gov/developers/
 
-## Census Data APIs
-The Census Data APIs are the first set of interfaces to which this package provides access. These cover the decennial census, American Community Survey, and other data sets for a variety of vintages.
+## Census Data API
+The Census Data API is the first set of interfaces to which this package provides access. It covers the decennial census, American Community Survey, and other data sets for a variety of vintages.
 
-This package uses the (Census Data API Discovery Interface)[https://api.census.gov/data.json] to identify the currently available
-data sets, and caches the data in a database (eg `sqlite3` db).  The
-discovery interface is an instance of the (US Open Project Data Common
-Core Metadata Schema)[https://project-open-data.cio.gov/schema/].
+This package reads the Census Data API's [dataset catalog](https://api.census.gov/data.json) to identify the currently available data sets, fetches each data set's metadata (variables, groups, geographies) as it is needed, and caches responses in a database (e.g. SQLite). The catalog follows the [Project Open Data metadata schema](https://project-open-data.cio.gov/v1.1/schema/).
 
-For detailed documentation, see the (Census Data API User Guide [pdf])[https://www.census.gov/content/dam/Census/data/developers/api-user-guide/api-guide.pdf]
+For detailed documentation, see the [Census Data API User Guide (PDF)](https://www.census.gov/content/dam/Census/data/developers/api-user-guide/api-guide.pdf).
 
 ## Geocoder REST services
 The Census Bureau offers REST Services for geocoding addresses to
