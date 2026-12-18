@@ -130,6 +130,15 @@ class Persister(ABC):
     def persistFinal(self) -> pd.DataFrame:
         """Finalize persisted data and return as a dataframe."""
 
+    def close(self) -> None:
+        """Release any resources held by the Persister."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.close()
+
 
 class FilePersister(Persister):
     """Saves progress to files."""
@@ -144,24 +153,26 @@ class FilePersister(Persister):
         """Arguments:
         ---------
           * tempOut: filename template with one positional parameter
-                for temporary files.
+                for temporary files.  `prepare` deletes existing files
+                matching the template, so they are not merged into the
+                final output.
           * finalOut: filename for final CSV output.
         """
         self.temp = tempOut
         self.final = finalOut
         self.idx = 0
-        try:
-            os.makedirs(os.path.dirname(self.temp))
-        except FileExistsError:
-            pass
-        try:
-            os.makedirs(os.path.dirname(self.final))
-        except FileExistsError:
-            pass
+        for path in (self.temp, self.final):
+            if directory := os.path.dirname(path):
+                os.makedirs(directory, exist_ok=True)
 
     def prepare(self, cols: list[str], dtypes: Mapping[str, type[str]]) -> None:
         self.cols = cols
         self.dtypes = dtypes
+        # Remove chunks left by an earlier run, which persistFinal
+        # would otherwise merge into this run's output.
+        for stale in glob.glob(self.temp.format('*')):
+            os.remove(stale)
+        self.idx = 0
 
     def persistTemp(self, rows: Iterable[Mapping[str, Any]]) -> None:
         with open(self.temp.format(f'{self.idx:04}'), 'w') as f:
@@ -223,23 +234,34 @@ class SqlAlchemyPersister(Persister):
             md.create_all(bind=conn)
 
     def persistTemp(self, rows: Iterable[Mapping[str, Any]]) -> None:
-        if self.table is None:
-            raise ValueError('table is None')
+        if self.table is None or self.cols is None:
+            raise ValueError('prepare() has not been called')
+        # Keep only the table's columns (csv.DictReader puts any extra
+        # fields under a None key).
+        cols = self.cols
+        values = [{col: row.get(col) for col in cols} for row in rows]
+        if not values:
+            return
         with self.engine.begin() as conn:
-            conn.execute(self.table.insert(), *list(rows))
+            # SQLAlchemy 2 takes the rows as a single list ("executemany").
+            conn.execute(self.table.insert(), values)
 
     def persistFinal(self) -> pd.DataFrame:
+        """Return the persisted rows.  Every column is stored as a
+        string, matching the string `dtypes`.
+        """
         if self.table is None:
-            raise ValueError('table is None')
-        ret = pd.read_sql(
+            raise ValueError('prepare() has not been called')
+        return pd.read_sql(
             self.table.select(),
             self.engine,
         )
-        if self.dtypes is None:
-            raise ValueError('dtypes is None')
-        for col, dtype in self.dtypes.items():
-            ret.dtypes[col] = dtype
-        return ret
+
+    def close(self) -> None:
+        """Dispose of the database engine and its connections.  An
+        in-memory database (e.g. "sqlite://") is discarded.
+        """
+        self.engine.dispose()
 
 
 class CensusBulkGeocoder:
@@ -312,11 +334,25 @@ class CensusBulkGeocoder:
         Returns: DataFrame with geocoding output with rows keyed by
         the input key.
 
+        Raises:
+        ------
+          httpx.HTTPStatusError: a chunk still failed after `retries`
+                retries.
+
         """
-        client = client or httpx.AsyncClient(
-            limits=httpx.Limits(max_connections=self.concurrency))
-        reqiter = self._generate_requests(rows, client)
-        reqs = list(reqiter)
+        if client is not None:
+            return await self._geocode_rows(rows, retries=retries, client=client)
+        # Close the client we create; a caller's client is theirs to close.
+        async with httpx.AsyncClient(
+                limits=httpx.Limits(max_connections=self.concurrency)) as owned:
+            return await self._geocode_rows(rows, retries=retries, client=owned)
+
+    async def _geocode_rows(self,
+                            rows: Iterable[Iterable[Any]],
+                            *,
+                            retries: int,
+                            client: httpx.AsyncClient) -> pd.DataFrame:
+        reqs = list(self._generate_requests(rows, client))
         req_to_chunkno = {req: chunkno for chunkno, req in enumerate(reqs)}
 
         async def handleResp(idx: int,
@@ -335,18 +371,23 @@ class CensusBulkGeocoder:
                 _logger.warning(f'Failed req {idx+1}/{len(reqs)} for ' +
                                 f'chunk {chunkno}: ' +
                                 f'status_code={r.status_code}')
-                if retry < retries:
-                    _logger.info(f'Retrying... {retry + 1} of {retries}')
-                    await asyncio.sleep(3**retry)
-                    await handleResp(idx,
-                                     await client.send(r.request),
-                                     retry=retry + 1)
+                if retry >= retries:
+                    # Don't silently return results missing this chunk.
+                    r.raise_for_status()
+                    raise httpx.HTTPStatusError(
+                        f'Unexpected status {r.status_code} for chunk {chunkno}',
+                        request=r.request, response=r)
+                _logger.info(f'Retrying... {retry + 1} of {retries}')
+                await asyncio.sleep(3**retry)
+                await handleResp(idx,
+                                 await client.send(r.request),
+                                 retry=retry + 1)
 
         _logger.debug(f'Processing {len(reqs)} requests')
         for idx, resp in enumerate(asyncio.as_completed(
                 [client.send(req) for req in reqs])):
             await handleResp(idx, await resp)
-        _logger.debug(f'Processed {idx+1} responses')
+        _logger.debug(f'Processed {len(reqs)} responses')
 
         return self.persister.persistFinal()
 

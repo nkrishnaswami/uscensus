@@ -4,10 +4,13 @@ import logging
 import os
 import os.path
 
+import httpx
 import pandas as pd
 import pytest
 
+from uscensus.geocode import bulk
 from uscensus.geocode.bulk import (
+    CENSUS_GEO_COLNAMES,
     CensusBulkGeocoder,
     FilePersister,
     SqlAlchemyPersister,
@@ -17,8 +20,15 @@ from uscensus.geocode.bulk import (
 _logger = logging.getLogger(__name__)
 
 
-def test_FilePersister():
-    pers = FilePersister('test/tmp/tmp-{}.csv', 'test/final.csv')
+@pytest.fixture
+def sqla_persister():
+    with SqlAlchemyPersister('sqlite://', 'test') as pers:
+        yield pers
+
+
+def test_FilePersister(tmp_path):
+    pers = FilePersister(str(tmp_path / 'tmp' / 'tmp-{}.csv'),
+                         str(tmp_path / 'final.csv'))
     cols = ['col1', 'col2']
     rows1 = [{'col1': 11, 'col2': 12}]
     rows2 = [{'col1': 21, 'col2': 22}]
@@ -42,8 +52,8 @@ def test_FilePersister():
     assert df.iloc[1].to_numpy().tolist() == ['21', '22']
 
 
-def test_SqlAlchemyPersister():
-    pers = SqlAlchemyPersister('sqlite://', 'test')
+def test_SqlAlchemyPersister(sqla_persister):
+    pers = sqla_persister
     cols = ['col1', 'col2']
     rows1 = [{'col1': 11, 'col2': 12}]
     rows2 = [{'col1': 21, 'col2': 22}]
@@ -57,8 +67,8 @@ def test_SqlAlchemyPersister():
     assert df.iloc[1].to_numpy().tolist() == ['21', '22']
 
 
-def test_CensusBulkGeocoder_df():
-    pers = SqlAlchemyPersister('sqlite://', 'test')
+def test_CensusBulkGeocoder_df(sqla_persister):
+    pers = sqla_persister
     cgc = CensusBulkGeocoder(pers)
     df = pd.DataFrame(
         [['WH000', '1600 Pennsylvania Ave NW',
@@ -82,8 +92,8 @@ def test_CensusBulkGeocoder_df():
     assert row['Geo.Block'] == '1034'
 
 
-def test_CensusBulkGeocoder_rows():
-    pers = SqlAlchemyPersister('sqlite://', 'test')
+def test_CensusBulkGeocoder_rows(sqla_persister):
+    pers = sqla_persister
     cgc = CensusBulkGeocoder(pers)
     out = cgc.geocode_rows([
         ['WH000', '1600 Pennsylvania Ave NW',
@@ -105,8 +115,8 @@ def test_CensusBulkGeocoder_rows():
     assert row['Geo.Block'] == '1034'
 
 
-def test_CensusBulkGeocoder_cols():
-    pers = SqlAlchemyPersister('sqlite://', 'test')
+def test_CensusBulkGeocoder_cols(sqla_persister):
+    pers = sqla_persister
     cgc = CensusBulkGeocoder(pers)
     out = cgc.geocode_cols(['WH000'], ['1600 Pennsylvania Ave NW'],
                            ['Washington'], ['DC'], ['20500'])
@@ -129,3 +139,184 @@ def test_CensusBulkGeocoder_cols():
     pt = gout.loc['WH000'].geometry
     assert pytest.approx(-77.035, 0.0005) == pt.x
     assert pytest.approx(38.899, 0.0005) == pt.y
+
+
+# ---------------------------------------------------------------------------
+# Offline tests against a mock geocoding service
+# ---------------------------------------------------------------------------
+
+ADDRESSES = [
+    [f'K{i}', f'{i} Main St', 'Springfield', 'IL', '62701'] for i in range(5)
+]
+
+
+def _uploaded_rows(request: httpx.Request) -> list[list[str]]:
+    """The address rows in a batch request's multipart upload."""
+    body = request.read().decode()
+    part = body.split('filename="Addresses.csv"', 1)[1]
+    content = part.split('\r\n\r\n', 1)[1].rsplit('\r\n--', 1)[0]
+    return list(csv.reader(content.splitlines()))
+
+
+def _geocoded(rows: list[list[str]]) -> str:
+    """A geocoder response: matches, except keys ending in 4."""
+    out = []
+    for key, street, city, state, zip5 in rows:
+        address = f'{street}, {city}, {state}, {zip5}'
+        if key.endswith('4'):
+            out.append([key, address, 'No_Match'])
+        else:
+            out.append([key, address, 'Match', 'Exact', address.upper(),
+                        '-89.65,39.78', '12345', 'L', '17', '167',
+                        '000100', '1001'])
+    buf = csv.StringIO()
+    csv.writer(buf, quoting=csv.QUOTE_ALL).writerows(out)
+    return buf.getvalue()
+
+
+class MockGeocoder:
+    """Mock batch geocoder; `failures` responses get a 503 first."""
+
+    def __init__(self, failures: int = 0) -> None:
+        self.failures = failures
+        self.requests: list[list[list[str]]] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if self.failures:
+            self.failures -= 1
+            return httpx.Response(503, text='busy')
+        rows = _uploaded_rows(request)
+        self.requests.append(rows)
+        return httpx.Response(200, text=_geocoded(rows))
+
+
+@pytest.fixture(params=['sqlalchemy', 'file'])
+def persister(request, tmp_path):
+    if request.param == 'sqlalchemy':
+        pers = SqlAlchemyPersister('sqlite://', 'geocoded')
+    else:
+        pers = FilePersister(str(tmp_path / 'parts' / 'part-{}.csv'),
+                             str(tmp_path / 'final.csv'))
+    with pers:
+        yield pers
+
+
+@pytest.fixture
+def no_sleep(monkeypatch):
+    async def sleep(seconds):
+        pass
+    monkeypatch.setattr(bulk.asyncio, 'sleep', sleep)
+
+
+def _check_results(out: pd.DataFrame) -> None:
+    out = out.set_index('Key').sort_index()
+    assert list(out.index) == [row[0] for row in ADDRESSES]
+    assert list(out['Match']) == ['Match'] * 4 + ['No_Match']
+    assert out.loc['K0', 'Geo.Tract'] == '000100'
+    assert out.loc['K1', 'Geo.FIPS.County'] == '167'
+    assert pd.isna(out.loc['K4', 'Geo.Tract'])
+
+
+@pytest.mark.asyncio
+async def test_geocode_multiple_chunks(persister):
+    service = MockGeocoder()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(service)) as client:
+        out = await CensusBulkGeocoder(persister, chunksize=2).async_geocode_rows(
+            ADDRESSES, client=client)
+    assert sorted(len(rows) for rows in service.requests) == [1, 2, 2]
+    _check_results(out)
+
+
+def test_geocode_multiple_chunks_sync(persister, monkeypatch):
+    service = MockGeocoder()
+    clients = []
+
+    class Client(httpx.AsyncClient):
+        def __init__(self, **kwargs):
+            super().__init__(transport=httpx.MockTransport(service), **kwargs)
+            clients.append(self)
+
+    monkeypatch.setattr(bulk.httpx, 'AsyncClient', Client)
+    out = CensusBulkGeocoder(persister, chunksize=2).geocode_rows(ADDRESSES)
+    _check_results(out)
+    # The geocoder closes the client it created.
+    assert len(clients) == 1
+    assert clients[0].is_closed
+
+
+@pytest.mark.asyncio
+async def test_geocode_leaves_caller_client_open():
+    async with httpx.AsyncClient(
+            transport=httpx.MockTransport(MockGeocoder())) as client:
+        with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
+            await CensusBulkGeocoder(pers).async_geocode_rows(
+                ADDRESSES[:1], client=client)
+        assert not client.is_closed
+
+
+@pytest.mark.asyncio
+async def test_geocode_empty_input(persister):
+    async with httpx.AsyncClient(
+            transport=httpx.MockTransport(MockGeocoder())) as client:
+        out = await CensusBulkGeocoder(persister).async_geocode_rows(
+            [], client=client)
+    assert out.empty
+    assert list(out.columns) == CENSUS_GEO_COLNAMES
+
+
+@pytest.mark.asyncio
+async def test_geocode_retries_failed_chunk(no_sleep):
+    service = MockGeocoder(failures=2)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(service)) as client:
+        with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
+            out = await CensusBulkGeocoder(pers).async_geocode_rows(
+                ADDRESSES, client=client)
+    # The retried request still carries its upload.
+    assert [len(rows) for rows in service.requests] == [5]
+    _check_results(out)
+
+
+@pytest.mark.asyncio
+async def test_geocode_raises_after_retries(no_sleep):
+    service = MockGeocoder(failures=10)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(service)) as client:
+        with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
+            with pytest.raises(httpx.HTTPStatusError):
+                await CensusBulkGeocoder(pers).async_geocode_rows(
+                    ADDRESSES, client=client, retries=2)
+    assert service.failures == 7  # the first try plus two retries
+
+
+def test_SqlAlchemyPersister_rows_and_extra_fields():
+    with SqlAlchemyPersister('sqlite://', 'test') as pers:
+        pers.prepare(['a', 'b'], {'a': str, 'b': str})
+        pers.persistTemp([])
+        pers.persistTemp([{'a': '1', 'b': '2'}, {'a': '3', 'b': '4'},
+                          {'a': '5', 'b': '6', None: ['extra']}])
+        pers.persistTemp([{'a': '7'}])
+        df = pers.persistFinal()
+    assert df['a'].tolist() == ['1', '3', '5', '7']
+    assert df['b'].iloc[:3].tolist() == ['2', '4', '6']
+    assert pd.isna(df['b'].iloc[3])
+
+
+def test_FilePersister_ignores_stale_parts(tmp_path):
+    template = str(tmp_path / 'parts' / 'part-{}.csv')
+    first = FilePersister(template, str(tmp_path / 'first.csv'))
+    first.prepare(['a'], {'a': str})
+    for value in ('old1', 'old2', 'old3'):
+        first.persistTemp([{'a': value}])
+    first.persistFinal()
+
+    second = FilePersister(template, str(tmp_path / 'second.csv'))
+    second.prepare(['a'], {'a': str})
+    second.persistTemp([{'a': 'new'}])
+    assert second.persistFinal()['a'].tolist() == ['new']
+
+
+def test_FilePersister_paths_without_directory(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    pers = FilePersister('part-{}.csv', 'final.csv')
+    pers.prepare(['a'], {'a': str})
+    pers.persistTemp([{'a': 'x'}])
+    assert pers.persistFinal()['a'].tolist() == ['x']
