@@ -2,7 +2,6 @@ language: python
 python:
         - "3.8"
 sudo: false
-services: mongodb
 dist: buster
 pre-install:
         - pip install virtualenv

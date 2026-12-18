@@ -23,12 +23,10 @@ setup(
         'httpx>=0.17.0',
         'httpx_caching',
         'pandas',
-        'pymongo',
         'pytest',
         'pytest-asyncio',
         'shapely',
         'sqlalchemy[asyncio]',
-        'whoosh',
     ],
 
     author="Natarajan Krishnaswami",
