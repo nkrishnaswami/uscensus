@@ -16,6 +16,10 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Discovery interface.
 - `uscensus.tiger.tiger_api.get_tigerweb_catalog()` and the `arcgis` extra,
   replaced by `uscensus.tiger` below.
+- `setup.py` and `setup.cfg`; the package builds from `pyproject.toml` (with
+  uv's build backend).
+- `GetCountyShapes.ipynb`, which fetched county shapes from a 2015 TIGERweb
+  layer by hand; use `uscensus.tiger.get_boundaries`.
 - `uscensus.util.textindex` (`TextIndex`, `AsyncTextIndex`, `SqliteFts5Index`),
   which only the Discovery interface used. Use the search methods below.
 

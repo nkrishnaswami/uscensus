@@ -1,0 +1,83 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+`uscensus` wraps Census Bureau web services: the Census Data API (`uscensus.data`),
+TIGERweb boundaries and cartographic boundary files (`uscensus.tiger`), and the bulk
+geocoder (`uscensus.geocode`). Results come back as pandas DataFrames or GeoDataFrames.
+Call it the "Census Data API", its proper name, rather than "the data API".
+
+## Commands
+
+The project uses uv; the dev tools are in the default dependency group.
+
+```bash
+uv sync                                   # install, including dev tools
+uv run pytest                             # offline tests (network tests are deselected)
+uv run pytest -m network                  # only the tests that call live Census services
+uv run pytest -m ""                       # everything
+uv run pytest test/data/test_search.py::test_dataset_search_ranks_and_filters
+uv run ruff check .
+uv run mypy uscensus
+uv build
+```
+
+- **Lockfile:** CI runs `uv sync --locked` on Python 3.11–3.14, so after changing dependencies run `uv lock` and commit `uv.lock`.
+- **CI:** `.github/workflows/ci.yml` runs ruff, mypy and the offline tests. The pre-commit hooks run ruff and mypy.
+- **Packaging:** `pyproject.toml`, with the uv build backend.
+
+## Tests
+
+- **Network marker:** mark every test that reaches a live service `@pytest.mark.network`. `--strict-markers` is on, and the offline suite has to pass with no network. Right now that's `test/tiger/test_states.py` (boundary downloads) and the three live tests in `test/geocode/test_bulk.py`.
+- **No network in unit tests:** use `httpx.MockTransport` or a fake service class, as in `FakeTigerWeb` (`test/tiger/test_tigerweb.py`) and `MockGeocoder` (`test/geocode/test_bulk.py`). Use separate sync and async transports: one object that implements both makes the caching client treat it as async.
+- **Sample data:** `test/sample_data/` holds real API documents (catalog `data.json`, ACS `variables.json`/`groups.json`, geography, microdata). `test/conftest.py` serves them through mock-transport clients (e.g. `httpx_client_full_sync` and `httpx_client_full_async`).
+- **pytest-asyncio:** it runs in strict mode, so async tests need `@pytest.mark.asyncio`.
+- **No stray files:** tests mustn't write into the working tree. Use `tmp_path` or in-memory SQLite (`sqlite://`). `test_states.py` caches downloads in `testing.db`, which is gitignored.
+
+## Architecture
+
+**HTTP and caching (`uscensus/util/webcache.py`):**
+- `make_client(cache=..., key=..., sync=...)` builds an httpx client with httpx-caching on a datastore from `uscensus.util.datastores`: SQLAlchemy (sync or async) or a no-op store.
+- All requests go through `fetch` and `afetch`. These retry, and raise `httpx.HTTPStatusError` with the server's explanation from the response body, leaving the key out of messages and logs.
+- The API key is sent only to `api.census.gov`; `_build_request` strips it for other hosts.
+- The sync and async paths share helpers (`_prepare`, `_attempts`, `_outcome`). Keep them paired rather than duplicating the logic.
+
+**Census Data API (`uscensus/data/`):**
+- **`model.py`:** pydantic v2 models of the API's JSON documents (`USCensusBaseModel`).
+- **`wrappers.py`:** wraps the models (`_ModelDelegate`) and fetches linked documents lazily. `Catalog` → `Dataset` → variables, groups, geography, tags, examples. Each linked document is a pair: a `cached_property` (e.g. `variables`) and an `async_cached_property` (`avariables`).
+  - With an `AsyncClient`, call `await dataset.aload()` first. That fills the sync caches, so the sync-only consumers (query builders, filters, search) then work. Without it they raise a `CensusError` saying the document hasn't been loaded.
+- **`query.py`:** builds and checks queries.
+  - `QueryBuilder` (aggregate data) and `TabulationQueryBuilder` (microdata tabulation and recodes) check fields, groups and `for`/`in` geographies against the dataset's metadata before fetching. `query()` and `aquery()` share `_prepare_fetch_args`.
+  - The geography columns are recorded in `df.attrs['geography']`.
+- **`specialvalues.py`:** special values that differ by program (ACS and decennial; e.g. ACS `-666666666`). They become NaN unless `special_values_as_na=False`.
+- **`search.py`:** ranked full-text search: `Catalog.search`, `Dataset.search_groups`, `Dataset.search_variables`, `search_variables_across`.
+  - It builds in-memory SQLite FTS5 indexes (porter stemming, BM25) lazily, the first time each is searched.
+  - Ranking depends on tuned constants, each explained in a comment: program-name expansion, `DESCRIPTION_WEIGHT`, `DEPTH_PENALTY`, group and variable priors, group-rank weighting. Re-check results against live data after changing them.
+- **`filters.py`:** `filter_datasets` (exact filters on the catalog and metadata).
+
+**TIGER (`uscensus/tiger/`):**
+- **`tigerweb.py`:** calls the TIGERweb ArcGIS REST services directly, with no arcgis dependency.
+  - Request logic is written as generators that yield `(url, params)` and receive the parsed response. `_run` drives them with a sync client and `_arun` with an async client, so the logic exists once.
+  - It handles paging (`resultOffset`/`exceededTransferLimit`), shrinking the page on empty or oversized responses, and ArcGIS errors returned with status 200 (`TigerWebError`).
+  - `geoid()` builds GEOIDs from Census Data API geography columns, for joins.
+- **`states.py`:** downloads cartographic boundary files (GENZ geodatabases on www2.census.gov) for states and counties, with state lookup by FIPS, USPS code, name or GNIS ID.
+
+**Geocoder (`uscensus/geocode/bulk.py`):**
+- `CensusBulkGeocoder` chunks addresses and posts the chunks concurrently.
+- It retries error responses and transport errors, and saves each chunk's results through a `Persister` (`FilePersister` or `SqlAlchemyPersister`).
+- The service is slow (about 10–20s per 1,000 addresses), hence `DEFAULT_TIMEOUT`'s long read timeout.
+- The sync methods are generated from the `async_` methods by `_sync_variant`.
+
+## Conventions
+
+These match the existing code:
+- **Quotes:** single quotes for strings, double for docstrings (enforced by ruff).
+- **Type-only imports:** under `if TYPE_CHECKING:`, with `from __future__ import annotations`.
+- **Multi-line signatures:** one parameter per line, with the closing `) -> T:` dedented.
+- **Constants:** a comment above each explaining its value.
+- **Module sections:** separated by `# ----` banner comments.
+- **Internal helpers:** plain classes (e.g. `_ValueDomain`), not dataclasses. Reuse shared constants (e.g. `query._GEOGRAPHY_VARIABLES`) rather than redefining them.
+- **Sync and async APIs:** every public operation has both forms (`foo`/`afoo`, `query`/`aquery`, `variables`/`avariables`), sharing one implementation.
+- **Changelog:** record user-visible changes in `CHANGELOG.md` under the unreleased version.
+- **Example notebook:** `Data API example.ipynb` is executed against the live API before committing. Make sure no API key ends up in its outputs.
+- **Default branch:** `main`.
