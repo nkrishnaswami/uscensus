@@ -93,8 +93,8 @@ instead.
 ## TODOs
 * generate API documentation
 * wrap the geocoder's single-address queries
-* mark the tests that need network access (the boundary download tests), so
-  the suite can run offline
+* mark the tests that need network access (the boundary downloads and the
+  live geocoder tests), so the suite can run offline
 
 ## License
 Licensed under the [Apache License, Version 2.0](LICENSE.txt).
