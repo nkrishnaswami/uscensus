@@ -1093,3 +1093,10 @@ async def test_fields_overlapping_group_rejected_async(httpx_client_full_async):
     # error rather than "not loaded".
     with pytest.raises(ValueError, match='also in group B17015'):
         await qb.aquery()
+
+
+def test_query_records_geography_columns(httpx_client_full_sync, monkeypatch):
+    ds = _state_query_dataset(httpx_client_full_sync, n_vars=1)
+    monkeypatch.setattr(query, 'fetch', _fake_fetch({'36': {'V000': '1'}}, []))
+    df = query.QueryBuilder(ds).set_fields('V000').set_geo_for('state', '*').query()
+    assert df.attrs['geography'] == ['state']

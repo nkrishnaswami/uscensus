@@ -26,15 +26,12 @@ dependencies = [
     "async-cache~=2.0",
 ]
 
-[project.optional-dependencies]
-arcgis = ["arcgis"]
-
 [tool.ruff]
 target-version = "py311"
 
 [tool.mypy]
 [[tool.mypy.overrides]]
-module = ["async_property.*", "cache.*", "arcgis.*"]
+module = ["async_property.*", "cache.*"]
 ignore_missing_imports = true
 
 [dependency-groups]

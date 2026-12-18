@@ -19,6 +19,23 @@ def _redacted_url(url: httpx.URL) -> httpx.URL:
     return url.copy_remove_param('key') if 'key' in url.params else url
 
 
+# The host the API key (a client default param) is meant for.
+API_HOST = 'api.census.gov'
+
+
+def _build_request(session: httpx.Client | httpx.AsyncClient, url: str,
+                   **kwargs) -> httpx.Request:
+    """Build a GET request.  build_request (unlike constructing
+    httpx.Request directly) merges in the client's default params,
+    such as the Census Data API key; drop the key for other hosts
+    (e.g. TIGERweb or www2.census.gov), which don't need it.
+    """
+    req = session.build_request('GET', url, **kwargs)
+    if req.url.host != API_HOST and 'key' in req.url.params:
+        req.url = req.url.copy_remove_param('key')
+    return req
+
+
 def _is_retryable(r: httpx.Response) -> bool:
     """Server errors and rate limiting may be transient; other client
     errors (bad variables, geographies, etc.) will not succeed on retry.
@@ -129,9 +146,7 @@ async def afetch(
     if not isinstance(session._transport, AsyncCachingTransport):  # noqa: SLF001
         raise CensusError('Caching not enabled in httpx client')
 
-    # build_request (unlike constructing httpx.Request directly) merges in
-    # the client's default params, such as the API key.
-    req = session.build_request('GET', url, **kwargs)
+    req = _build_request(session, url, **kwargs)
     # Requests fail transiently sometimes. We retry with backoff to
     # handle this.
     for retry in range(retries):
@@ -166,9 +181,7 @@ def fetch(
     if not isinstance(session._transport, SyncCachingTransport):  # noqa: SLF001
         raise CensusError('Caching not enabled in httpx client')
 
-    # build_request (unlike constructing httpx.Request directly) merges in
-    # the client's default params, such as the API key.
-    req = session.build_request('GET', url, **kwargs)
+    req = _build_request(session, url, **kwargs)
     # Requests fail transiently sometimes. We retry with backoff to
     # handle this.
     for retry in range(retries):

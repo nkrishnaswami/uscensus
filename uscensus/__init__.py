@@ -21,6 +21,9 @@ pandas DataFrames.
 The fields in the dataset catalog are described at
 https://project-open-data.cio.gov/v1.1/schema/ .
 
+Geography boundaries from TIGERweb are in `uscensus.tiger`, with
+`geoid` to join them to Census Data API results.
+
 Heavy use of the Census Data API requires a key, which you can request
 at https://www.census.gov/developers/ .
 

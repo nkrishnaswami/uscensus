@@ -14,8 +14,21 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The Whoosh and MongoDB text indexes, and the `whoosh` and `pymongo` extras.
 - The `Census-example` and `Census-async-example` notebooks, which used the
   Discovery interface.
+- `uscensus.tiger.tiger_api.get_tigerweb_catalog()` and the `arcgis` extra,
+  replaced by `uscensus.tiger` below.
 
 ### Added
+- `uscensus.tiger`: TIGERweb boundaries as GeoDataFrames, queried directly
+  through the package's caching clients (sync and async), without `arcgis`.
+  `list_layers` and `find_layer` find a geography's layer by name and vintage
+  (full resolution, or generalized at 500K/5M/20M); `query_features` filters by
+  state, county, SQL `where`, point or bounding box, pages automatically and
+  retries smaller pages when a response is too large, and can simplify
+  geometry; `get_boundaries` returns boundaries indexed by GEOID.
+- `uscensus.tiger.geoid()` computes TIGERweb GEOIDs for Census Data API
+  results (from `GEO_ID`/`ucgid` or the geography columns), and query results
+  record their geography columns in `DataFrame.attrs['geography']`, so data
+  joins to boundaries in one line.
 - `Dataset.aload()` loads a dataset's metadata with an async client, so the
   query builders, filters and `aquery()` work with an `httpx.AsyncClient`.
 - `QueryBuilder` splits field lists longer than the API's 50-variable limit
@@ -53,6 +66,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   would return them twice.
 - Every result column matching a known variable is typed, not only requested
   fields; annotation (`EA`/`MA`) columns stay strings.
+- The client's API key is sent only to `api.census.gov`, not to TIGERweb,
+  `www2.census.gov` or other hosts.
 - HTTP errors raise at once for 4xx responses (only 5xx and 429 are retried),
   and their messages include the server's error text without the API key.
 - The bulk geocoder raises `httpx.HTTPStatusError` when a chunk still fails
@@ -62,6 +77,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   required.
 
 ### Fixed
+- `get_state_boundaries`, `get_county_boundaries` and the code lookups failed
+  for any vintage but 2021: the download URL hard-coded the 2021 folder.
 - The API key given to `make_client` was never sent with requests.
 - The incremental API could not parse the current catalog format, so no
   catalog loaded.

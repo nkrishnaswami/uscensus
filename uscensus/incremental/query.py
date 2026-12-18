@@ -447,9 +447,9 @@ class QueryBuilderBase(ABC):
         return the results as a pandas DataFrame.
 
         """
-        return self._combine([
+        return self._with_geography(self._combine([
             self._response_dataframe(fetch(**args), args['params'])
-            for args in self._prepare_fetch_args()])
+            for args in self._prepare_fetch_args()]))
 
     async def aquery(self) -> pd.DataFrame:
         """Issue the query represented by the `QueryBuilderBase` and
@@ -464,9 +464,22 @@ class QueryBuilderBase(ABC):
         args_list = self._prepare_fetch_args()
         responses = await asyncio.gather(
             *(afetch(**args) for args in args_list))
-        return self._combine([
+        return self._with_geography(self._combine([
             self._response_dataframe(resp, args['params'])
-            for resp, args in zip(responses, args_list, strict=True)])
+            for resp, args in zip(responses, args_list, strict=True)]))
+
+    def _with_geography(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Record the geography code columns (e.g. state, county,
+        tract), in order, in `df.attrs['geography']`, for
+        `uscensus.tiger.geoid`.
+        """
+        names = set(self.dataset.geography.levels)
+        for levels in self.dataset.geography.levels.values():
+            for level in levels:
+                names.update(level.requires)
+        df.attrs['geography'] = [column for column in df.columns
+                                 if column in names]
+        return df
 
 
 class QueryBuilder(QueryBuilderBase):
