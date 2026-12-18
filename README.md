@@ -1,5 +1,5 @@
 # Census API helpers
-[![Build Status](https://travis-ci.org/nkrishnaswami/uscensus.svg?branch=master)](https://travis-ci.org/nkrishnaswami/uscensus)
+[![CI](https://github.com/nkrishnaswami/uscensus/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/nkrishnaswami/uscensus/actions/workflows/ci.yml)
 
 This module fetches metadata for the Census Data API to make it easier to find relevant data sets and variables to query, and returns data as a Pandas dataframe. It also wraps the Census geocoder and the TIGERweb boundary services.
 
@@ -72,8 +72,6 @@ instead.
 
 ## TODOs
 * generate API documentation
-* replace the Travis CI configuration (travis-ci.org has shut down, and it
-  targets Python 3.8) with GitHub Actions running the tests, ruff and mypy
 * wrap the geocoder's single-address queries
 * mark the tests that need network access (the boundary download tests), so
   the suite can run offline
