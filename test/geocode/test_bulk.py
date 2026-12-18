@@ -175,15 +175,21 @@ def _geocoded(rows: list[list[str]]) -> str:
 
 
 class MockGeocoder:
-    """Mock batch geocoder; `failures` responses get a 503 first."""
+    """Mock batch geocoder; the first `failures` requests get a 503, or
+    raise `error` if given.
+    """
 
-    def __init__(self, failures: int = 0) -> None:
+    def __init__(self, failures: int = 0,
+                 error: type[httpx.TransportError] | None = None) -> None:
         self.failures = failures
+        self.error = error
         self.requests: list[list[list[str]]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if self.failures:
             self.failures -= 1
+            if self.error:
+                raise self.error('mock failure', request=request)
             return httpx.Response(503, text='busy')
         rows = _uploaded_rows(request)
         self.requests.append(rows)
@@ -285,6 +291,47 @@ async def test_geocode_raises_after_retries(no_sleep):
                 await CensusBulkGeocoder(pers).async_geocode_rows(
                     ADDRESSES, client=client, retries=2)
     assert service.failures == 7  # the first try plus two retries
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('error', [httpx.ConnectTimeout, httpx.ReadTimeout,
+                                   httpx.ConnectError])
+async def test_geocode_retries_transport_errors(no_sleep, error):
+    service = MockGeocoder(failures=2, error=error)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(service)) as client:
+        with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
+            out = await CensusBulkGeocoder(pers).async_geocode_rows(
+                ADDRESSES, client=client)
+    assert [len(rows) for rows in service.requests] == [5]
+    _check_results(out)
+
+
+@pytest.mark.asyncio
+async def test_geocode_raises_transport_error_after_retries(no_sleep):
+    service = MockGeocoder(failures=10, error=httpx.ConnectTimeout)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(service)) as client:
+        with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
+            with pytest.raises(httpx.ConnectTimeout):
+                await CensusBulkGeocoder(pers).async_geocode_rows(
+                    ADDRESSES, client=client, retries=2)
+    assert service.failures == 7
+
+
+@pytest.mark.parametrize('timeout', [bulk.DEFAULT_TIMEOUT, 12.5])
+def test_geocode_client_timeout(persister, monkeypatch, timeout):
+    clients = []
+
+    class Client(httpx.AsyncClient):
+        def __init__(self, **kwargs):
+            super().__init__(transport=httpx.MockTransport(MockGeocoder()),
+                             **kwargs)
+            clients.append(self)
+
+    monkeypatch.setattr(bulk.httpx, 'AsyncClient', Client)
+    CensusBulkGeocoder(persister, timeout=timeout).geocode_rows(ADDRESSES)
+    assert clients[0].timeout == httpx.Timeout(timeout)
+    # Long enough for a full-size chunk, unlike httpx's 5s default.
+    assert bulk.DEFAULT_TIMEOUT.read >= 60
 
 
 def test_SqlAlchemyPersister_rows_and_extra_fields():

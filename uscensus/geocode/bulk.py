@@ -41,6 +41,12 @@ CENSUS_GEO_COLNAMES = [
     'Geo.Block',
 ]
 
+# Timeouts for the client the geocoder creates.  The service answers a
+# whole batch at once, at roughly 10ms per address (about 10s for the
+# default 1000-address chunk, and more when it is busy), so allow a
+# long read; httpx's 5s default fails every full-size chunk.
+DEFAULT_TIMEOUT = httpx.Timeout(30.0, read=600.0)
+
 CENSUS_GEO_DTYPES = {
     'Key': str,
     'Geo.TIGER.LineID': str,
@@ -278,6 +284,7 @@ class CensusBulkGeocoder:
         vintage: str = 'Current_Current',
         chunksize: int = 1000,
         concurrency: int = 10,
+        timeout: httpx.Timeout | float | None = DEFAULT_TIMEOUT,
     ) -> None:
         self.persister = persister
         self.endpoint = endpoint
@@ -285,6 +292,7 @@ class CensusBulkGeocoder:
         self.vintage = vintage
         self.chunksize = chunksize
         self.concurrency = concurrency
+        self.timeout = timeout
         # set headers
         self.persister.prepare(
             CENSUS_GEO_COLNAMES,
@@ -334,17 +342,25 @@ class CensusBulkGeocoder:
         Returns: DataFrame with geocoding output with rows keyed by
         the input key.
 
+        Failed chunks, whether from an error response or a transport
+        error such as a timeout, are retried up to `retries` times.  A
+        caller's `client` keeps its own timeouts; the geocoder's own
+        client uses the `timeout` given to the constructor.
+
         Raises:
         ------
-          httpx.HTTPStatusError: a chunk still failed after `retries`
-                retries.
+          httpx.HTTPStatusError: a chunk still got an error response
+                after `retries` retries.
+          httpx.TransportError: a chunk still failed to connect or
+                timed out after `retries` retries.
 
         """
         if client is not None:
             return await self._geocode_rows(rows, retries=retries, client=client)
         # Close the client we create; a caller's client is theirs to close.
         async with httpx.AsyncClient(
-                limits=httpx.Limits(max_connections=self.concurrency)) as owned:
+                limits=httpx.Limits(max_connections=self.concurrency),
+                timeout=self.timeout) as owned:
             return await self._geocode_rows(rows, retries=retries, client=owned)
 
     async def _geocode_rows(self,
@@ -353,23 +369,30 @@ class CensusBulkGeocoder:
                             retries: int,
                             client: httpx.AsyncClient) -> pd.DataFrame:
         reqs = list(self._generate_requests(rows, client))
-        req_to_chunkno = {req: chunkno for chunkno, req in enumerate(reqs)}
 
-        async def handleResp(idx: int,
-                              r: httpx.Response,
-                              *,
-                              retry: int = 0):
-            chunkno = req_to_chunkno.get(r.request, 'N/A')
-            _logger.debug(f'Finished req {idx+1}/{len(reqs)} for ' +
-                          f'chunk {chunkno}: status {r.status_code}')
-            if 200 <= r.status_code < 300:  # success of any sort
-                rdr = csv.DictReader(
-                    StringIO(r.text),
-                    fieldnames=CENSUS_GEO_COLNAMES)
-                self.persister.persistTemp(rdr)
-            else:
-                _logger.warning(f'Failed req {idx+1}/{len(reqs)} for ' +
-                                f'chunk {chunkno}: ' +
+        async def send_chunk(chunkno: int, request: httpx.Request) -> None:
+            for retry in range(retries + 1):
+                if retry:
+                    _logger.info(f'Retrying chunk {chunkno}... '
+                                 f'{retry} of {retries}')
+                    await asyncio.sleep(3**(retry - 1))
+                try:
+                    r = await client.send(request)
+                except httpx.TransportError as exc:
+                    _logger.warning(f'Failed req for chunk {chunkno}: '
+                                    f'{type(exc).__name__}: {exc}')
+                    if retry >= retries:
+                        raise
+                    continue
+                _logger.debug(f'Finished req for chunk {chunkno}: '
+                              f'status {r.status_code}')
+                if r.is_success:
+                    rdr = csv.DictReader(
+                        StringIO(r.text),
+                        fieldnames=CENSUS_GEO_COLNAMES)
+                    self.persister.persistTemp(rdr)
+                    return
+                _logger.warning(f'Failed req for chunk {chunkno}: '
                                 f'status_code={r.status_code}')
                 if retry >= retries:
                     # Don't silently return results missing this chunk.
@@ -377,16 +400,11 @@ class CensusBulkGeocoder:
                     raise httpx.HTTPStatusError(
                         f'Unexpected status {r.status_code} for chunk {chunkno}',
                         request=r.request, response=r)
-                _logger.info(f'Retrying... {retry + 1} of {retries}')
-                await asyncio.sleep(3**retry)
-                await handleResp(idx,
-                                 await client.send(r.request),
-                                 retry=retry + 1)
 
         _logger.debug(f'Processing {len(reqs)} requests')
-        for idx, resp in enumerate(asyncio.as_completed(
-                [client.send(req) for req in reqs])):
-            await handleResp(idx, await resp)
+        for done in asyncio.as_completed(
+                [send_chunk(chunkno, req) for chunkno, req in enumerate(reqs)]):
+            await done
         _logger.debug(f'Processed {len(reqs)} responses')
 
         return self.persister.persistFinal()

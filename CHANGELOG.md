@@ -100,6 +100,12 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   required.
 
 ### Fixed
+- `CensusBulkGeocoder` failed every full-size batch: its client used httpx's
+  5-second default timeout, but the service takes 10-20 seconds for the default
+  1000-address chunk. Its client now allows 10 minutes to read a response (the
+  new `timeout` argument changes this).
+- `CensusBulkGeocoder` retried only error responses; it now also retries
+  connection errors and timeouts.
 - The async state and county helpers (`aget_state_boundaries`,
   `aget_county_boundaries`, `aget_state_codes`, `aget_county_codes`) always
   failed with `RecursionError`: their cache (`async-cache`'s `AsyncLRU`)
