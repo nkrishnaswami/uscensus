@@ -1,9 +1,11 @@
+import asyncio
 import json
 
 import httpx
 import pytest
 from httpx_caching import CachingClient
 
+from uscensus.util.errors import CensusError
 from uscensus.util.webcache import afetch, fetch, make_client
 
 
@@ -112,3 +114,135 @@ async def test_afetch_key_only_sent_to_api_host(async_cache):
                           transport=MockAsyncTransport())
     r = await afetch('https://www2.census.gov/geo/x.zip', session)
     assert 'key' not in r.request.url.params
+
+
+class ScriptedTransport:
+    """Plays a script of outcomes: a status code to return, or an
+    exception to raise.  Wrapped by Sync/AsyncScripted below.
+    """
+
+    def __init__(self, *script):
+        self.script = list(script)
+        self.calls = 0
+
+    def _next(self, req):
+        outcome = self.script[min(self.calls, len(self.script) - 1)]
+        self.calls += 1
+        if isinstance(outcome, Exception):
+            raise outcome
+        return httpx.Response(outcome, text='body', request=req)
+
+
+class SyncScripted(httpx.BaseTransport):
+    def __init__(self, *script):
+        self.inner = ScriptedTransport(*script)
+
+    def handle_request(self, req):
+        return self.inner._next(req)
+
+
+class AsyncScripted(httpx.AsyncBaseTransport):
+    def __init__(self, *script):
+        self.inner = ScriptedTransport(*script)
+
+    async def handle_async_request(self, req):
+        return self.inner._next(req)
+
+
+@pytest.fixture
+def run_fetch(sync_cache, async_cache, monkeypatch, request):
+    """Run fetch or afetch (per the `mode` param) against a scripted
+    transport, recording backoff delays instead of sleeping.
+    """
+    delays = []
+    monkeypatch.setattr('time.sleep', delays.append)
+
+    async def no_sleep(seconds):
+        delays.append(seconds)
+    monkeypatch.setattr('asyncio.sleep', no_sleep)
+
+    def run(*script, retries=3):
+        if request.param == 'sync':
+            transport = SyncScripted(*script)
+            session = make_client(cache=sync_cache, sync=True, transport=transport)
+            call = lambda: fetch('https://api.census.gov/data', session, retries=retries)  # noqa: E731
+        else:
+            transport = AsyncScripted(*script)
+            session = make_client(cache=async_cache, sync=False, transport=transport)
+            call = lambda: asyncio.run(afetch(  # noqa: E731
+                'https://api.census.gov/data', session, retries=retries))
+        return call, transport.inner, delays
+    return run
+
+
+both = pytest.mark.parametrize('run_fetch', ['sync', 'async'], indirect=True)
+
+
+@both
+def test_connection_error_retried(run_fetch):
+    call, transport, delays = run_fetch(httpx.ConnectError('down'), 200)
+    assert call().status_code == 200
+    assert transport.calls == 2
+    assert delays == [1]
+
+
+@both
+def test_connection_error_raised_after_last_attempt(run_fetch):
+    call, transport, delays = run_fetch(httpx.ConnectError('down'))
+    with pytest.raises(httpx.ConnectError):
+        call()
+    assert transport.calls == 3
+    assert delays == [1, 3]
+
+
+@both
+def test_server_error_raised_after_last_attempt(run_fetch):
+    call, transport, delays = run_fetch(503)
+    with pytest.raises(httpx.HTTPStatusError, match='503'):
+        call()
+    assert transport.calls == 3
+    assert delays == [1, 3]
+
+
+@both
+def test_rate_limit_retried(run_fetch):
+    call, transport, _ = run_fetch(429, 429, 200)
+    assert call().status_code == 200
+    assert transport.calls == 3
+
+
+@both
+def test_client_error_not_retried(run_fetch):
+    call, transport, delays = run_fetch(404, 200)
+    with pytest.raises(httpx.HTTPStatusError, match='404'):
+        call()
+    assert transport.calls == 1
+    assert delays == []
+
+
+@both
+def test_invalid_retries(run_fetch):
+    call, transport, _ = run_fetch(200, retries=0)
+    with pytest.raises(ValueError, match='Invalid retries value 0'):
+        call()
+    assert transport.calls == 0
+
+
+def test_fetch_rejects_wrong_client(sync_cache, async_cache):
+    async_session = make_client(cache=async_cache, sync=False,
+                                transport=MockAsyncTransport())
+    with pytest.raises(CensusError, match='Sync fetch with async httpx client'):
+        fetch('https://api.census.gov/data', async_session)
+    with pytest.raises(CensusError, match='Caching not enabled'):
+        fetch('https://api.census.gov/data', httpx.Client(transport=MockSyncTransport()))
+
+
+@pytest.mark.asyncio
+async def test_afetch_rejects_wrong_client(sync_cache):
+    sync_session = make_client(cache=sync_cache, sync=True,
+                               transport=MockSyncTransport())
+    with pytest.raises(CensusError, match='Async fetch with sync httpx client'):
+        await afetch('https://api.census.gov/data', sync_session)
+    with pytest.raises(CensusError, match='Caching not enabled'):
+        await afetch('https://api.census.gov/data',
+                     httpx.AsyncClient(transport=MockAsyncTransport()))

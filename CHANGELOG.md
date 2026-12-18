@@ -73,6 +73,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   would return them twice.
 - Every result column matching a known variable is typed, not only requested
   fields; annotation (`EA`/`MA`) columns stay strings.
+- The sync and async forms of `fetch` and of the state and county helpers
+  share their logic, so they no longer drift apart (as the two bugs above
+  did). The `async-cache` dependency is gone.
 - The client's API key is sent only to `api.census.gov`, not to TIGERweb,
   `www2.census.gov` or other hosts.
 - HTTP errors raise at once for 4xx responses (only 5xx and 429 are retried),
@@ -84,6 +87,13 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   required.
 
 ### Fixed
+- The async state and county helpers (`aget_state_boundaries`,
+  `aget_county_boundaries`, `aget_state_codes`, `aget_county_codes`) always
+  failed with `RecursionError`: their cache (`async-cache`'s `AsyncLRU`)
+  recursed forever hashing the httpx client.
+- `get_county_boundaries` and `get_county_codes` raised `KeyError` when given a
+  state name (e.g. `state='Alabama'`); they looked for a nonexistent
+  `STATENAME` column.
 - `get_state_boundaries`, `get_county_boundaries` and the code lookups failed
   for any vintage but 2021: the download URL hard-coded the 2021 folder.
 - The API key given to `make_client` was never sent with requests.
