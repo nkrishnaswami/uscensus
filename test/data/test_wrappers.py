@@ -4,7 +4,7 @@ from importlib.resources import files
 
 import pytest
 
-from uscensus.incremental import model, wrappers
+from uscensus.data import model, wrappers
 from uscensus.util.errors import CensusError
 
 
