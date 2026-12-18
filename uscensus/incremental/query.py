@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Self
 import pandas as pd
 
 from uscensus.incremental.model import USCensusBaseModel, Variable
+from uscensus.incremental.specialvalues import special_values
 from uscensus.util.webcache import afetch, fetch
 
 if TYPE_CHECKING:
@@ -60,13 +61,6 @@ _IMPLICIT_VARIABLES = {
 # does not count toward it.
 MAX_GET_VARIABLES = 50
 
-# ACS annotation values that may appear in estimate and margin of error
-# columns in place of numbers, e.g. -666666666 when an estimate could
-# not be computed.  See
-# https://www.census.gov/data/developers/data-sets/acs-1year/notes-on-acs-estimate-and-annotation-values.html
-SPECIAL_VALUES = frozenset({
-    -999999999, -888888888, -666666666, -555555555, -333333333, -222222222,
-})
 
 
 # Variables describing the geography clauses rather than data.
@@ -216,6 +210,11 @@ class QueryBuilderBase(ABC):
     def _empty_dataframe(self, params: dict[str, str]) -> pd.DataFrame:
         """The result when the API finds no data matching `params`."""
         return pd.DataFrame()
+
+    async def _aprepare(self) -> None:
+        """Load (with an async client) any further metadata needed to
+        build the query.
+        """
 
     def _combine(self, frames: list[pd.DataFrame]) -> pd.DataFrame:
         """Combine the results of the requests from `_param_sets`."""
@@ -461,6 +460,7 @@ class QueryBuilderBase(ABC):
         query.
 
         """
+        await self._aprepare()
         args_list = self._prepare_fetch_args()
         responses = await asyncio.gather(
             *(afetch(**args) for args in args_list))
@@ -479,16 +479,17 @@ class QueryBuilder(QueryBuilderBase):
                  special_values_as_na: bool = True) -> None:
         """Arguments:
           * dataset: the dataset to query.
-          * special_values_as_na: replace the ACS special values in
-            `SPECIAL_VALUES` (e.g. -666666666, "estimate not available")
-            with NaN in numeric columns, so they cannot distort
-            arithmetic.  The reason for each value is kept in the
-            field's annotation column (e.g. B19013_001EA is "-" where
-            B19013_001E was -666666666); request those with
-            `set_fields(..., annotations=True)`.  Note that a margin of
-            error of -555555555 (annotation "*****") marks a controlled
-            estimate, whose margin of error is effectively zero rather
-            than unknown.
+          * special_values_as_na: replace the dataset's special values
+            (see `uscensus.incremental.specialvalues`; e.g. ACS
+            -666666666, "estimate could not be computed") with NaN in
+            numeric columns, so they cannot distort arithmetic.  The
+            reason for each value is kept in the field's annotation
+            column (e.g. B19013_001EA is "-" where B19013_001E was
+            -666666666); request those with
+            `set_fields(..., annotations=True)`.  Note that an ACS
+            margin of error of -555555555 (annotation "*****") marks a
+            controlled estimate, whose margin of error is effectively
+            zero rather than unknown.
 
         """
         super().__init__(dataset)
@@ -511,6 +512,9 @@ class QueryBuilder(QueryBuilderBase):
         whose results are joined on their geography and predicate
         columns.
         """
+        if duplicates := sorted({f for f in fields if fields.count(f) > 1}):
+            # The API would return duplicate columns.
+            raise ValueError(f'Fields requested more than once: {duplicates}')
         suggestedWeights = set()
         requestedWeights = set()
         for field in fields:
@@ -540,7 +544,12 @@ class QueryBuilder(QueryBuilderBase):
         return self
 
     def set_group(self, group: str) -> Self:
-        """Set the data group (table) to request from the API."""
+        """Set the data group (table) to request from the API.
+
+        Fields set with `set_fields` must not also be in the group
+        (which includes NAME and GEO_ID); this is checked when the
+        query is run.
+        """
         if group not in self.dataset.groups:
             raise ValueError(f'Unknown group {group}')
 
@@ -555,11 +564,29 @@ class QueryBuilder(QueryBuilderBase):
         self.descriptive = descriptive
         return self
 
+    async def _aprepare(self) -> None:
+        if self.group:
+            await self.dataset.groups[self.group].avariables
+
+    def _check_group_overlap(self) -> None:
+        """The API returns a field requested both on its own and in
+        the group (which includes e.g. NAME and GEO_ID) twice, so don't
+        allow it.
+        """
+        if not self.group or not self.fields:
+            return
+        group_variables = self.dataset.groups[self.group].variables
+        if overlap := [field for field in self.fields if field in group_variables]:
+            raise ValueError(
+                f'Fields also in group {self.group}: {overlap}; the API '
+                'would return them twice')
+
     def _param_sets(self) -> list[dict[str, str]]:
         common = self._make_common_params()
         self._check_required_variables(self.fields)
         if not self.fields and not self.group:
             raise ValueError('No fields or group requested')
+        self._check_group_overlap()
         chunks = [self.fields[i:i + MAX_GET_VARIABLES]
                   for i in range(0, len(self.fields), MAX_GET_VARIABLES)]
         group = [f'group({self.group})'] if self.group else []
@@ -624,12 +651,13 @@ class QueryBuilder(QueryBuilderBase):
         ret = pd.DataFrame(data=rows, columns=header)
 
         # Fix up data types
+        codes = list(special_values(self.dataset))
         for column in ret.columns:
             variable = self._column_variable(column)
             if variable and variable.predicateType in ('int', 'float'):
                 values = pd.to_numeric(ret[column], errors='coerce')
-                if self.special_values_as_na:
-                    values = values.mask(values.isin(SPECIAL_VALUES))
+                if self.special_values_as_na and codes:
+                    values = values.mask(values.isin(codes))
                 ret[column] = values
         if labels:
             ret.attrs['labels'] = labels

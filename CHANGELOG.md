@@ -23,9 +23,14 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `QueryBuilder.set_ucgid()` selects geographies by UCGID.
 - `QueryBuilder.set_descriptive()` returns column labels in
   `DataFrame.attrs['labels']`.
-- `QueryBuilder.set_fields(..., annotations=True)` also requests each
-  estimate's and margin of error's annotation field (e.g. `B19013_001EA`),
-  which explains special values and qualifies others (e.g. `250,000+`).
+- `QueryBuilder.set_fields(..., annotations=True)` also requests the
+  annotation field of each field that has one (e.g. `B19013_001EA` for an ACS
+  estimate, `P13E_001NA` for a decennial count), which explains special values
+  and qualifies others (e.g. `250,000+`).
+- `uscensus.incremental.specialvalues`: each program's special values
+  (`SpecialValue`: code, annotation and meaning), and `special_values(dataset)`
+  to look them up. Add an entry to `SPECIAL_VALUES_BY_PROGRAM` to handle
+  another program.
 - `NAME` is accepted on aggregate datasets that don't list it in their
   variables.
 - Validation of `time` predicates against the forms the API accepts.
@@ -35,13 +40,17 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `ValueError`.
 
 ### Changed
-- ACS special values such as -666666666 become NaN in numeric columns by
-  default, so they cannot distort arithmetic. Pass
-  `QueryBuilder(..., special_values_as_na=False)` to keep them. The reason for
-  each is in the field's annotation column; request those with
-  `annotations=True`. A margin of error of -555555555 (annotation `*****`)
-  marks a controlled estimate, whose margin of error is effectively zero
-  rather than unknown.
+- Special values become NaN in numeric columns by default, so they cannot
+  distort arithmetic: the six ACS codes (e.g. -666666666) in ACS datasets, and
+  -666666666 in decennial census datasets. Other programs and microdata have
+  none. Pass `QueryBuilder(..., special_values_as_na=False)` to keep them. The
+  reason for each is in the field's annotation column; request those with
+  `annotations=True`. An ACS margin of error of -555555555 (annotation
+  `*****`) marks a controlled estimate, whose margin of error is effectively
+  zero rather than unknown.
+- `QueryBuilder` rejects fields requested more than once, and fields also in
+  the requested group (which includes `NAME` and `GEO_ID`), since the API
+  would return them twice.
 - Every result column matching a known variable is typed, not only requested
   fields; annotation (`EA`/`MA`) columns stay strings.
 - HTTP errors raise at once for 4xx responses (only 5xx and 429 are retried),

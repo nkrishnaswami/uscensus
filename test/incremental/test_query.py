@@ -800,6 +800,12 @@ def _fake_fetch(rows_by_geo, calls):
     return fetch
 
 
+def _as_program(ds, program):
+    """Make `ds` look like a dataset of the given program (e.g. "acs")."""
+    ds._model = ds._model.model_copy(update={'c_dataset': [program, 'x']})
+    return ds
+
+
 def _state_query_dataset(client, n_vars=0):
     ds = _planning_dataset(client)
     _set_geography(ds, {'state': [model.GeographyLevel(name='state')]})
@@ -898,7 +904,7 @@ def test_descriptive_labels(httpx_client_full_sync, monkeypatch):
 @pytest.mark.parametrize('special_values_as_na', [True, False])
 def test_special_values(httpx_client_full_sync, monkeypatch,
                         special_values_as_na):
-    ds = _state_query_dataset(httpx_client_full_sync, n_vars=1)
+    ds = _as_program(_state_query_dataset(httpx_client_full_sync, n_vars=1), 'acs')
     monkeypatch.setattr(query, 'fetch', _fake_fetch(
         {'36': {'V000': '-666666666'}, '44': {'V000': '12'}}, []))
     df = query.QueryBuilder(
@@ -985,7 +991,7 @@ def test_required_for_means_geography(httpx_client_full_sync):
 
 
 def test_set_fields_with_annotations(httpx_client_full_sync, monkeypatch):
-    ds = _state_query_dataset(httpx_client_full_sync)
+    ds = _as_program(_state_query_dataset(httpx_client_full_sync), 'acs')
     ds.variables['X_001E'] = model.Variable(
         label='x', predicateType='int',
         attributes='X_001EA,X_001M,X_001MA')
@@ -1004,3 +1010,86 @@ def test_set_fields_with_annotations(httpx_client_full_sync, monkeypatch):
     row = df.iloc[0]
     assert pd.isna(row['X_001E']) and row['X_001EA'] == '-'
     assert pd.isna(row['X_001M']) and row['X_001MA'] == '**'
+
+
+def test_set_fields_rejects_duplicates(httpx_client_full_sync):
+    ds = _state_query_dataset(httpx_client_full_sync, n_vars=2)
+    with pytest.raises(ValueError, match=r"more than once: \['V000'\]"):
+        query.QueryBuilder(ds).set_fields('V000', 'V001', 'V000')
+
+
+ALL_ACS_CODES = ['-666666666', '-999999999', '-888888888',
+                 '-222222222', '-333333333', '-555555555']
+
+
+@pytest.mark.parametrize(('program', 'expected_na'), [
+    ('acs', ALL_ACS_CODES),
+    ('dec', ['-666666666']),
+    ('pdb', []),
+])
+def test_special_values_by_program(httpx_client_full_sync, monkeypatch,
+                                   program, expected_na):
+    ds = _as_program(_state_query_dataset(httpx_client_full_sync, n_vars=1),
+                     program)
+    rows = {f'{i:02d}': {'V000': code} for i, code in enumerate(ALL_ACS_CODES)}
+    monkeypatch.setattr(query, 'fetch', _fake_fetch(rows, []))
+    df = query.QueryBuilder(ds).set_fields('V000').set_geo_for(
+        'state', '*').query()
+    converted = [code for code, value in zip(ALL_ACS_CODES, df['V000'], strict=True)
+                 if pd.isna(value)]
+    assert converted == expected_na
+
+
+def test_special_values_lookup(httpx_client_full_sync, monkeypatch):
+    from uscensus.incremental import specialvalues as sv
+    ds = _as_program(_planning_dataset(httpx_client_full_sync), 'acs')
+    values = sv.special_values(ds)
+    assert sorted(values) == sorted(int(code) for code in ALL_ACS_CODES)
+    assert values[-555555555].annotation == '*****'
+    assert 'treated as zero' in values[-555555555].meaning
+
+    # Other programs can be added.
+    _as_program(ds, 'pdb')
+    assert sv.special_values(ds) == {}
+    monkeypatch.setitem(sv.SPECIAL_VALUES_BY_PROGRAM, 'pdb',
+                        (sv.SpecialValue(-1, 'x', 'test'),))
+    assert list(sv.special_values(ds)) == [-1]
+
+
+@pytest.mark.parametrize('udata_httpx_client_sync',
+                         ('query-results-tabulated-weighted',),
+                         indirect=True)
+def test_no_special_values_for_microdata(udata_httpx_client_sync):
+    from uscensus.incremental import specialvalues as sv
+    ds = _as_program(_udata_dataset(udata_httpx_client_sync), 'acs')
+    assert ds.c_isMicrodata
+    assert sv.special_values(ds) == {}
+
+
+def _tract_query(ds):
+    return query.QueryBuilder(ds).set_geo_for('tract', '*').add_geo_in('state', '36')
+
+
+def test_fields_overlapping_group_rejected(httpx_client_full_sync):
+    ds = _planning_dataset(httpx_client_full_sync)
+    assert 'B17015_001E' in ds.groups['B17015'].variables
+    qb = _tract_query(ds).set_group('B17015').set_fields('NAME', 'B17015_001E')
+    with pytest.raises(ValueError, match=r"also in group B17015: \['B17015_001E'\]"):
+        qb._prepare_fetch_args()
+    # Fields outside the group are fine.
+    [args] = _tract_query(ds).set_group('B17015').set_fields(
+        'NAME')._prepare_fetch_args()
+    assert args['params']['get'] == 'NAME,group(B17015)'
+
+
+@pytest.mark.asyncio
+async def test_fields_overlapping_group_rejected_async(httpx_client_full_async):
+    catalog = await wrappers.Catalog.aget_catalog(httpx_client_full_async)
+    ds = filters.filter_datasets(
+        catalog.dataset, vintages=[2022], title='Planning')[1]
+    await ds.aload()
+    qb = _tract_query(ds).set_group('B17015').set_fields('B17015_001E')
+    # aquery loads the group's variables itself, so this is the overlap
+    # error rather than "not loaded".
+    with pytest.raises(ValueError, match='also in group B17015'):
+        await qb.aquery()
