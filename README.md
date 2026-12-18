@@ -26,6 +26,12 @@ The Census Data API is the first set of interfaces to which this package provide
 
 This package's `uscensus.data` module reads the Census Data API's [dataset catalog](https://api.census.gov/data.json) to identify the currently available data sets, fetches each data set's metadata (variables, groups, geographies) as it is needed, and caches responses in a database (e.g. SQLite). The catalog follows the [Project Open Data metadata schema](https://project-open-data.cio.gov/v1.1/schema/).
 
+To find what to query, search at each level: `catalog.search('health insurance')`
+ranks datasets, `dataset.search_groups('median household income')` ranks a
+dataset's tables, and `dataset.search_variables('median gross rent')` ranks its
+variables. Indexes are built in memory, with SQLite's full-text search, the
+first time each is searched.
+
 For detailed documentation, see the [Census Data API User Guide (PDF)](https://www.census.gov/content/dam/Census/data/developers/api-user-guide/api-guide.pdf).
 
 ## Geocoder REST services
