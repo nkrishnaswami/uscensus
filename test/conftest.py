@@ -87,11 +87,13 @@ class FakeHttpxTransport:
             return make_response(self.groups)
         if req.url.path.find('/groups/') >= 0:
             return make_response(self.one_group)
+        if req.url.path.endswith('sorts.json'):
+            return make_response({'sorts': []})
         if req.url.path.endswith('tags.json'):
             return make_response(self.tags)
         if req.url.path.endswith('variables.json'):
             return make_response(self.variables)
-        if 'for' in req.url.params or 'tabulate' in req.urls.params:
+        if 'for' in req.url.params or 'tabulate' in req.url.params:
             return make_response(self.query_results)
         _logger.warning('Unexpected url: %s', req.url)
         return httpx.Response(404)

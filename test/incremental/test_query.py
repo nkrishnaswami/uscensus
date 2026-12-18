@@ -1,6 +1,10 @@
+import json
+
+import httpx
 import pytest
 
 from uscensus.incremental import filters, model, query, wrappers
+from uscensus.util.errors import CensusError
 
 
 def test_tab_query_builder_on_non_microdata_raises(httpx_client_full_sync):
@@ -167,7 +171,7 @@ def test_query_builder_non_geo_for_raises(httpx_client_full_sync):
         query.QueryBuilder(
             ds,
         ).add_predicate('for', '*')
-    assert 'using set_geo_* methods' in str(exc_info.value)
+    assert 'using set_geo_for and add_geo_in' in str(exc_info.value)
 
 
 def test_query_builder_non_geo_in_raises(httpx_client_full_sync):
@@ -182,7 +186,7 @@ def test_query_builder_non_geo_in_raises(httpx_client_full_sync):
         query.QueryBuilder(
             ds,
         ).add_predicate('in', '*')
-    assert 'using set_geo_* methods' in str(exc_info.value)
+    assert 'using set_geo_for and add_geo_in' in str(exc_info.value)
 
 
 def test_query_builder_missing_geo_for_raises(httpx_client_full_sync):
@@ -217,7 +221,7 @@ def test_query_builder_bad_geo_for_raises(httpx_client_full_sync):
     assert 'Invalid "for" geography' in str(exc_info.value)
 
 
-def test_query_builder_missing_required_raises(httpx_client_full_sync):
+def test_query_builder_missing_geo_in_raises(httpx_client_full_sync):
     catalog = wrappers.Catalog.get_catalog(httpx_client_full_sync)
     datasets = filters.filter_datasets(
         catalog.dataset,
@@ -225,9 +229,7 @@ def test_query_builder_missing_required_raises(httpx_client_full_sync):
         title='Planning')
     ds = datasets[1]
 
-    ds.variables['required'] = model.Variable(label='required', required='required')
-
-    with pytest.raises(ExceptionGroup) as exc_info:
+    with pytest.raises(query.NoMatchingGeoLevelError) as exc_info:
         query.QueryBuilder(
             ds,
         ).set_geo_for(
@@ -540,3 +542,442 @@ def test_udata_query_builder_recode_col_ok(udata_httpx_client_sync):
         'RECODED_VAR',
     )
     assert tqb.cols == ['RECODED_VAR']
+
+
+# ---------------------------------------------------------------------------
+# Helpers for the tests below
+# ---------------------------------------------------------------------------
+
+def _planning_dataset(client):
+    catalog = wrappers.Catalog.get_catalog(client)
+    return filters.filter_datasets(
+        catalog.dataset, vintages=[2022], title='Planning')[1]
+
+
+def _udata_dataset(client):
+    catalog = wrappers.Catalog.get_catalog(
+        client, catalog_subpath='data/1989/cps/basic/apr')
+    return catalog.dataset[0]
+
+
+def _request_url(builder) -> httpx.URL:
+    [args] = builder._prepare_fetch_args()
+    return httpx.Request('GET', args['url'], params=args['params']).url
+
+
+def _set_geography(ds, levels, has_default=False):
+    ds.__dict__['geography'] = wrappers.Geography(
+        levels=levels, has_default=has_default)
+
+
+# ---------------------------------------------------------------------------
+# Request construction
+# ---------------------------------------------------------------------------
+
+def test_query_builder_request_params(httpx_client_full_sync):
+    ds = _planning_dataset(httpx_client_full_sync)
+    qb = query.QueryBuilder(ds).set_fields(
+        'pct_US_Cit_Nat_ACSMOE_16_20',
+    ).set_geo_for('tract', '*').add_geo_in('state', '36')
+
+    url = _request_url(qb)
+    assert url.params['get'] == 'pct_US_Cit_Nat_ACSMOE_16_20'
+    assert url.params['for'] == 'tract:*'
+    assert url.params['in'] == 'state:36'
+
+
+def test_query_builder_requires_required_variables(httpx_client_full_sync):
+    ds = _planning_dataset(httpx_client_full_sync)
+    ds.variables['REQ'] = model.Variable(label='required', required='true')
+    qb = query.QueryBuilder(ds).set_fields(
+        'pct_US_Cit_Nat_ACSMOE_16_20',
+    ).set_geo_for('tract', '*').add_geo_in('state', '36')
+
+    with pytest.raises(ValueError, match='missing required variables'):
+        qb.query()
+    qb.add_predicate('REQ', 'x')
+    assert _request_url(qb).params['REQ'] == 'x'
+
+
+def test_query_builder_default_displayed_not_required(httpx_client_full_sync):
+    ds = _planning_dataset(httpx_client_full_sync)
+    ds.variables['DEF'] = model.Variable(label='d', required='default displayed')
+    assert 'DEF' not in ds.required_variables
+
+
+@pytest.mark.parametrize('udata_httpx_client_sync',
+                         ('query-results-tabulated-weighted',),
+                         indirect=True)
+def test_default_geography_omits_for(udata_httpx_client_sync):
+    ds = _udata_dataset(udata_httpx_client_sync)
+    assert ds.geography.has_default
+    tqb = query.TabulationQueryBuilder(ds).set_rows('A_MARITL')
+    params = _request_url(tqb).params
+    assert 'for' not in params
+    assert 'in' not in params
+
+
+@pytest.mark.parametrize('udata_httpx_client_sync',
+                         ('query-results-tabulated-weighted',),
+                         indirect=True)
+def test_in_without_for_raises(udata_httpx_client_sync):
+    ds = _udata_dataset(udata_httpx_client_sync)
+    tqb = query.TabulationQueryBuilder(ds).set_rows(
+        'A_MARITL').add_geo_in('state', '36')
+    with pytest.raises(ValueError, match='without "for"'):
+        tqb.query()
+
+
+def test_set_geo_for_without_values_raises(httpx_client_full_sync):
+    ds = _planning_dataset(httpx_client_full_sync)
+    with pytest.raises(ValueError, match='No values given'):
+        query.QueryBuilder(ds).set_geo_for('tract')
+    with pytest.raises(ValueError, match='No values given'):
+        query.QueryBuilder(ds).add_geo_in('state')
+
+
+def test_geo_level_picks_variant_matching_in(httpx_client_full_sync):
+    ds = _planning_dataset(httpx_client_full_sync)
+    state_only = model.GeographyLevel(name='tract', requires=['state'])
+    state_county = model.GeographyLevel(name='tract',
+                                        requires=['state', 'county'])
+    _set_geography(ds, {'tract': [state_only, state_county]})
+
+    qb = query.QueryBuilder(ds).set_fields(
+        'pct_US_Cit_Nat_ACSMOE_16_20',
+    ).set_geo_for('tract', '1').add_geo_in('state', '36').add_geo_in(
+        'county', '061')
+    assert qb._determine_geo_level() is state_county
+    assert _request_url(qb).params['in'] == 'state:36 county:061'
+
+
+def test_no_matching_geo_level_is_value_error(httpx_client_full_sync):
+    ds = _planning_dataset(httpx_client_full_sync)
+    qb = query.QueryBuilder(ds).set_fields(
+        'pct_US_Cit_Nat_ACSMOE_16_20').set_geo_for('tract', '*')
+    with pytest.raises(ValueError) as exc_info:
+        qb.query()
+    assert isinstance(exc_info.value, ExceptionGroup)
+
+
+# ---------------------------------------------------------------------------
+# Tabulation details
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize('udata_httpx_client_sync',
+                         ('query-results-tabulated-weighted',),
+                         indirect=True)
+def test_recode_serialized(udata_httpx_client_sync):
+    ds = _udata_dataset(udata_httpx_client_sync)
+    tqb = query.TabulationQueryBuilder(ds).add_recode(
+        'RECODED_VAR', 'A_UNTYPE', [-1], [query.RecodeRange(mn=1, mx=5)],
+    ).set_cols('RECODED_VAR')
+    url = _request_url(tqb)
+    # The API requires a literal "+" in "recode+NAME" (not "%2B").
+    assert b'recode+RECODED_VAR=' in url.query
+    assert b'col+RECODED_VAR=' in url.query
+    assert json.loads(url.params['recode RECODED_VAR']) == {
+        'b': 'A_UNTYPE', 'd': [[-1], [{'mn': 1, 'mx': 5}]]}
+
+
+@pytest.mark.parametrize('udata_httpx_client_sync',
+                         ('query-results-tabulated-weighted',),
+                         indirect=True)
+def test_disaggregate_by_geography(udata_httpx_client_sync):
+    ds = _udata_dataset(udata_httpx_client_sync)
+    tqb = query.TabulationQueryBuilder(ds).set_cols('for')
+    with pytest.raises(ValueError, match='without specifying geography'):
+        tqb._make_params()
+    tqb.set_geo_for('state', '*')
+    assert b'col+for=' in _request_url(tqb).query
+
+
+def test_recode_values_non_numeric_codes_and_large_ranges():
+    variable = model.Variable(
+        label='income',
+        values=model.VariableValues(
+            item={'b': 'N/A', '-1': 'Loss'},
+            range=[model.VariableValueRange(
+                min=0, max=9_999_999, description='Income')]))
+    valid = [['b'], [-1, '-1'], [query.RecodeRange(mn=-1, mx=9_999_999)],
+             [query.RecodeRange(mn=0, mx=50_000)], ['123']]
+    assert query._check_valid_recode_values('INC', variable, valid)
+    for bad in (['c'], [query.RecodeRange(mn=0, mx=10_000_000)],
+                [query.RecodeRange(mn=-2, mx=5)], [-2]):
+        with pytest.raises(ValueError, match='Invalid recode value'):
+            query._check_valid_recode_values('INC', variable, [bad])
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def test_all_numeric():
+    assert query._all_numeric([3, 3.0, '12', (1, 5)], int)
+    assert not query._all_numeric([3.5], int)
+    assert not query._all_numeric(['3.5'], int)
+    assert not query._all_numeric([True], int)
+    assert query._all_numeric([3.5, '2.5'], float)
+
+
+def test_base_field():
+    assert query._base_field('B01001_001M') == 'B01001_001E'
+    assert query._base_field('B01001_001MA') == 'B01001_001E'
+    with pytest.raises(ValueError):
+        query._base_field('')
+
+
+# ---------------------------------------------------------------------------
+# Async
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_aquery(httpx_client_full_async):
+    catalog = await wrappers.Catalog.aget_catalog(httpx_client_full_async)
+    datasets = filters.filter_datasets(
+        catalog.dataset, vintages=[2022], title='Planning')
+    ds = datasets[1]
+
+    with pytest.raises(CensusError, match='await "avariables"'):
+        query.QueryBuilder(ds).set_fields('pct_US_Cit_Nat_ACSMOE_16_20')
+
+    await ds.aload()
+    df = await query.QueryBuilder(ds).set_fields(
+        'pct_US_Cit_Nat_ACSMOE_16_20',
+    ).set_geo_for('tract', '*').add_geo_in('state', '36').aquery()
+    assert df.shape == (5411, 4)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('udata_httpx_client_async',
+                         ('query-results-tabulated-weighted',),
+                         indirect=True)
+async def test_tabulation_aquery(udata_httpx_client_async):
+    catalog = await wrappers.Catalog.aget_catalog(
+        udata_httpx_client_async, catalog_subpath='data/1989/cps/basic/apr')
+    ds = await catalog.dataset[0].aload()
+    tqb = query.TabulationQueryBuilder(ds).set_weight(
+        'A_FNLWGT').set_rows('A_MARITL').set_cols('A_LFSR').add_predicate(
+        'A_HGA', 12)
+    df = await tqb.aquery()
+    assert df.columns.names == tqb.cols
+    assert df.index.names == tqb.rows
+
+
+def test_no_content_gives_empty_dataframe(httpx_client_full_sync, monkeypatch):
+    ds = _planning_dataset(httpx_client_full_sync)
+    qb = query.QueryBuilder(ds).set_fields(
+        'pct_US_Cit_Nat_ACSMOE_16_20',
+    ).set_geo_for('tract', '*').add_geo_in('state', '36')
+    monkeypatch.setattr(query, 'fetch',
+                        lambda **kwargs: httpx.Response(204))
+    df = qb.query()
+    assert df.empty
+    assert list(df.columns) == [
+        'pct_US_Cit_Nat_ACSMOE_16_20', 'state', 'tract']
+
+
+# ---------------------------------------------------------------------------
+# Coverage of further API features
+# ---------------------------------------------------------------------------
+
+def _fake_fetch(rows_by_geo, calls):
+    """A stand-in for `fetch` that answers from the requested fields:
+    one row per geography in `rows_by_geo` (a dict of geography code to
+    a dict of field values; missing fields get "1").
+    """
+    def fetch(url, session, params):
+        calls.append(params)
+        fields = [f for f in params['get'].split(',') if f]
+        header = fields + ['state']
+        data = [header]
+        if params.get('descriptive'):
+            data.append([f'label {f}' for f in header])
+        for geo, values in rows_by_geo.items():
+            data.append([values.get(f, '1') for f in fields] + [geo])
+        return httpx.Response(200, json=data)
+    return fetch
+
+
+def _state_query_dataset(client, n_vars=0):
+    ds = _planning_dataset(client)
+    _set_geography(ds, {'state': [model.GeographyLevel(name='state')]})
+    for i in range(n_vars):
+        ds.variables[f'V{i:03d}'] = model.Variable(label=f'v{i}', predicateType='int')
+    return ds
+
+
+def test_implicit_name(httpx_client_full_sync):
+    ds = _planning_dataset(httpx_client_full_sync)
+    ds.variables.pop('NAME', None)
+    assert query.QueryBuilder(ds).set_fields('NAME').fields == ['NAME']
+
+
+@pytest.mark.parametrize('udata_httpx_client_sync',
+                         ('query-results-tabulated-weighted',),
+                         indirect=True)
+def test_implicit_name_not_for_microdata(udata_httpx_client_sync):
+    ds = _udata_dataset(udata_httpx_client_sync)
+    with pytest.raises(ValueError, match='Unknown field "NAME"'):
+        query.QueryBuilder(ds).set_fields('NAME')
+
+
+def test_many_fields_split_and_joined(httpx_client_full_sync, monkeypatch):
+    ds = _state_query_dataset(httpx_client_full_sync, n_vars=120)
+    fields = [f'V{i:03d}' for i in range(120)]
+    calls = []
+    monkeypatch.setattr(query, 'fetch', _fake_fetch(
+        {'36': {'V000': '5', 'V119': '7'}, '44': {}}, calls))
+
+    df = query.QueryBuilder(ds).set_fields(*fields).set_geo_for(
+        'state', '36', '44').query()
+
+    assert [len(c['get'].split(',')) for c in calls] == [50, 50, 20]
+    assert all(c['for'] == 'state:36,44' for c in calls)
+    assert list(df.columns) == fields + ['state']
+    assert df.shape == (2, 121)
+    row = df.set_index('state').loc['36']
+    assert (row['V000'], row['V119']) == (5, 7)
+
+
+def test_group_only_in_first_chunk(httpx_client_full_sync):
+    ds = _state_query_dataset(httpx_client_full_sync, n_vars=60)
+    group = next(iter(ds.groups))
+    qb = query.QueryBuilder(ds).set_fields(
+        *[f'V{i:03d}' for i in range(60)]).set_group(group).set_geo_for(
+        'state', '*')
+    gets = [args['params']['get'] for args in qb._prepare_fetch_args()]
+    assert gets[0].endswith(f',group({group})')
+    assert 'group(' not in gets[1]
+
+
+@pytest.mark.parametrize('udata_httpx_client_sync',
+                         ('query-results-tabulated-weighted',),
+                         indirect=True)
+def test_microdata_field_limit(udata_httpx_client_sync):
+    ds = _udata_dataset(udata_httpx_client_sync)
+    names = [f'V{i:03d}' for i in range(51)]
+    for name in names:
+        ds.variables[name] = model.Variable(label=name, predicateType='int')
+    with pytest.raises(ValueError, match='At most 50 fields'):
+        query.QueryBuilder(ds).set_fields(*names)
+
+
+def test_no_fields_raises(httpx_client_full_sync):
+    ds = _state_query_dataset(httpx_client_full_sync)
+    with pytest.raises(ValueError, match='No fields or group'):
+        query.QueryBuilder(ds).set_geo_for('state', '*').query()
+
+
+def test_ucgid_geography(httpx_client_full_sync):
+    ds = _planning_dataset(httpx_client_full_sync)
+    assert not ds.geography.has_default
+    qb = query.QueryBuilder(ds).set_fields(
+        'pct_US_Cit_Nat_ACSMOE_16_20').set_ucgid('0400000US36', '0400000US44')
+    params = _request_url(qb).params
+    assert params['ucgid'] == '0400000US36,0400000US44'
+    assert 'for' not in params
+    qb.set_geo_for('tract', '*')
+    with pytest.raises(ValueError, match='Cannot combine a ucgid'):
+        qb.query()
+
+
+def test_descriptive_labels(httpx_client_full_sync, monkeypatch):
+    ds = _state_query_dataset(httpx_client_full_sync, n_vars=2)
+    calls = []
+    monkeypatch.setattr(query, 'fetch', _fake_fetch({'36': {}}, calls))
+    df = query.QueryBuilder(ds).set_fields('V000', 'V001').set_geo_for(
+        'state', '36').set_descriptive().query()
+    assert calls[0]['descriptive'] == 'true'
+    assert df.attrs['labels'] == {
+        'V000': 'label V000', 'V001': 'label V001', 'state': 'label state'}
+    assert df.shape == (1, 3)
+
+
+@pytest.mark.parametrize('special_values_as_na', [True, False])
+def test_special_values(httpx_client_full_sync, monkeypatch,
+                        special_values_as_na):
+    ds = _state_query_dataset(httpx_client_full_sync, n_vars=1)
+    monkeypatch.setattr(query, 'fetch', _fake_fetch(
+        {'36': {'V000': '-666666666'}, '44': {'V000': '12'}}, []))
+    df = query.QueryBuilder(
+        ds, special_values_as_na=special_values_as_na,
+    ).set_fields('V000').set_geo_for('state', '*').query()
+    if special_values_as_na:
+        assert df['V000'].isna().tolist() == [True, False]
+    else:
+        assert df['V000'].tolist() == [-666666666, 12]
+
+
+def test_column_typing(httpx_client_full_sync, monkeypatch):
+    ds = _state_query_dataset(httpx_client_full_sync)
+    ds.variables['X_001E'] = model.Variable(label='x', predicateType='int')
+    ds.variables['AGE'] = model.Variable(label='age', predicateType='int')
+    monkeypatch.setattr(query, 'fetch', _fake_fetch(
+        {'36': {'X_001E': '3', 'X_001M': '2', 'X_001EA': '(X)'}}, []))
+    qb = query.QueryBuilder(ds).set_fields('X_001E', 'X_001M', 'X_001EA')
+    df = qb.set_geo_for('state', '36').query()
+    assert df['X_001E'].tolist() == [3]
+    assert df['X_001M'].tolist() == [2]
+    assert df['X_001EA'].tolist() == ['(X)']
+    assert df['state'].tolist() == ['36']
+
+
+def test_datetime_predicates():
+    monthly = model.Variable(
+        label='time', predicateType='datetime',
+        datetime=model.VariableDatetime(year=True, month=True))
+    for ok in ('2023', '2023-01', 2023, 'from 2022 to 2023',
+               'from 2023-01', 'to 2023-06', 'from 2022-01 to 2023-06'):
+        query._check_datetime_value('time', monthly, ok)
+    for bad in ('in 2023', 'bogus', '23', 'from 2023 to', '2023-Q1'):
+        with pytest.raises(ValueError):
+            query._check_datetime_value('time', monthly, bad)
+    with pytest.raises(TypeError):
+        query._check_datetime_value('time', monthly, (2022, 2023))
+
+    yearly = model.Variable(
+        label='time', predicateType='datetime',
+        datetime=model.VariableDatetime(year=True, quarter=True))
+    query._check_datetime_value('time', yearly, '2023-Q2')
+    with pytest.raises(ValueError, match='does not support months'):
+        query._check_datetime_value('time', yearly, '2023-01')
+
+    unknown = model.Variable(label='time', predicateType='datetime')
+    query._check_datetime_value('time', unknown, '2023-Q2')
+
+
+@pytest.mark.asyncio
+async def test_aquery_chunked(httpx_client_full_async, monkeypatch):
+    catalog = await wrappers.Catalog.aget_catalog(httpx_client_full_async)
+    ds = filters.filter_datasets(
+        catalog.dataset, vintages=[2022], title='Planning')[1]
+    await ds.aload()
+    _set_geography(ds, {'state': [model.GeographyLevel(name='state')]})
+    for i in range(60):
+        ds.variables[f'V{i:03d}'] = model.Variable(label='v', predicateType='int')
+    calls = []
+    fake = _fake_fetch({'36': {}, '44': {}}, calls)
+
+    async def afetch(**kwargs):
+        return fake(**kwargs)
+
+    monkeypatch.setattr(query, 'afetch', afetch)
+    df = await query.QueryBuilder(ds).set_fields(
+        *[f'V{i:03d}' for i in range(60)]).set_geo_for('state', '*').aquery()
+    assert len(calls) == 2
+    assert df.shape == (2, 61)
+
+
+def test_required_for_means_geography(httpx_client_full_sync):
+    ds = _planning_dataset(httpx_client_full_sync)
+    ds.variables['for'] = ds.variables['for'].model_copy(update={'required': 'true'})
+    _set_geography(ds, {'state': [model.GeographyLevel(name='state')]},
+                   has_default=True)
+    qb = query.QueryBuilder(ds).set_fields('pct_US_Cit_Nat_ACSMOE_16_20')
+    with pytest.raises(ValueError, match='use set_geo_for or set_ucgid'):
+        qb.query()
+    assert _request_url(qb.set_geo_for('state', '*')).params['for'] == 'state:*'
+    assert 'for' not in _request_url(
+        query.QueryBuilder(ds).set_fields('pct_US_Cit_Nat_ACSMOE_16_20')
+        .set_ucgid('0400000US36')).params

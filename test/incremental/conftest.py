@@ -77,4 +77,4 @@ def udata_httpx_client_async(request, async_cache):
                                         read_file('groups'),
                                         read_file('variables'),
                                         read_file(request.param))
-    return make_client(cache=async_cache, transport=transport, sync=True)
+    return make_client(cache=async_cache, transport=transport, sync=False)

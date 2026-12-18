@@ -10,30 +10,35 @@ if TYPE_CHECKING:
     from uscensus.incremental.wrappers import Dataset
 
 
+def _skip_none(fn: Callable[[str], bool]) -> Callable[[str | None], bool]:
+    """Treat missing (None) metadata fields as non-matching."""
+    return lambda d: d is not None and fn(d)
+
+
 def _make_filter_fn(
         filter_spec: Callable[[str], bool] | re.Pattern | str,
-) -> Callable[[str], bool]:
+) -> Callable[[str | None], bool]:
     if isinstance(filter_spec, str):
-        return lambda d: d.find(filter_spec) >= 0
+        return _skip_none(lambda d: filter_spec in d)
     if isinstance(filter_spec, re.Pattern):
-        return lambda d: filter_spec.search(d) is not None
-    return filter_spec
+        return _skip_none(lambda d: filter_spec.search(d) is not None)
+    return _skip_none(filter_spec)
 
 
 def _make_filter_eq_fn(
         filter_spec: Callable[[str], bool] | re.Pattern | str,
-) -> Callable[[str], bool]:
+) -> Callable[[str | None], bool]:
     if isinstance(filter_spec, str):
-        return lambda d: d == filter_spec
+        return _skip_none(lambda d: d == filter_spec)
     if isinstance(filter_spec, re.Pattern):
-        return lambda d: filter_spec.fullmatch(d) is not None
-    return filter_spec
+        return _skip_none(lambda d: filter_spec.fullmatch(d) is not None)
+    return _skip_none(filter_spec)
 
 
 def filter_datasets(
         datasets: Iterable[Dataset],
         *,
-        vintages: list[int] = [],
+        vintages: Iterable[int] = (),
         title: Callable[[str], bool] | re.Pattern | str = '',
         description: Callable[[str], bool] | re.Pattern | str = '',
         variable: Callable[[str], bool] | re.Pattern | str = '',
@@ -41,6 +46,20 @@ def filter_datasets(
         tags: Callable[[str], bool] | re.Pattern | str = '',
         geography: Callable[[str], bool] | re.Pattern | str = '',
 ) -> list[Dataset]:
+    """Return the datasets matching every given criterion.
+
+    String criteria match substrings (`geography` matches exactly);
+    compiled regexes are searched (`geography` must fully match); and
+    callables are passed each candidate string.
+
+    The `vintages`, `title` and `description` filters only use the
+    catalog itself and are applied first.  The `variable`, `group`,
+    `tags` and `geography` filters fetch a document per remaining
+    dataset (cached, but over a thousand requests for the full
+    catalog), so narrow the list with the cheap filters first.  With an
+    async client, `await dataset.aload(tags=True)` on the remaining
+    datasets before using the fetching filters.
+    """
     if vintages:
         datasets = list(filter_datasets_vintages(
             datasets, vintages))
@@ -67,8 +86,9 @@ def filter_datasets(
 
 def filter_datasets_vintages(
         datasets: Iterable[Dataset],
-        vintages: list[int],
+        vintages: Iterable[int],
 ) -> Generator[Dataset, None, None]:
+    vintages = set(vintages)
     for dataset in datasets:
         if dataset.c_vintage in vintages:
             yield dataset
