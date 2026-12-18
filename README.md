@@ -1,7 +1,7 @@
 # Census API helpers
 [![CI](https://github.com/nkrishnaswami/uscensus/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/nkrishnaswami/uscensus/actions/workflows/ci.yml)
 
-This module fetches metadata for the Census Data API to make it easier to find relevant data sets and variables to query, and returns data as a Pandas dataframe. It also wraps the Census geocoder and the TIGERweb boundary services.
+This package fetches metadata for the Census Data API to make it easier to find relevant data sets and variables to query, and returns data as a Pandas dataframe. It also wraps the Census geocoder and the TIGERweb boundary services.
 
 See the example notebook, [Data API example.ipynb](Data%20API%20example.ipynb), for usage.
 
@@ -10,6 +10,7 @@ The package is available on PyPi, so you can install the latest version using `p
 ```bash
 pip install uscensus
 ```
+It requires Python 3.11 or newer.
 
 ## API Key
 You will need an API key to invoke the census APIs.  You can request one here:  
@@ -24,7 +25,7 @@ The official Census API documention is at
 ## Census Data API
 The Census Data API is the first set of interfaces to which this package provides access. It covers the decennial census, American Community Survey, and other data sets for a variety of vintages.
 
-This package's `uscensus.data` module reads the Census Data API's [dataset catalog](https://api.census.gov/data.json) to identify the currently available data sets, fetches each data set's metadata (variables, groups, geographies) as it is needed, and caches responses in a database (e.g. SQLite). The catalog follows the [Project Open Data metadata schema](https://project-open-data.cio.gov/v1.1/schema/).
+This package's `uscensus.data` module reads the Census Data API's [dataset catalog](https://api.census.gov/data.json) to identify the currently available data sets, fetches each data set's metadata (variables, groups, geographies) as it is needed, and caches responses in a database (e.g. SQLite). The catalog follows the [DCAT-US metadata schema](https://resources.data.gov/resources/dcat-us/) (formerly the Project Open Data schema).
 
 To find what to query, search at each level: `catalog.search('health insurance')`
 ranks datasets, `dataset.search_groups('median household income')` ranks a
@@ -38,11 +39,14 @@ For detailed documentation, see the [Census Data API User Guide (PDF)](https://w
 The Census Bureau offers REST Services for geocoding addresses to
 canonical form, lon/lat, and Census geographies, based on the Master
 Address File and TIGER data. These support single address queries as
-well as a bulk interface for up to 1000 addresses at a time.
+well as a bulk interface, which the
+[documentation](https://geocoding.geo.census.gov/geocoder/Geocoding_Services_API.html)
+says takes up to 10,000 addresses at a time.
 
 This package wraps the bulk interface: `CensusBulkGeocoder` geocodes a
 pandas DataFrame of addresses in batches, with retries, saving each
-batch's results to files or a database as it goes.
+batch's results to files or a database as it goes. It sends 1,000
+addresses per batch by default (`chunksize`).
 
 ## TIGERweb REST services
 [TIGERweb](https://www.census.gov/data/developers/data-sets/TIGERweb-map-service.html)
@@ -53,11 +57,27 @@ more) for each vintage. `uscensus.tiger` queries its
 directly and returns GeoDataFrames:
 
 ```python
-from uscensus.tiger import find_layer, geoid, get_boundaries, query_features
+from uscensus.data import Catalog, QueryBuilder
+from uscensus.tiger import geoid, get_boundaries, query_features
+from uscensus.util import make_client
+from uscensus.util.datastores import SyncSqlAlchemyDataStore
 
+client = make_client(cache=SyncSqlAlchemyDataStore('sqlite:///census-cache.db'),
+                     key=api_key, sync=True)
+
+# Median gross rent for each tract in Manhattan (New York County)
+catalog = Catalog.get_catalog(client, catalog_subpath='2023/acs/acs5')
+data = (QueryBuilder(catalog.dataset[0])
+        .set_fields('NAME', 'B25064_001E')
+        .set_geo_for('tract', '*')
+        .add_geo_in('state', '36')
+        .add_geo_in('county', '061')
+        .query())
+
+# Join the results to the tract boundaries by GEOID
 tracts = get_boundaries(client, 'Census Tracts', vintage=2023,
-                        state='NY', county='061')
-gdf = tracts.join(data.set_index(geoid(data)), how='inner')  # Census Data API results
+                        state='NY', county='061', fields=('GEOID',))
+gdf = tracts.join(data.set_index(geoid(data)), how='inner')
 
 # The tract containing a point
 query_features(client, 'Census Tracts', vintage=2023,
@@ -77,4 +97,4 @@ instead.
   the suite can run offline
 
 ## License
-<a rel="license" href="http://creativecommons.org/licenses/by-sa/4.0/"><img alt="Creative Commons License" style="border-width:0" src="https://i.creativecommons.org/l/by-sa/4.0/88x31.png" /></a><br />This work is licensed under a <a rel="license" href="http://creativecommons.org/licenses/by-sa/4.0/">Creative Commons Attribution-ShareAlike 4.0 International License</a>.
+Licensed under the [Apache License, Version 2.0](LICENSE.txt).
