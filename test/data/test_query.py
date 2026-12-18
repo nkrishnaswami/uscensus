@@ -4,7 +4,7 @@ import httpx
 import pandas as pd
 import pytest
 
-from uscensus.incremental import filters, model, query, wrappers
+from uscensus.data import filters, model, query, wrappers
 from uscensus.util.errors import CensusError
 
 
@@ -1041,7 +1041,7 @@ def test_special_values_by_program(httpx_client_full_sync, monkeypatch,
 
 
 def test_special_values_lookup(httpx_client_full_sync, monkeypatch):
-    from uscensus.incremental import specialvalues as sv
+    from uscensus.data import specialvalues as sv
     ds = _as_program(_planning_dataset(httpx_client_full_sync), 'acs')
     values = sv.special_values(ds)
     assert sorted(values) == sorted(int(code) for code in ALL_ACS_CODES)
@@ -1060,7 +1060,7 @@ def test_special_values_lookup(httpx_client_full_sync, monkeypatch):
                          ('query-results-tabulated-weighted',),
                          indirect=True)
 def test_no_special_values_for_microdata(udata_httpx_client_sync):
-    from uscensus.incremental import specialvalues as sv
+    from uscensus.data import specialvalues as sv
     ds = _as_program(_udata_dataset(udata_httpx_client_sync), 'acs')
     assert ds.c_isMicrodata
     assert sv.special_values(ds) == {}

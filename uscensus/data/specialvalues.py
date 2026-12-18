@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from uscensus.incremental.wrappers import Dataset
+    from uscensus.data.wrappers import Dataset
 
 
 @dataclass(frozen=True)

@@ -10,15 +10,15 @@ from typing import TYPE_CHECKING, Self
 
 import pandas as pd
 
-from uscensus.incremental.model import USCensusBaseModel, Variable
-from uscensus.incremental.specialvalues import special_values
+from uscensus.data.model import USCensusBaseModel, Variable
+from uscensus.data.specialvalues import special_values
 from uscensus.util.webcache import afetch, fetch
 
 if TYPE_CHECKING:
     import httpx
 
-    from uscensus.incremental.model import GeographyLevel, VariableValues
-    from uscensus.incremental.wrappers import Dataset
+    from uscensus.data.model import GeographyLevel, VariableValues
+    from uscensus.data.wrappers import Dataset
 
 _logger = logging.getLogger(__name__)
 
@@ -493,7 +493,7 @@ class QueryBuilder(QueryBuilderBase):
         """Arguments:
           * dataset: the dataset to query.
           * special_values_as_na: replace the dataset's special values
-            (see `uscensus.incremental.specialvalues`; e.g. ACS
+            (see `uscensus.data.specialvalues`; e.g. ACS
             -666666666, "estimate could not be computed") with NaN in
             numeric columns, so they cannot distort arithmetic.  The
             reason for each value is kept in the field's annotation

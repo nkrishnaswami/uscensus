@@ -1,6 +1,6 @@
 import pytest
 
-from uscensus.data.states import (
+from uscensus.tiger.states import (
     get_county_boundaries,
     get_county_codes,
     get_state_boundaries,

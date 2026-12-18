@@ -8,7 +8,7 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Removed
 - The legacy Discovery interface: `DiscoveryInterface`,
   `AsyncDiscoveryInterface`, `CensusDataEndpoint` and
-  `AsyncCensusDataEndpoint`. Use `uscensus.incremental` (`Catalog`,
+  `AsyncCensusDataEndpoint`. Use `uscensus.data` (`Catalog`,
   `QueryBuilder`, `TabulationQueryBuilder`) instead; see
   [Data API example.ipynb](Data%20API%20example.ipynb).
 - The Whoosh and MongoDB text indexes, and the `whoosh` and `pymongo` extras.
@@ -40,7 +40,7 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   annotation field of each field that has one (e.g. `B19013_001EA` for an ACS
   estimate, `P13E_001NA` for a decennial count), which explains special values
   and qualifies others (e.g. `250,000+`).
-- `uscensus.incremental.specialvalues`: each program's special values
+- `uscensus.data.specialvalues`: each program's special values
   (`SpecialValue`: code, annotation and meaning), and `special_values(dataset)`
   to look them up. Add an entry to `SPECIAL_VALUES_BY_PROGRAM` to handle
   another program.
@@ -53,6 +53,13 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `ValueError`.
 
 ### Changed
+- `uscensus.data` is now the Census Data API wrapper (`Catalog`,
+  `QueryBuilder`, `TabulationQueryBuilder`, `filter_datasets`, ...), in place
+  of the Discovery interface it held before. It was developed as
+  `uscensus.incremental`, which no release contained.
+- The state and county code and boundary helpers moved from
+  `uscensus.data.states` to `uscensus.tiger.states`, and are exported from
+  `uscensus.tiger`. Importing them from `uscensus` works as before.
 - Special values become NaN in numeric columns by default, so they cannot
   distort arithmetic: the six ACS codes (e.g. -666666666) in ACS datasets, and
   -666666666 in decennial census datasets. Other programs and microdata have
@@ -80,7 +87,7 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `get_state_boundaries`, `get_county_boundaries` and the code lookups failed
   for any vintage but 2021: the download URL hard-coded the 2021 folder.
 - The API key given to `make_client` was never sent with requests.
-- The incremental API could not parse the current catalog format, so no
+- The Census Data API wrapper could not parse the current catalog format, so no
   catalog loaded.
 - Queries on datasets with a default geography sent `for=:`, which the API
   rejects.

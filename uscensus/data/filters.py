@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterable
 
-    from uscensus.incremental.wrappers import Dataset
+    from uscensus.data.wrappers import Dataset
 
 
 def _skip_none(fn: Callable[[str], bool]) -> Callable[[str | None], bool]:

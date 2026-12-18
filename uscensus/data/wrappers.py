@@ -21,7 +21,7 @@ from typing import Callable, TypeVar, cast
 import httpx
 from async_property import async_cached_property
 
-from uscensus.incremental import model
+from uscensus.data import model
 from uscensus.util.errors import CensusError
 from uscensus.util.webcache import afetch, fetch
 
