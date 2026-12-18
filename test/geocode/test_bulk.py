@@ -67,6 +67,7 @@ def test_SqlAlchemyPersister(sqla_persister):
     assert df.iloc[1].to_numpy().tolist() == ['21', '22']
 
 
+@pytest.mark.network
 def test_CensusBulkGeocoder_df(sqla_persister):
     pers = sqla_persister
     cgc = CensusBulkGeocoder(pers)
@@ -92,6 +93,7 @@ def test_CensusBulkGeocoder_df(sqla_persister):
     assert row['Geo.Block'] == '1034'
 
 
+@pytest.mark.network
 def test_CensusBulkGeocoder_rows(sqla_persister):
     pers = sqla_persister
     cgc = CensusBulkGeocoder(pers)
@@ -115,6 +117,7 @@ def test_CensusBulkGeocoder_rows(sqla_persister):
     assert row['Geo.Block'] == '1034'
 
 
+@pytest.mark.network
 def test_CensusBulkGeocoder_cols(sqla_persister):
     pers = sqla_persister
     cgc = CensusBulkGeocoder(pers)

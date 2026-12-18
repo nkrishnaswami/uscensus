@@ -64,6 +64,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 - Continuous integration runs on GitHub Actions (tests on Python 3.11 to 3.14,
   plus ruff and mypy), replacing the defunct Travis CI configuration.
+- Tests that call live Census services are marked `network` and skipped by
+  default (run them with `pytest -m network`). CI runs only the offline tests.
 - The lockfile installs on Python 3.14: pyproj, shapely, pyogrio, pydantic and
   greenlet were locked at releases without 3.14 wheels.
 - `uscensus.data` is now the Census Data API wrapper (`Catalog`,

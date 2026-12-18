@@ -90,11 +90,15 @@ Results are paged automatically. Pass `generalized=True` with
 and `get_county_boundaries` download the cartographic boundary files
 instead.
 
+## Development
+Run the tests with `uv run pytest`. Tests that call live Census services
+(boundary downloads and the geocoder) are marked `network` and skipped by
+default; run them with `uv run pytest -m network`, or everything with
+`uv run pytest -m ""`. CI runs only the offline tests.
+
 ## TODOs
 * generate API documentation
 * wrap the geocoder's single-address queries
-* mark the tests that need network access (the boundary downloads and the
-  live geocoder tests), so the suite can run offline
 
 ## License
 Licensed under the [Apache License, Version 2.0](LICENSE.txt).

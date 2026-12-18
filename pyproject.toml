@@ -25,6 +25,14 @@ dependencies = [
     "async-property~=0.2",
 ]
 
+[tool.pytest.ini_options]
+# Tests that call live Census services are deselected by default; run
+# them with `pytest -m network`.
+addopts = ["--strict-markers", "-m", "not network"]
+markers = [
+    "network: calls live Census services (deselected by default)",
+]
+
 [tool.ruff]
 target-version = "py311"
 

@@ -21,6 +21,7 @@ def test_get_county_boundaries_no_state_bad_res(client):
         get_county_boundaries(client, resolution='20k')
 
 
+@pytest.mark.network
 def test_get_county_boundaries_no_state(client):
     df = get_county_boundaries(client)
     df = df.set_index('GEOID').sort_index()
@@ -34,6 +35,7 @@ def test_get_county_boundaries_no_state(client):
     assert autauga.COUNTYFP == '001'
 
 
+@pytest.mark.network
 def test_get_county_boundaries_usps_state(client):
     df = get_county_boundaries(client, state='AL')
     df = df.set_index('GEOID').sort_index()
@@ -47,6 +49,7 @@ def test_get_county_boundaries_usps_state(client):
     assert autauga.COUNTYFP == '001'
 
 
+@pytest.mark.network
 def test_get_county_boundaries_fips_state(client):
     df = get_county_boundaries(client, state='01')
     df = df.set_index('GEOID').sort_index()
@@ -60,11 +63,13 @@ def test_get_county_boundaries_fips_state(client):
     assert autauga.COUNTYFP == '001'
 
 
+@pytest.mark.network
 def test_get_county_boundaries_bad_fips_state(client):
     df = get_county_boundaries(client, state='99')
     assert len(df.index) == 0
 
 
+@pytest.mark.network
 def test_get_county_boundaries_bad_usps_state(client):
     df = get_county_boundaries(client, state='ZZ')
     assert len(df.index) == 0
@@ -75,6 +80,7 @@ def test_get_state_boundaries_no_state_bad_res(client):
         get_state_boundaries(client, resolution='20k')
 
 
+@pytest.mark.network
 def test_get_state_boundaries_no_state(client):
     df = get_state_boundaries(client)
     df = df.set_index('GEOID').sort_index()
@@ -85,16 +91,19 @@ def test_get_state_boundaries_no_state(client):
     assert alabama.STUSPS == 'AL'
 
 
+@pytest.mark.network
 def test_get_state_boundaries_bad_fips_state(client):
     df = get_state_boundaries(client, state='99')
     assert len(df.index) == 0
 
 
+@pytest.mark.network
 def test_get_state_boundaries_bad_usps_state(client):
     df = get_state_boundaries(client, state='ZZ')
     assert len(df.index) == 0
 
 
+@pytest.mark.network
 def test_get_county_codes_no_state(client):
     df = get_county_codes(client)
     df = df.set_index(['STATEFP', 'COUNTYFP']).sort_index()
@@ -106,6 +115,7 @@ def test_get_county_codes_no_state(client):
     assert autauga.NAME == 'Autauga'
 
 
+@pytest.mark.network
 def test_get_county_codes_usps_state(client):
     df = get_county_codes(client, state='AL')
     df = df.set_index(['STATEFP', 'COUNTYFP']).sort_index()
@@ -117,6 +127,7 @@ def test_get_county_codes_usps_state(client):
     assert autauga.NAME == 'Autauga'
 
 
+@pytest.mark.network
 def test_get_county_codes_fips_state(client):
     df = get_county_codes(client, state='01')
     df = df.set_index(['STATEFP', 'COUNTYFP']).sort_index()
@@ -128,16 +139,19 @@ def test_get_county_codes_fips_state(client):
     assert autauga.NAME == 'Autauga'
 
 
+@pytest.mark.network
 def test_get_county_codes_bad_fips_state(client):
     df = get_county_codes(client, state='99')
     assert len(df.index) == 0
 
 
+@pytest.mark.network
 def test_get_county_codes_bad_usps_state(client):
     df = get_county_codes(client, state='ZZ')
     assert len(df.index) == 0
 
 
+@pytest.mark.network
 def test_get_state_codes(client):
     df = get_state_codes(client)
     df = df.set_index('STATEFP').sort_index()
@@ -147,12 +161,14 @@ def test_get_state_codes(client):
     assert alabama.STUSPS == 'AL'
 
 
+@pytest.mark.network
 def test_get_state_boundaries_other_vintage(client):
     # The download URL follows the vintage (it was fixed at 2021).
     df = get_state_boundaries(client, state='RI', vintage=2023)
     assert df.NAME.tolist() == ['Rhode Island']
 
 
+@pytest.mark.network
 def test_get_county_boundaries_state_name(client):
     # This filtered on a nonexistent STATENAME column, raising KeyError.
     df = get_county_boundaries(client, state='Alabama')
@@ -160,6 +176,7 @@ def test_get_county_boundaries_state_name(client):
     assert len(df) == 67
 
 
+@pytest.mark.network
 def test_get_state_boundaries_by_name_and_gnis(client):
     assert get_state_boundaries(client, state='Rhode Island').STUSPS.tolist() == ['RI']
     gnis = get_state_boundaries(client, state='RI').STATENS.iloc[0]
@@ -182,6 +199,7 @@ def aclient():
         'sqlite+aiosqlite:///testing.db'), sync=False)
 
 
+@pytest.mark.network
 @pytest.mark.asyncio
 async def test_async_twins_match_sync(client, aclient):
     from uscensus.tiger.states import (

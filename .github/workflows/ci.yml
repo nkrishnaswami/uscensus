@@ -43,6 +43,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
       - run: uv sync --locked
-      # test/tiger/test_states.py downloads boundary files from
-      # www2.census.gov; the other tests run offline.
+      # Offline tests only: the network tests are deselected by default,
+      # and CI doesn't run them.
       - run: uv run pytest
+
