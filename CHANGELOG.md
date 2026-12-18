@@ -16,8 +16,17 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Discovery interface.
 - `uscensus.tiger.tiger_api.get_tigerweb_catalog()` and the `arcgis` extra,
   replaced by `uscensus.tiger` below.
+- `uscensus.util.textindex` (`TextIndex`, `AsyncTextIndex`, `SqliteFts5Index`),
+  which only the Discovery interface used. Use the search methods below.
 
 ### Added
+- Full-text search at each step towards a query (`uscensus.data.search`):
+  `Catalog.search` ranks datasets by title, API path and description (with
+  `vintage` and `latest` filters); `Dataset.search_groups` ranks a dataset's
+  tables; `Dataset.search_variables` ranks its variables, preferring a table's
+  totals and the tables that best match; `search_variables_across` searches
+  several datasets. Each returns a DataFrame and builds an in-memory SQLite
+  FTS5 index the first time it is used.
 - `uscensus.tiger`: TIGERweb boundaries as GeoDataFrames, queried directly
   through the package's caching clients (sync and async), without `arcgis`.
   `list_layers` and `find_layer` find a geography's layer by name and vintage

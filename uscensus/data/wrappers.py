@@ -15,13 +15,15 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Iterable
 from functools import cached_property
 from typing import Callable, TypeVar, cast
 
 import httpx
+import pandas as pd
 from async_property import async_cached_property
 
-from uscensus.data import model
+from uscensus.data import model, search
 from uscensus.util.errors import CensusError
 from uscensus.util.webcache import afetch, fetch
 
@@ -314,6 +316,57 @@ class Dataset(_LinkedDocuments):
 
     # -- derived, non-fetching properties -------------------------------
 
+    # -- search ----------------------------------------------------------
+
+    @cached_property
+    def _group_index(self) -> search.GroupIndex:
+        return search.GroupIndex(self.groups)
+
+    @cached_property
+    def _variable_index(self) -> search.VariableIndex:
+        return search.VariableIndex(self.variables)
+
+    def search_groups(
+            self,
+            query: str,
+            *,
+            match: str = 'auto',
+            limit: int | None = 20,
+    ) -> pd.DataFrame:
+        """Rank this dataset's groups (tables) for `query`, by their
+        description (concept), e.g. "median household income".
+
+        Returns the best `limit` (None for all) as a DataFrame of group,
+        description, universe and score.  `match` is 'all' (every word
+        must match), 'any', or 'auto' ('all', falling back to 'any').
+        See `uscensus.data.search`.
+        """
+        return self._group_index.search(query, match=match, limit=limit)
+
+    def search_variables(
+            self,
+            query: str,
+            *,
+            group: str | None = None,
+            match: str = 'auto',
+            limit: int | None = 20,
+    ) -> pd.DataFrame:
+        """Rank this dataset's variables for `query`, by concept, label
+        and group, preferring a table's totals to its breakdowns and
+        variables in groups that match the query.  This fetches the
+        groups as well as the variables.
+
+        Returns the best `limit` (None for all) as a DataFrame of
+        variable, label, concept, group and score.  `group` limits the
+        search to one group, and `match` is as for `search_groups`.  See
+        `uscensus.data.search`.
+        """
+        group_relevance = (self._group_index.relevance(query, match)
+                           if self.groups else None)
+        return self._variable_index.search(
+            query, group=group, match=match, limit=limit,
+            group_relevance=group_relevance)
+
     @cached_property
     def api_url(self) -> str:
         """Find the distribution link for the JSON API, if any."""
@@ -400,3 +453,29 @@ class Catalog(_ModelDelegate):
         catalog.
         """
         return [Dataset(dataset, self.client) for dataset in self._model.dataset]
+
+    @cached_property
+    def _dataset_index(self) -> search.DatasetIndex:
+        return search.DatasetIndex(self.dataset)
+
+    def search(
+            self,
+            query: str,
+            *,
+            vintage: int | Iterable[int] | None = None,
+            latest: bool = False,
+            match: str = 'auto',
+            limit: int | None = 20,
+    ) -> pd.DataFrame:
+        """Rank the catalog's datasets for `query`, by title, keywords
+        (including the API path, e.g. "acs/acs5") and description.
+
+        Returns the best `limit` (None for all) as a DataFrame of
+        vintage, path, title, score and the `Dataset` itself.  Limit
+        the search to `vintage` (a year or years), and with `latest`
+        keep only the newest vintage of each path.  `match` is 'all'
+        (every word must match), 'any', or 'auto' ('all', falling back
+        to 'any').  See `uscensus.data.search`.
+        """
+        return self._dataset_index.search(
+            query, vintage=vintage, latest=latest, match=match, limit=limit)
