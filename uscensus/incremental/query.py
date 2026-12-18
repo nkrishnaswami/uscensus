@@ -1,36 +1,141 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 import pandas as pd
 
-from uscensus.incremental.model import USCensusBaseModel
+from uscensus.incremental.model import USCensusBaseModel, Variable
+from uscensus.incremental.specialvalues import special_values
 from uscensus.util.webcache import afetch, fetch
 
 if TYPE_CHECKING:
-    from uscensus.incremental.model import GeographyLevel, Variable
+    import httpx
+
+    from uscensus.incremental.model import GeographyLevel, VariableValues
     from uscensus.incremental.wrappers import Dataset
 
 _logger = logging.getLogger(__name__)
 
 
+class NoMatchingGeoLevelError(ExceptionGroup, ValueError):
+    """No geography level matches the requested "for" and "in"
+    geographies.  The `exceptions` attribute holds the reason each
+    candidate level was rejected.
+
+    This is both an `ExceptionGroup` and a `ValueError`, so it can be
+    caught along with the builders' other validation errors.
+    """
+
+
 def _base_field(field_name: str) -> str:
-    if field_name[-1] == 'A':
+    """Map an annotation, margin of error or special-tabulation field
+    name to the estimate variable that describes it.
+    """
+    if not field_name:
+        raise ValueError('Empty field name')
+    if field_name.endswith('A'):
         field_name = field_name[:-1]
-    if field_name[-1] == 'M':
+    if field_name.endswith('M'):
         field_name = field_name[:-1] + 'E'
-    try:
-        if match := re.fullmatch(r'(.*?)_\d{4}to(\d{4})_(\d+)SS', field_name):
-            table, year, variable = match.groups()
-            field_name = f'{table}_{year}_{variable}E'
-    except TypeError as e:
-        raise ValueError(f'Invalid value {field_name}') from e
+    if match := re.fullmatch(r'(.*?)_\d{4}to(\d{4})_(\d+)SS', field_name):
+        table, year, variable = match.groups()
+        field_name = f'{table}_{year}_{variable}E'
     return field_name
+
+
+# Fields the API accepts on geography-based aggregate datasets even
+# though their variables documents may not list them (e.g. NAME is
+# absent from the 2019 ACS 1-year variables.json).  Microdata and
+# timeseries endpoints reject them unless listed.
+_IMPLICIT_VARIABLES = {
+    'NAME': Variable(label='Geographic Area Name', predicateType='string'),
+}
+
+# The maximum number of variables in a "get" parameter.  A group(...)
+# does not count toward it.
+MAX_GET_VARIABLES = 50
+
+
+
+# Variables describing the geography clauses rather than data.
+_GEOGRAPHY_VARIABLES = frozenset({'for', 'in', 'ucgid'})
+
+
+def _has_implicit_variables(dataset: Dataset) -> bool:
+    return not dataset.c_isMicrodata and not dataset.c_isTimeseries
+
+
+def _lookup_variable(dataset: Dataset, field: str) -> tuple[str, Variable] | None:
+    """Find the variable describing `field`, preferring an exact match
+    over the estimate variable from `_base_field`.
+
+    Returns the name of the matched variable and its definition.
+    """
+    variables = dataset.variables
+    if variable := variables.get(field):
+        return field, variable
+    base_field = _base_field(field)
+    if variable := variables.get(base_field):
+        return base_field, variable
+    if field in _IMPLICIT_VARIABLES and _has_implicit_variables(dataset):
+        return field, _IMPLICIT_VARIABLES[field]
+    return None
+
+
+def _with_annotations(dataset: Dataset, fields: Iterable[str]) -> list[str]:
+    """Add the annotation field (e.g. B19013_001EA) after each estimate
+    or margin of error field that has one, per the estimate variable's
+    `attributes`.  Fields already requested are not repeated.
+    """
+    fields = list(fields)
+    seen = set(fields)
+    ret = []
+    for field in fields:
+        ret.append(field)
+        found = _lookup_variable(dataset, field)
+        if not found:
+            continue
+        annotation = f'{field}A'
+        if (annotation not in seen and
+                annotation in found[1].attributes.split(',')):
+            ret.append(annotation)
+            seen.add(annotation)
+    return ret
+
+
+_DATE_TOKEN = r'\d{4}(?:-(?:Q[1-4]|\d{2}(?:-\d{2})?))?'
+
+
+def _check_datetime_value(field: str, variable: Variable, value: object) -> None:
+    """Check a value for a datetime predicate such as "time" against
+    the forms the API accepts: "2023", "2023-01", "2023-Q1", "from X",
+    "to X" and "from X to Y", and the variable's month/quarter support.
+    """
+    if not isinstance(value, (str, int)) or isinstance(value, bool):
+        raise TypeError(
+            f'Predicate "{field}" requires date/time strings: "{value!r}"')
+    text = str(value)
+    match = re.fullmatch(r'from (\S+)(?: to (\S+))?|to (\S+)|(\S+)', text)
+    tokens = [token for token in (match.groups() if match else ()) if token]
+    if not tokens or not all(re.fullmatch(_DATE_TOKEN, t) for t in tokens):
+        raise ValueError(
+            f'Unsupported date/time for "{field}": "{text}" (expected e.g. '
+            '"2023", "2023-01", "from 2022 to 2023", "from 2023-01" '
+            'or "to 2023-06")')
+    flags = variable.datetime
+    if not flags:
+        return
+    for token in tokens:
+        if '-Q' in token and not flags.quarter:
+            raise ValueError(f'"{field}" does not support quarters: "{text}"')
+        if re.fullmatch(r'\d{4}-\d{2}(?:-\d{2})?', token) and not flags.month:
+            raise ValueError(f'"{field}" does not support months: "{text}"')
 
 
 PredicateScalarValue = int | float | str | tuple[int, int]
@@ -46,20 +151,31 @@ def _format_predicate_values(values: list[PredicateScalarValue]) -> str:
     return ','.join(_format_predicate_value(value) for value in values)
 
 
-def _all_numeric(values: Iterable[PredicateScalarValue], type: type[int | float]) -> bool:
-    def is_convertible(value):
+def _is_numeric(value: object, numeric_type: type[int | float]) -> bool:
+    if isinstance(value, tuple):
+        return (len(value) == 2 and
+                all(_is_numeric(v, numeric_type) for v in value))
+    if isinstance(value, bool):
+        return False
+    if numeric_type is int and isinstance(value, float):
+        return value.is_integer()
+    if isinstance(value, (int, float, str)):
         try:
-            if isinstance(value, tuple):
-                type(value[0])
-                type(value[1])
-                return True
-            type(value)
-            return True
-        except Exception:
-            _logger.error('unable to convert %s to %s',
-                          value, type.__name__, exc_info=True)
+            numeric_type(value)
+        except ValueError:
             return False
-    return all(is_convertible(value) for value in values)
+        return True
+    return False
+
+
+def _all_numeric(values: Iterable[PredicateScalarValue],
+                 numeric_type: type[int | float]) -> bool:
+    for value in values:
+        if not _is_numeric(value, numeric_type):
+            _logger.debug('unable to convert %r to %s',
+                          value, numeric_type.__name__)
+            return False
+    return True
 
 
 def _all_string(values: Iterable[PredicateScalarValue]) -> bool:
@@ -76,21 +192,52 @@ class QueryBuilderBase(ABC):
         self.geo_in: dict[str, list[str]] = {}
         self.predicates: dict[str, list[PredicateScalarValue]] = {}
 
-    @abstractmethod
     def _make_params(self) -> dict[str, str]:
         """Assemble the QueryBuilderBase subclass contents into
-        request query parameters.
+        request query parameters, for a single-request query.
 
         """
+        raise NotImplementedError
+
+    def _param_sets(self) -> list[dict[str, str]]:
+        """The query parameters for each request needed by the query."""
+        return [self._make_common_params() | self._make_params()]
+
     @abstractmethod
-    def _make_dataframe(self, data: dict) -> pd.DataFrame:
+    def _make_dataframe(self, data: list) -> pd.DataFrame:
         """Convert the API JSON response into a DataFrame."""
 
-    def set_geo_for(self, geo_for: str, *values: str) -> QueryBuilderBase:
+    def _empty_dataframe(self, params: dict[str, str]) -> pd.DataFrame:
+        """The result when the API finds no data matching `params`."""
+        return pd.DataFrame()
+
+    async def _aprepare(self) -> None:
+        """Load (with an async client) any further metadata needed to
+        build the query.
+        """
+
+    def _combine(self, frames: list[pd.DataFrame]) -> pd.DataFrame:
+        """Combine the results of the requests from `_param_sets`."""
+        if len(frames) != 1:
+            raise ValueError(f'Expected one result, got {len(frames)}')
+        return frames[0]
+
+    def _response_dataframe(self, resp: httpx.Response,
+                            params: dict[str, str]) -> pd.DataFrame:
+        # The API responds "204 No Content" when nothing matches.
+        if resp.status_code == 204 or not resp.content.strip():
+            return self._empty_dataframe(params)
+        return self._make_dataframe(resp.json())
+
+    def set_geo_for(self, geo_for: str, *values: str) -> Self:
         """Set the Census geographies for which to retrieve data."""
         geo_level = self.dataset.geography.levels.get(geo_for)
         if not geo_level:
             raise ValueError(f'Invalid "for" geography "{geo_for}"')
+        if not values:
+            raise ValueError(
+                f'No values given for "for" geography "{geo_for}"; '
+                'use "*" for all')
         if '*' in values and len(values) > 1:
             raise ValueError(
                 'Cannot specify wildcard "for" geography with other values')
@@ -99,11 +246,15 @@ class QueryBuilderBase(ABC):
         self.geo_for_values = list(values)
         return self
 
-    def add_geo_in(self, geo_in: str, *values: str) -> QueryBuilderBase:
+    def add_geo_in(self, geo_in: str, *values: str) -> Self:
         """Indicate the Census geographies containing the "for"
         geography, if required.
 
         """
+        if not values:
+            raise ValueError(
+                f'No values given for "in" geography "{geo_in}"; '
+                'use "*" for all')
         if '*' in values and len(values) > 1:
             raise ValueError(
                 'Cannot specify wildcard "in" predicate with other values')
@@ -112,24 +263,24 @@ class QueryBuilderBase(ABC):
 
     def add_predicate(self,
                       field: str,
-                      *values: str | int | float | tuple[int, int]) -> QueryBuilderBase:
+                      *values: str | int | float | tuple[int, int]) -> Self:
         """Set a desired predicate to qualify the query.
 
         The values may be scalar to set discrete predicate values or,
         for a numerical typed variable, a 2-tuple to set a range.
 
         NOTE: "for" and "in" predicates should be set using the special-purpose
-        `set_geo_for` and `set_geo_in` methods.
+        `set_geo_for` and `add_geo_in` methods.
 
         """
         if field == 'for' or field == 'in':
-            raise ValueError('Set "for" and "in" using set_geo_* methods.')
-        if (base_field := _base_field(field)) not in self.dataset.variables:
-            base_field = field
-        variable = self.dataset.variables.get(base_field)
-        _logger.info('Values: %s', values)
-        if not variable:
+            raise ValueError(
+                'Set "for" and "in" using set_geo_for and add_geo_in.')
+        found = _lookup_variable(self.dataset, field)
+        _logger.debug('Predicate %s values: %s', field, values)
+        if not found:
             raise ValueError(f'Unknown predicate "{field}"')
+        _, variable = found
         if variable.predicateType == 'int' and not _all_numeric(values, int):
             raise TypeError(
                 f'Predicate "{field}" requires int values: "{values}"')
@@ -143,20 +294,38 @@ class QueryBuilderBase(ABC):
         if variable.predicateType == 'ucgid' and not _all_string(values):
             raise TypeError(
                 f'Predicate "{field}" requires UCGID values: "{values}"')
+        if variable.predicateType == 'datetime':
+            for value in values:
+                _check_datetime_value(field, variable, value)
 
         self.predicates[field] = list(values)
         return self
+
+    def set_ucgid(self, *values: str) -> Self:
+        """Select geographies by Uniform Census Geography Identifier
+        (e.g. "0400000US36" for New York State) instead of "for"/"in".
+        """
+        return self.add_predicate('ucgid', *values)
 
     def _validate_geo(self) -> None:
         """Ensure that all required geographic information has been
         set and is consistent.
 
         """
-        # Is `for` required but missing?
-        if not self.geo_for_values and not self.dataset.geography.has_default:
-            raise ValueError('Geography is required')
+        # Is geography given by UCGID?  The API ignores "for" when a
+        # ucgid predicate is present, so don't allow both.
+        if 'ucgid' in self.predicates:
+            if self.geo_for_level or self.geo_in:
+                raise ValueError(
+                    'Cannot combine a ucgid predicate with "for"/"in" '
+                    'geographies (the API ignores "for" given ucgid)')
+            return
         # Is `for` using a default?
         if not self.geo_for_level:
+            if not self.dataset.geography.has_default:
+                raise ValueError('Geography is required')
+            if self.geo_in:
+                raise ValueError('"in" geography given without "for" geography')
             return
 
         geo_level = self._determine_geo_level()
@@ -164,8 +333,6 @@ class QueryBuilderBase(ABC):
         # Check invariants for values for `in` constraints that don't
         # depend on order.
         for level_id, values in self.geo_in.items():
-            if level_id not in geo_level.requires:
-                raise ValueError(f'Unexpected "in" geography "{level_id}"')
             if '*' in values and level_id not in geo_level.wildcard:
                 raise ValueError(
                     f'Unexpected wildcard in "in" geography "{level_id}"')
@@ -196,8 +363,10 @@ class QueryBuilderBase(ABC):
                             'level with wildcard')
 
     def _determine_geo_level(self) -> GeographyLevel:
-        # Find this `for` geography's level descriptor
-        errors: list[ValueError] = []
+        """Find the descriptor for this `for` geography whose `in`
+        requirements match the `in` geographies given.
+        """
+        errors: list[Exception] = []
         geo_levels = self.dataset.geography.levels.get(self.geo_for_level)
         if not geo_levels:
             raise ValueError(f'No levels found for geography {self.geo_for_level}')
@@ -207,10 +376,15 @@ class QueryBuilderBase(ABC):
                 return geo_level
             except ValueError as e:
                 errors.append(e)
-        raise ExceptionGroup('No matching geo level', errors)
-
+        raise NoMatchingGeoLevelError('No matching geo level', errors)
 
     def _validate_geo_level(self, geo_level: GeographyLevel) -> None:
+        # Are there `in` geographies this level doesn't accept?
+        for level_id in self.geo_in:
+            if level_id not in geo_level.requires:
+                raise ValueError(
+                    f'Unexpected "in" geography "{level_id}" for '
+                    f'level {geo_level}')
         # Does it have any required `in` geographies?
         for level_id in geo_level.requires:
             # Are they missing?
@@ -229,9 +403,10 @@ class QueryBuilderBase(ABC):
 
         """
         self._validate_geo()
-        params = {
-            'for': f'{self.geo_for_level}:{",".join(self.geo_for_values)}',
-        }
+        params = {}
+        if self.geo_for_level:
+            params['for'] = (
+                f'{self.geo_for_level}:{",".join(self.geo_for_values)}')
         if self.geo_in:
             params['in'] = ' '.join((f'{level}:{",".join(values)}'
                                      for level, values in self.geo_in.items()))
@@ -239,31 +414,72 @@ class QueryBuilderBase(ABC):
             params[predicate] = _format_predicate_values(value)
         return params
 
-    def _prepare_fetch_args(self) -> dict:
-        return {
+    def _check_required_variables(self, *requested: Iterable[str]) -> None:
+        """Ensure the dataset's required variables are predicates or in
+        one of the `requested` collections.
+
+        The geography pseudo-variables are set with `set_geo_for`,
+        `add_geo_in` and `set_ucgid` instead: a required "for" (as in
+        e.g. 1986 County Business Patterns) means a geography must be
+        given rather than defaulted.
+        """
+        required = set(self.dataset.required_variables or {})
+        missing = required - _GEOGRAPHY_VARIABLES - set(self.predicates)
+        for names in requested:
+            missing -= set(names)
+        if ('for' in required and not self.geo_for_level and
+                'ucgid' not in self.predicates):
+            missing.add('for (use set_geo_for or set_ucgid)')
+        if missing:
+            raise ValueError(
+                f'Request missing required variables: {sorted(missing)}')
+
+    def _prepare_fetch_args(self) -> list[dict]:
+        """The `fetch` arguments for each request needed by the query."""
+        return [{
             'url': self.dataset.api_url,
             'session':  self.dataset.client,
-            'params': self._make_common_params() | self._make_params(),
-        }
+            'params': params,
+        } for params in self._param_sets()]
 
     def query(self) -> pd.DataFrame:
         """Issue the query represented by the `QueryBuilderBase` and
         return the results as a pandas DataFrame.
 
         """
-        resp = fetch(**self._prepare_fetch_args())
-        return self._make_dataframe(resp.json())
+        return self._with_geography(self._combine([
+            self._response_dataframe(fetch(**args), args['params'])
+            for args in self._prepare_fetch_args()]))
 
     async def aquery(self) -> pd.DataFrame:
         """Issue the query represented by the `QueryBuilderBase` and
         return the results as a pandas DataFrame.
 
-        """
-        self._validate_geo()
-        resp = await afetch(**self._prepare_fetch_args())
-        resp.raise_for_status()
-        return self._make_dataframe(resp.json())
+        Requires an async client, and that the dataset's metadata have
+        been loaded with `await dataset.aload()` before building the
+        query.
 
+        """
+        await self._aprepare()
+        args_list = self._prepare_fetch_args()
+        responses = await asyncio.gather(
+            *(afetch(**args) for args in args_list))
+        return self._with_geography(self._combine([
+            self._response_dataframe(resp, args['params'])
+            for resp, args in zip(responses, args_list, strict=True)]))
+
+    def _with_geography(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Record the geography code columns (e.g. state, county,
+        tract), in order, in `df.attrs['geography']`, for
+        `uscensus.tiger.geoid`.
+        """
+        names = set(self.dataset.geography.levels)
+        for levels in self.dataset.geography.levels.values():
+            for level in levels:
+                names.update(level.requires)
+        df.attrs['geography'] = [column for column in df.columns
+                                 if column in names]
+        return df
 
 
 class QueryBuilder(QueryBuilderBase):
@@ -272,70 +488,192 @@ class QueryBuilder(QueryBuilderBase):
 
     """
 
-    def __init__(self, dataset: Dataset) -> None:
+    def __init__(self, dataset: Dataset, *,
+                 special_values_as_na: bool = True) -> None:
+        """Arguments:
+          * dataset: the dataset to query.
+          * special_values_as_na: replace the dataset's special values
+            (see `uscensus.incremental.specialvalues`; e.g. ACS
+            -666666666, "estimate could not be computed") with NaN in
+            numeric columns, so they cannot distort arithmetic.  The
+            reason for each value is kept in the field's annotation
+            column (e.g. B19013_001EA is "-" where B19013_001E was
+            -666666666); request those with
+            `set_fields(..., annotations=True)`.  Note that an ACS
+            margin of error of -555555555 (annotation "*****") marks a
+            controlled estimate, whose margin of error is effectively
+            zero rather than unknown.
+
+        """
         super().__init__(dataset)
         self.fields: list[str] = []
         self.group: str | None = None
+        self.descriptive = False
+        self.special_values_as_na = special_values_as_na
 
-    def set_fields(self, *fields: str) -> QueryBuilder:
-        """Set the data fields (variables) to request from the API."""
+    def set_fields(self, *fields: str, annotations: bool = False) -> Self:
+        """Set the data fields (variables) to request from the API.
+
+        With `annotations`, also request the annotation field of each
+        estimate (`...E`) or margin of error (`...M`) field that has
+        one.  Annotations explain special values (e.g. "-" for an
+        estimate that could not be computed) and qualify others (e.g.
+        "250,000+" for a top-coded median).
+
+        The API allows at most `MAX_GET_VARIABLES` per request; longer
+        lists for aggregate datasets are split across several requests
+        whose results are joined on their geography and predicate
+        columns.
+        """
+        if duplicates := sorted({f for f in fields if fields.count(f) > 1}):
+            # The API would return duplicate columns.
+            raise ValueError(f'Fields requested more than once: {duplicates}')
         suggestedWeights = set()
         requestedWeights = set()
         for field in fields:
-            base_field = _base_field(field)
-            if base_field not in self.dataset.variables:
-                base_field = field
-            variable = self.dataset.variables.get(base_field)
-            if not variable:
+            found = _lookup_variable(self.dataset, field)
+            if not found:
                 raise ValueError(f'Unknown field "{field}"')
+            name, variable = found
             if variable.predicateOnly:
                 raise ValueError(f'Field "{field}" is predicate-only')
             if self.dataset.c_isMicrodata:
                 if variable.isWeight:
-                    requestedWeights.add(base_field)
+                    requestedWeights.add(name)
                 elif variable.suggestedWeight:
                     suggestedWeights.add(variable.suggestedWeight)
         if suggestedWeights - requestedWeights:
             raise ValueError(
                 'Suggested weights not requested for microdata endpoint')
+        if annotations:
+            fields = tuple(_with_annotations(self.dataset, fields))
+        if len(fields) > MAX_GET_VARIABLES and self.dataset.c_isMicrodata:
+            raise ValueError(
+                f'At most {MAX_GET_VARIABLES} fields may be requested from '
+                'a microdata endpoint: its rows cannot be matched across '
+                'requests')
 
         self.fields = list(fields)
         return self
 
-    def set_group(self, group: str) -> QueryBuilder:
-        """Set the data group (table) to request from the API."""
+    def set_group(self, group: str) -> Self:
+        """Set the data group (table) to request from the API.
+
+        Fields set with `set_fields` must not also be in the group
+        (which includes NAME and GEO_ID); this is checked when the
+        query is run.
+        """
         if group not in self.dataset.groups:
             raise ValueError(f'Unknown group {group}')
 
         self.group = group
         return self
 
-    def _make_params(self):
-        # required = self.dataset.required_variables
-        # _logger.info(f'required variables: {required}')
-        # missing = set(required) - set(self.predicates) \
-        #     - set(self.fields)
-        # if missing:
-        #     raise ValueError(f'Request missing required variables: {missing}')
-        group = [f'group({self.group})'] if self.group else []
-        return {
-            'get': ','.join(self.fields + group),
-        }
+    def set_descriptive(self, descriptive: bool = True) -> Self:
+        """Ask the API for each column's label too.  The labels are
+        returned in the result DataFrame's `attrs['labels']`, a dict
+        from column name to label.
+        """
+        self.descriptive = descriptive
+        return self
 
-    def _make_dataframe(self, data: dict) -> pd.DataFrame:
-        ret = pd.DataFrame(data=data[1:], columns=data[0])
+    async def _aprepare(self) -> None:
+        if self.group:
+            await self.dataset.groups[self.group].avariables
+
+    def _check_group_overlap(self) -> None:
+        """The API returns a field requested both on its own and in
+        the group (which includes e.g. NAME and GEO_ID) twice, so don't
+        allow it.
+        """
+        if not self.group or not self.fields:
+            return
+        group_variables = self.dataset.groups[self.group].variables
+        if overlap := [field for field in self.fields if field in group_variables]:
+            raise ValueError(
+                f'Fields also in group {self.group}: {overlap}; the API '
+                'would return them twice')
+
+    def _param_sets(self) -> list[dict[str, str]]:
+        common = self._make_common_params()
+        self._check_required_variables(self.fields)
+        if not self.fields and not self.group:
+            raise ValueError('No fields or group requested')
+        self._check_group_overlap()
+        chunks = [self.fields[i:i + MAX_GET_VARIABLES]
+                  for i in range(0, len(self.fields), MAX_GET_VARIABLES)]
+        group = [f'group({self.group})'] if self.group else []
+        param_sets = []
+        for idx, chunk in enumerate(chunks or [[]]):
+            params = dict(common)
+            params['get'] = ','.join(chunk + (group if idx == 0 else []))
+            if self.descriptive:
+                params['descriptive'] = 'true'
+            param_sets.append(params)
+        return param_sets
+
+    def _empty_dataframe(self, params: dict[str, str]) -> pd.DataFrame:
+        # Mirror the API's column order: requested fields, predicates,
+        # then geography levels from outermost to the "for" level.
+        columns = [field for field in params['get'].split(',')
+                   if field and not field.startswith('group(')]
+        columns += [p for p in self.predicates if p not in columns]
+        columns += list(self.geo_in)
+        if self.geo_for_level:
+            columns.append(self.geo_for_level)
+        return self._make_dataframe([columns])
+
+    def _combine(self, frames: list[pd.DataFrame]) -> pd.DataFrame:
+        labels: dict[str, str] = {}
+        for frame in frames:
+            labels |= frame.attrs.get('labels', {})
+        ret = frames[0]
+        if len(frames) > 1:
+            # Join the chunks on the columns they share other than the
+            # requested fields: the geography and predicate columns.
+            keys = [column for column in frames[0].columns
+                    if column not in self.fields and
+                    all(column in frame.columns for frame in frames[1:])]
+            if not keys:
+                raise ValueError('No shared columns to join results on')
+            for frame in frames[1:]:
+                ret = ret.merge(frame, on=keys, how='outer')
+            ordered = [field for field in self.fields if field in ret.columns]
+            ret = ret[ordered + [c for c in ret.columns if c not in ordered]]
+        if labels:
+            ret.attrs['labels'] = labels
+        return ret
+
+    def _column_variable(self, column: str) -> Variable | None:
+        """The variable describing a result column, if known."""
+        if variable := self.dataset.variables.get(column):
+            return variable
+        # Unlisted annotation columns (e.g. B01001_001EA) hold codes,
+        # so don't type them as their estimate.
+        if column.endswith('A'):
+            return None
+        found = _lookup_variable(self.dataset, column)
+        return found[1] if found else None
+
+    def _make_dataframe(self, data: list) -> pd.DataFrame:
+        header, rows = data[0], data[1:]
+        labels = None
+        if self.descriptive and rows:
+            labels = dict(zip(header, rows[0], strict=False))
+            rows = rows[1:]
+        ret = pd.DataFrame(data=rows, columns=header)
 
         # Fix up data types
-        fields = list(self.fields)
-        if self.group:
-            group = self.dataset.groups[self.group]
-            fields += list(group.variables.keys())
-        for field in fields:
-            base_field = _base_field(field)
-            if variable := self.dataset.variables.get(base_field):
-                predicate_type = variable.predicateType
-                if predicate_type in ('int', 'float'):
-                    ret[field] = pd.to_numeric(ret[field], errors='coerce')
+        codes = list(special_values(self.dataset))
+        for column in ret.columns:
+            variable = self._column_variable(column)
+            if variable and variable.predicateType in ('int', 'float'):
+                values = pd.to_numeric(ret[column], errors='coerce')
+                if self.special_values_as_na and codes:
+                    values = values.mask(values.isin(codes))
+                ret[column] = values
+        if labels:
+            ret.attrs['labels'] = labels
         return ret
 
 
@@ -349,26 +687,54 @@ class RecodeValue(USCensusBaseModel):
     d: list[list[str | int | RecodeRange]]
 
 
-def _check_valid_recode_value(
-        value: str | int | RecodeRange,
-        valid_values: set[int]) -> bool:
-    if isinstance(value, int):
-        if value not in valid_values:
-            return False
-    elif isinstance(value, str):
-        try:
-            if int(value) not in valid_values:
-                return False
-        except ValueError:
-            return False
-    elif isinstance(value, RecodeRange):
-        for val in range(int(value.mn), int(value.mx) + 1):
-            if val not in valid_values:
-                return False
-    else:
-        raise ValueError(
-            f'Unexpected recode value type: {type(value).__name__}')
-    return True
+def _as_number(value: object) -> int | float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return value
+    if isinstance(value, str):
+        for numeric_type in (int, float):
+            try:
+                return numeric_type(value)
+            except ValueError:
+                pass
+    return None
+
+
+class _ValueDomain:
+    """The valid values of a variable: its enumerated codes plus its
+    value ranges, kept as merged intervals so large ranges are cheap to
+    check.
+    """
+
+    def __init__(self, values: VariableValues) -> None:
+        self.codes: set[str] = set(values.item or {})
+        intervals: list[tuple[int | float, int | float]] = [
+            (value_range.min, value_range.max)
+            for value_range in values.range or []]
+        for code in self.codes:
+            if (number := _as_number(code)) is not None:
+                intervals.append((number, number))
+        intervals.sort()
+        merged: list[list[int | float]] = []
+        for start, end in intervals:
+            # Merge overlapping or (integer-)adjacent intervals.
+            if merged and start <= merged[-1][1] + 1:
+                merged[-1][1] = max(merged[-1][1], end)
+            else:
+                merged.append([start, end])
+        self.intervals = merged
+
+    def _covers(self, lo: int | float, hi: int | float) -> bool:
+        return any(start <= lo and hi <= end for start, end in self.intervals)
+
+    def __contains__(self, value: object) -> bool:
+        if isinstance(value, RecodeRange):
+            return value.mn <= value.mx and self._covers(value.mn, value.mx)
+        if isinstance(value, (str, int, float)) and str(value) in self.codes:
+            return True
+        number = _as_number(value)
+        return number is not None and self._covers(number, number)
 
 
 def _check_valid_recode_values(
@@ -381,16 +747,13 @@ def _check_valid_recode_values(
     """
     if not variable.values:
         return True
-    valid_values: set[int] = set()
-    if variable.values.item:
-        valid_values.update(int(x) for x in variable.values.item)
-    if variable.values.range:
-        for recode_range in variable.values.range:
-            valid_values.update(range(int(recode_range.min),
-                                      int(recode_range.max) + 1))
+    domain = _ValueDomain(variable.values)
     for category_def in category_defs:
         for value in category_def:
-            if not _check_valid_recode_value(value, valid_values):
+            if not isinstance(value, (str, int, RecodeRange)):
+                raise ValueError(
+                    f'Unexpected recode value type: {type(value).__name__}')
+            if value not in domain:
                 raise ValueError(
                     f'Invalid recode value {value} for "{base_var}"')
     return True
@@ -413,7 +776,7 @@ class TabulationQueryBuilder(QueryBuilderBase):
         self.cols: list[str] = []
         self.recodes: dict[str, RecodeValue] = {}
 
-    def set_weight(self, weight: str) -> TabulationQueryBuilder:
+    def set_weight(self, weight: str) -> Self:
         """Select the weight variable to use for the tabulation.
 
         Valid weights can be retrieved from the dataset's
@@ -430,7 +793,7 @@ class TabulationQueryBuilder(QueryBuilderBase):
         self.weight = weight
         return self
 
-    def set_avg(self, avg: str) -> TabulationQueryBuilder:
+    def set_avg(self, avg: str) -> Self:
         """Return average values the specified continuous-valued field
         instead of returning a sum of sample units.
 
@@ -444,8 +807,12 @@ class TabulationQueryBuilder(QueryBuilderBase):
         self.avg = avg
         return self
 
-    def set_rows(self, *rows: str):
-        """Set the rows for the custom tabulation."""
+    def set_rows(self, *rows: str) -> Self:
+        """Set the rows for the custom tabulation.
+
+        Rows may name variables or recodes; add recodes with
+        `add_recode` before naming them here.
+        """
         for row in rows:
             if row not in self.recodes:
                 variable = self.dataset.variables.get(row)
@@ -454,8 +821,12 @@ class TabulationQueryBuilder(QueryBuilderBase):
         self.rows = list(rows)
         return self
 
-    def set_cols(self, *cols: str):
-        """Set the columns for the custom tabulation."""
+    def set_cols(self, *cols: str) -> Self:
+        """Set the columns for the custom tabulation.
+
+        Columns may name variables or recodes; add recodes with
+        `add_recode` before naming them here.
+        """
         for col in cols:
             if col not in self.recodes:
                 variable = self.dataset.variables.get(col)
@@ -466,8 +837,13 @@ class TabulationQueryBuilder(QueryBuilderBase):
         return self
 
     def add_recode(self, new_var: str, base_var: str,
-                   *category_defs: list[str | int | RecodeRange]):
-        """Specify how to recode an existing variable with a new name."""
+                   *category_defs: list[str | int | RecodeRange]) -> Self:
+        """Specify how to recode an existing variable with a new name.
+
+        Each category definition is a list of the base variable's
+        values (codes or `RecodeRange`s) making up one new category.
+        Call this before using `new_var` in `set_rows` or `set_cols`.
+        """
         variable = self.dataset.variables.get(base_var)
         if not variable:
             raise ValueError(f'Unknown field "{base_var}"')
@@ -476,13 +852,10 @@ class TabulationQueryBuilder(QueryBuilderBase):
         self.recodes[new_var] = RecodeValue(b=base_var, d=list(category_defs))
         return self
 
-    def _make_params(self):
+    def _make_params(self) -> dict[str, str]:
         ret = {}
 
-        missing = set(self.dataset.required_variables or {}) - \
-            set(self.predicates) - set(self.cols) - set(self.rows)
-        if missing:
-            raise ValueError(f'Failed to set required predicates: {missing}')
+        self._check_required_variables(self.cols, self.rows)
 
         tabulate_args = []
         if self.weight:
@@ -493,22 +866,25 @@ class TabulationQueryBuilder(QueryBuilderBase):
 
         if not self.cols and not self.rows:
             raise ValueError('At least one of col or row must be specified')
-        if 'for' in self.cols or ('for' in self.rows and not self.geo_for_level):
+        if ('for' in self.cols or 'for' in self.rows) and not self.geo_for_level:
             raise ValueError(
                 'Disaggregation by geography requested without specifying geography')
+        # The API expects e.g. "row+AGEP" and "recode+NEWVAR=..." with a
+        # literal "+": it rejects "recode%2BNEWVAR".  httpx encodes a
+        # space in a parameter name as "+", so use spaces here.
         for row in self.rows:
-            ret[f'row+{row}'] = ''
+            ret[f'row {row}'] = ''
         for col in self.cols:
-            ret[f'col+{col}'] = ''
+            ret[f'col {col}'] = ''
 
         for new_var, recode in self.recodes.items():
             if new_var not in self.cols and new_var not in self.rows:
                 raise ValueError(f'Unused recode "{new_var}"')
-            ret[f'recode+{new_var}'] = recode.to_json()
+            ret[f'recode {new_var}'] = recode.model_dump_json()
 
         return ret
 
-    def _make_dataframe(self, data: dict) -> pd.DataFrame:
+    def _make_dataframe(self, data: list) -> pd.DataFrame:
         # The returned dataset column headers are the row variable
         # names along with JSON dictionaries with each combination of
         # column variables' names and values.

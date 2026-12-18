@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from enum import Enum
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -44,9 +44,9 @@ class VariableValues(USCensusBaseModel):
 
 
 class VariableDatetime(USCensusBaseModel):
-    year: bool | None
-    month: bool | None
-    quarter: bool | None
+    year: bool | None = None
+    month: bool | None = None
+    quarter: bool | None = None
 
 
 class Variable(USCensusBaseModel):
@@ -86,12 +86,34 @@ class Groups(USCensusBaseModel):
     groups: list[Group]
 
 
-class Sort(USCensusBaseModel):
-    unknown: int
-
-
 class Sorts(USCensusBaseModel):
-    sorts: list[Sort]
+    # Every dataset checked (in 2026) has an empty list, so the entry
+    # structure is unknown; keep entries as raw JSON objects.
+    sorts: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ExampleGeography(USCensusBaseModel):
+    name: str
+    exampleValue: str = ''
+    geoLevelDisplay: str = ''
+    referenceDate: datetime.date | None = None
+
+
+class ExampleTabulate(USCensusBaseModel):
+    name: str
+    position: str = ''
+
+
+class Examples(USCensusBaseModel):
+    """Example query parts for a dataset: fields to get, tabulation
+    roles, predicate values, and example values for each geography level.
+    """
+
+    get: list[str] = Field(default_factory=list)
+    tabulate: list[ExampleTabulate] = Field(default_factory=list)
+    predicates: dict[str, str] = Field(default_factory=dict)
+    defaultGeography: list[DefaultLevel] = Field(default_factory=list)
+    fips: list[ExampleGeography] = Field(default_factory=list)
 
 
 class PublicPrivate(Enum):
@@ -100,21 +122,35 @@ class PublicPrivate(Enum):
 
 
 class DcatDistribution(USCensusBaseModel):
-    type_: Annotated[str, Field('@type')]
-    accessURL: str
-    description: str
-    format: str
-    mediaType: str
-    title: str
+    type_: Annotated[str, Field(alias='@type')] = ''
+    accessURL: str = ''
+    description: str = ''
+    format: str = ''
+    mediaType: str = ''
+    title: str = ''
 
 
 class DcatContact(USCensusBaseModel):
-    fn: str
-    hasEmail: str
+    fn: str = ''
+    hasEmail: str = ''
 
 
 class DcatDatasetType(Enum):
-    Dataset = 'dcat:Dataset'
+    # Older catalogs used the prefixed form; current ones (2026) do not.
+    Dataset = 'Dataset'
+    DcatDataset = 'dcat:Dataset'
+
+
+class DcatDescribed(USCensusBaseModel):
+    """A DCAT `Location` or `PeriodOfTime` with only a description."""
+
+    type_: Annotated[str, Field(alias='@type')] = ''
+    description: str = ''
+
+
+class DcatStandard(USCensusBaseModel):
+    id_: Annotated[str, Field(alias='@id')] = ''
+    type_: Annotated[str, Field(alias='@type')] = ''
 
 
 class Dataset(USCensusBaseModel):
@@ -147,8 +183,10 @@ class Dataset(USCensusBaseModel):
     c_isCube: bool | None = None
     c_isAggregate: bool | None = None
     c_isAvailable: bool | None = None
-    spatial: str | None = None
-    temporal: str | None = None
+    c_isTimeseries: bool | None = None
+    # Strings in older catalogs; lists of described objects in current ones.
+    spatial: str | list[DcatDescribed] | None = None
+    temporal: str | list[DcatDescribed] | None = None
 
 
 class Catalog(USCensusBaseModel):
@@ -157,6 +195,7 @@ class Catalog(USCensusBaseModel):
     context: Annotated[str, Field(alias='@context')]
     id_: Annotated[str, Field(alias='@id')]
     type_: Annotated[str, Field(alias='@type')]
-    conformsTo: str
+    # A URL string in older catalogs; a Standard object in current ones.
+    conformsTo: str | DcatStandard = ''
     describedBy: str
     dataset: list[Dataset]

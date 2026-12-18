@@ -1,5 +1,11 @@
-"""Retrieves state abbreviations, names, FIPS and GNS codes as a
-pandas DataFrame.
+"""State and county codes and boundaries from the Census Bureau's
+cartographic boundary files.
+
+The boundary files are generalized (at resolution '20m', '5m' or
+'500k') and clipped to the shoreline, which suits national and state
+maps, and each vintage is one download, cached.  For other geographies
+(tracts, places, ZCTAs, districts, ...), full-resolution geometry or
+only part of the country, use `uscensus.tiger` (TIGERweb).
 """
 
 import re
@@ -30,7 +36,7 @@ def _get_boundaries(
     if resolution not in BOUNDARY_RESOLUTIONS:
         raise ValueError(f'Invalid resolution {resolution}')
     basename = f'cb_{vintage}_us_all_{resolution}'
-    url = f'https://www2.census.gov/geo//tiger/GENZ2021/gdb/{basename}.zip'
+    url = f'https://www2.census.gov/geo/tiger/GENZ{vintage}/gdb/{basename}.zip'
     r = fetch(url, session)
     if not r:
         raise CensusError(f'Unable to retrieve census data from {url}')
@@ -65,7 +71,7 @@ async def _aget_boundaries(
     if resolution not in BOUNDARY_RESOLUTIONS:
         raise ValueError(f'Invalid resolution {resolution}')
     basename = f'cb_{vintage}_us_all_{resolution}'
-    url = f'https://www2.census.gov/geo//tiger/GENZ2021/gdb/{basename}.zip'
+    url = f'https://www2.census.gov/geo/tiger/GENZ{vintage}/gdb/{basename}.zip'
     r = await afetch(url, session)
     if not r:
         raise CensusError(f'Unable to retrieve census data from {url}')

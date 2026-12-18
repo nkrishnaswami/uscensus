@@ -1,9 +1,18 @@
 """Wrappers for the documents in the Census Data API that fetch linked
 auxiliary documents on demand.  These delegate most attibute access to
 the dataclasses in the `model` module.
+
+Each linked document is exposed as a pair of properties: a synchronous
+one (e.g. `Dataset.variables`) and an awaitable one (e.g.
+`Dataset.avariables`).  With an `httpx.Client` either may be used.  With
+an `httpx.AsyncClient` the synchronous property cannot fetch, but
+awaiting the async property (or `Dataset.aload()`) also fills the
+synchronous property's cache, after which synchronous consumers such
+as the query builders and dataset filters work normally.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from functools import cached_property
@@ -13,6 +22,7 @@ import httpx
 from async_property import async_cached_property
 
 from uscensus.incremental import model
+from uscensus.util.errors import CensusError
 from uscensus.util.webcache import afetch, fetch
 
 _logger = logging.getLogger(__name__)
@@ -25,30 +35,68 @@ _logger = logging.getLogger(__name__)
 class _ModelDelegate:
     """Mixin providing attribute delegation to `self._model`.
 
-    Any attribute not found on the wrapper class itself (including
-    cached_property/async_cached_property descriptors) falls through to
-    the wrapped pydantic model instance.
+    Any attribute not found on the wrapper itself falls through to the
+    wrapped pydantic model instance.
     """
 
     _model: object
 
     def __getattr__(self, attr: str):
-        cls = type(self)
-        descriptor = getattr(cls, attr, None)
-        if descriptor is not None and hasattr(descriptor, '__get__'):
-            return descriptor.__get__(self, cls)
+        # Guard against infinite recursion when `_model` is not yet set,
+        # e.g. while copying or unpickling.
+        if attr == '_model':
+            raise AttributeError(attr)
         return getattr(self._model, attr)
+
+
+class _LinkedDocuments(_ModelDelegate):
+    """Helpers for fetching linked documents with a sync or async client."""
+
+    client: httpx.AsyncClient | httpx.Client
+
+    def _fetch_sync(self, name: str, link: str | None) -> bytes | None:
+        if not link:
+            return None
+        if isinstance(self.client, httpx.AsyncClient):
+            raise CensusError(
+                f'"{name}" has not been loaded and cannot be fetched '
+                f'synchronously with an async client: first await '
+                f'"a{name}" (or "aload()" on a Dataset).')
+        url = link.replace('http:', 'https:')
+        _logger.debug('Fetching %s: %s', name, url)
+        return fetch(url, self.client).content
+
+    async def _fetch_async(self, name: str, link: str | None) -> bytes | None:
+        if not link:
+            return None
+        url = link.replace('http:', 'https:')
+        _logger.debug('Fetching %s: %s', name, url)
+        return await _fetch_bytes(url, self.client)
+
+    def _set_sync_cache(self, name: str, value):
+        """Store `value` as the cached value of the synchronous
+        `cached_property` `name`, so it is not refetched.
+        """
+        self.__dict__[name] = value
+        return value
 
 
 async def _fetch_bytes(url: str, client: httpx.AsyncClient | httpx.Client) -> bytes:
     """Fetch a URL's body, dispatching to sync or async I/O based on the
     client type. When `client` is a plain httpx.Client this never
-    actually suspends, so it's safe to call from a coroutine driven
-    purely for its side of a synchronous cached_property.
+    actually suspends (and so blocks the event loop while fetching).
     """
     if isinstance(client, httpx.AsyncClient):
         return (await afetch(url, client)).content
     return fetch(url, cast(httpx.Client, client)).content
+
+
+# `required` values meaning the server supplies a default if omitted.
+_DEFAULTED_REQUIRED = frozenset({'', 'default displayed'})
+
+
+def _is_required(variable: model.Variable) -> bool:
+    return variable.required not in _DEFAULTED_REQUIRED
 
 
 def _filter_variables(
@@ -58,38 +106,59 @@ def _filter_variables(
     return {name: v for name, v in variables.items() if predicate(v)}
 
 
+def _parse_variables(content: bytes | None) -> dict[str, model.Variable]:
+    if content is None:
+        return {}
+    return model.Variables.model_validate_json(content).variables
+
+
+def _parse_examples(content: bytes | None) -> model.Examples:
+    if content is None:
+        return model.Examples()
+    return model.Examples.model_validate_json(content)
+
+
+def _parse_sorts(content: bytes | None) -> list[dict]:
+    if content is None:
+        return []
+    return model.Sorts.model_validate_json(content).sorts
+
+
+def _parse_tags(content: bytes | None) -> list[str]:
+    if content is None:
+        return []
+    return model.Tags.model_validate_json(content).tags
+
+
 class Geography(model.USCensusBaseModel):
-    _model: model.Geography
+    source: model.Geography | None = None
     levels: dict[str, list[model.GeographyLevel]]
     has_default: bool = False
 
 
 _EMPTY_GEOGRAPHY = Geography(
-    _model=model.Geography(fips=[], default=[]),
+    source=model.Geography(fips=[], default=[]),
     levels={},
     has_default=False,
 )
 
 
-def _parse_geography(content: bytes) -> Geography:
+def _parse_geography(content: bytes | None) -> Geography:
+    if content is None:
+        return _EMPTY_GEOGRAPHY
     geography = model.Geography.model_validate_json(content)
     levels: dict[str, list[model.GeographyLevel]] = {}
     for level in geography.fips:
         levels.setdefault(level.name, []).append(level)
-    # NOTE: the previous sync/async implementations disagreed here
-    # (any(...) vs. only checking default[0]); any(...) is the correct
-    # semantics -- a dataset can list multiple default flags.
-    has_default = bool(
-        geography.default and any(x.isDefault == 'true' for x in geography.default)
-    )
-    return Geography(_model=geography, levels=levels, has_default=has_default)
+    has_default = any(x.isDefault == 'true' for x in geography.default)
+    return Geography(source=geography, levels=levels, has_default=has_default)
 
 
 # ---------------------------------------------------------------------------
 # Group
 # ---------------------------------------------------------------------------
 
-class Group(_ModelDelegate):
+class Group(_LinkedDocuments):
     """A group of related variables on the same topic."""
 
     _model: model.Group
@@ -100,26 +169,22 @@ class Group(_ModelDelegate):
 
     @cached_property
     def variables(self) -> dict[str, model.Variable]:
-        if not self._model.variables:
-            return {}
-        url = self._model.variables.replace('http:', 'https:')
-        content = fetch(url, cast(httpx.Client, self.client)).content
-        return model.Variables.model_validate_json(content).variables
+        return _parse_variables(
+            self._fetch_sync('variables', self._model.variables))
 
     @async_cached_property
     async def avariables(self) -> dict[str, model.Variable]:
-        if not self._model.variables:
-            return {}
-        url = self._model.variables.replace('http:', 'https:')
-        content = await _fetch_bytes(url, self.client)
-        return model.Variables.model_validate_json(content).variables
+        if 'variables' in self.__dict__:
+            return self.variables
+        content = await self._fetch_async('variables', self._model.variables)
+        return self._set_sync_cache('variables', _parse_variables(content))
 
 
 # ---------------------------------------------------------------------------
 # Dataset
 # ---------------------------------------------------------------------------
 
-class Dataset(_ModelDelegate):
+class Dataset(_LinkedDocuments):
     _model: model.Dataset
 
     def __init__(self, model: model.Dataset, client: httpx.AsyncClient | httpx.Client) -> None:
@@ -129,61 +194,90 @@ class Dataset(_ModelDelegate):
     def __repr__(self) -> str:
         return f'<{self._model.title}:{self._model.c_vintage}:{self._model.c_dataset}>'
 
+    async def aload(self, *, tags: bool = False) -> Dataset:
+        """Concurrently fetch the geography, variables and groups
+        documents (and optionally tags) so that the synchronous
+        properties, query builders and filters can be used with an
+        async client.
+        """
+        awaitables = [self.ageography, self.avariables, self.agroups]
+        if tags:
+            awaitables.append(self.atags)
+        await asyncio.gather(*awaitables)
+        return self
+
     # -- geography -----------------------------------------------------
 
     @cached_property
     def geography(self) -> Geography:
         """Retrieve and process the geography link, if any."""
-        if not self._model.c_geographyLink:
-            return _EMPTY_GEOGRAPHY
-        url = self._model.c_geographyLink.replace('http:', 'https:')
-        _logger.debug('Fetching geographies: %s', url)
-        content = fetch(url, cast(httpx.Client, self.client)).content
-        return _parse_geography(content)
+        return _parse_geography(
+            self._fetch_sync('geography', self._model.c_geographyLink))
 
     @async_cached_property
     async def ageography(self) -> Geography:
         """Retrieve and process the geography link, if any."""
-        if not self._model.c_geographyLink:
-            return _EMPTY_GEOGRAPHY
-        url = self._model.c_geographyLink.replace('http:', 'https:')
-        _logger.debug('Fetching geographies: %s', url)
-        content = await _fetch_bytes(url, self.client)
-        return _parse_geography(content)
+        if 'geography' in self.__dict__:
+            return self.geography
+        content = await self._fetch_async('geography', self._model.c_geographyLink)
+        return self._set_sync_cache('geography', _parse_geography(content))
 
     # -- tags ------------------------------------------------------------
 
     @cached_property
     def tags(self) -> list[str]:
         """Retrieve and process the tags link, if any."""
-        if not self._model.c_tagsLink:
-            return []
-        url = self._model.c_tagsLink.replace('http:', 'https:')
-        _logger.debug('Fetching tags: %s', url)
-        content = fetch(url, cast(httpx.Client, self.client)).content
-        return model.Tags.model_validate_json(content).tags
+        return _parse_tags(self._fetch_sync('tags', self._model.c_tagsLink))
 
     @async_cached_property
     async def atags(self) -> list[str]:
         """Retrieve and process the tags link, if any."""
-        if not self._model.c_tagsLink:
-            return []
-        url = self._model.c_tagsLink.replace('http:', 'https:')
-        _logger.debug('Fetching tags: %s', url)
-        content = await _fetch_bytes(url, self.client)
-        return model.Tags.model_validate_json(content).tags
+        if 'tags' in self.__dict__:
+            return self.tags
+        content = await self._fetch_async('tags', self._model.c_tagsLink)
+        return self._set_sync_cache('tags', _parse_tags(content))
+
+    # -- examples and sorts ----------------------------------------------
+
+    @cached_property
+    def examples(self) -> model.Examples:
+        """Retrieve the example query parts, if any."""
+        return _parse_examples(
+            self._fetch_sync('examples', self._model.c_examplesLink))
+
+    @async_cached_property
+    async def aexamples(self) -> model.Examples:
+        """Retrieve the example query parts, if any."""
+        if 'examples' in self.__dict__:
+            return self.examples
+        content = await self._fetch_async('examples', self._model.c_examplesLink)
+        return self._set_sync_cache('examples', _parse_examples(content))
+
+    @cached_property
+    def sorts(self) -> list[dict]:
+        """Retrieve the sorts document's entries, if any."""
+        return _parse_sorts(self._fetch_sync('sorts', self._model.c_sorts_url))
+
+    @async_cached_property
+    async def asorts(self) -> list[dict]:
+        """Retrieve the sorts document's entries, if any."""
+        if 'sorts' in self.__dict__:
+            return self.sorts
+        content = await self._fetch_async('sorts', self._model.c_sorts_url)
+        return self._set_sync_cache('sorts', _parse_sorts(content))
 
     # -- groups ------------------------------------------------------------
 
-    @staticmethod
-    def _parse_groups(content: bytes, client: httpx.AsyncClient | httpx.Client) -> dict[str, Group]:
+    def _parse_groups(self, content: bytes | None) -> dict[str, Group]:
+        if content is None:
+            return {}
         # The field name "universe" has a trailing space in the census data.
         return {
             group_dict['name']: Group(
                 model.Group.model_validate(
                     {key.strip(): value for key, value in group_dict.items()}
                 ),
-                client,
+                self.client,
             )
             for group_dict in json.loads(content)['groups']
         }
@@ -191,44 +285,32 @@ class Dataset(_ModelDelegate):
     @cached_property
     def groups(self) -> dict[str, Group]:
         """Retrieve and process the variable groups link, if any."""
-        if not self._model.c_groupsLink:
-            return {}
-        url = self._model.c_groupsLink.replace('http:', 'https:')
-        _logger.debug('Fetching groups: %s', url)
-        content = fetch(url, cast(httpx.Client, self.client)).content
-        return self._parse_groups(content, self.client)
+        return self._parse_groups(
+            self._fetch_sync('groups', self._model.c_groupsLink))
 
     @async_cached_property
     async def agroups(self) -> dict[str, Group]:
         """Retrieve and process the variable groups link, if any."""
-        if not self._model.c_groupsLink:
-            return {}
-        url = self._model.c_groupsLink.replace('http:', 'https:')
-        _logger.debug('Fetching groups: %s', url)
-        content = await _fetch_bytes(url, self.client)
-        return self._parse_groups(content, self.client)
+        if 'groups' in self.__dict__:
+            return self.groups
+        content = await self._fetch_async('groups', self._model.c_groupsLink)
+        return self._set_sync_cache('groups', self._parse_groups(content))
 
     # -- variables -----------------------------------------------------
 
     @cached_property
     def variables(self) -> dict[str, model.Variable]:
         """Retrieve and process the variables link, if any."""
-        if not self._model.c_variablesLink:
-            return {}
-        url = self._model.c_variablesLink.replace('http:', 'https:')
-        _logger.debug('Fetching variables: %s', url)
-        content = fetch(url, cast(httpx.Client, self.client)).content
-        return model.Variables.model_validate_json(content).variables
+        return _parse_variables(
+            self._fetch_sync('variables', self._model.c_variablesLink))
 
     @async_cached_property
     async def avariables(self) -> dict[str, model.Variable]:
         """Retrieve and process the variables link, if any."""
-        if not self._model.c_variablesLink:
-            return {}
-        url = self._model.c_variablesLink.replace('http:', 'https:')
-        _logger.debug('Fetching variables: %s', url)
-        content = await _fetch_bytes(url, self.client)
-        return model.Variables.model_validate_json(content).variables
+        if 'variables' in self.__dict__:
+            return self.variables
+        content = await self._fetch_async('variables', self._model.c_variablesLink)
+        return self._set_sync_cache('variables', _parse_variables(content))
 
     # -- derived, non-fetching properties -------------------------------
 
@@ -249,7 +331,7 @@ class Dataset(_ModelDelegate):
 
     @cached_property
     def required_variables(self) -> dict[str, model.Variable]:
-        return _filter_variables(self.variables, lambda v: bool(v.required))
+        return _filter_variables(self.variables, _is_required)
 
     @async_cached_property
     async def weight_avariables(self) -> dict[str, model.Variable] | None:
@@ -259,7 +341,7 @@ class Dataset(_ModelDelegate):
 
     @async_cached_property
     async def required_avariables(self) -> dict[str, model.Variable]:
-        return _filter_variables(await self.avariables, lambda v: bool(v.required))
+        return _filter_variables(await self.avariables, _is_required)
 
 
 # ---------------------------------------------------------------------------
@@ -284,7 +366,7 @@ class Catalog(_ModelDelegate):
         client: httpx.Client,
         *,
         catalog_subpath: str = '',
-    ) -> Catalog:
+    ) -> CAT:
         """Retrieve and process the root or subpath data catalog
         document from the Census API server.
         """
@@ -299,7 +381,7 @@ class Catalog(_ModelDelegate):
         client: httpx.AsyncClient,
         *,
         catalog_subpath: str = '',
-    ) -> Catalog:
+    ) -> CAT:
         """Retrieve and process the root or subpath data catalog
         document from the Census API server.
         """

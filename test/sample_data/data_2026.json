@@ -1,0 +1,155 @@
+{
+ "@context": "https://project-open-data.cio.gov/v1.1/schema/catalog.jsonld",
+ "@id": "https://api.census.gov/data.json",
+ "@type": "Catalog",
+ "homepage": "https://www.census.gov/developer/",
+ "conformsTo": {
+  "@id": "https://project-open-data.cio.gov/v1.1/schema",
+  "@type": "Standard"
+ },
+ "describedBy": "https://project-open-data.cio.gov/v1.1/schema/catalog.json",
+ "dataset": [
+  {
+   "c_vintage": 1986,
+   "c_dataset": [
+    "cbp"
+   ],
+   "c_geographyLink": "https://api.census.gov/data/1986/cbp/geography.json",
+   "c_variablesLink": "https://api.census.gov/data/1986/cbp/variables.json",
+   "c_tagsLink": "https://api.census.gov/data/1986/cbp/tags.json",
+   "c_examplesLink": "https://api.census.gov/data/1986/cbp/examples.json",
+   "c_groupsLink": "https://api.census.gov/data/1986/cbp/groups.json",
+   "c_sorts_url": "https://api.census.gov/data/1986/cbp/sorts.json",
+   "c_isAggregate": true,
+   "c_isAvailable": true,
+   "@type": "Dataset",
+   "title": "1986 County Business Patterns: Business Patterns",
+   "rights": "public",
+   "bureauCode": [
+    "006:07"
+   ],
+   "description": "County Business Patterns (CBP) is an annual series that provides economic data by industry at the U.S., State, County and Metropolitan Area levels. This series includes the number of establishments, employment during the week of March 12, first quarter payroll, and annual payroll. CBP provides statistics for businesses with paid employees for the U.S., Puerto Rico, and the Island Areas. Census Bureau staff identified a processing error that affects selected data from the 2014 County Business Patterns (CBP). As a result, we suppressed 2014 employment and payroll totals in the Health Care and Social Assistance sector (Sector 62) for the following geographies: U.S.; Michigan; Battle Creek, MI metro area; Calhoun County, MI; and the 3rd congressional district of Michigan. This processing error did not affect other sectors. While suppressed values can be derived by subtraction, we do not recommend using the derived values in any analyses.  The Census Bureau plans to release revised statistics at a later date.",
+   "distribution": [
+    {
+     "@type": "dcat:Distribution",
+     "accessURL": "https://api.census.gov/data/1986/cbp",
+     "description": "API endpoint",
+     "format": "API",
+     "mediaType": "application/json",
+     "title": "API endpoint"
+    }
+   ],
+   "contactPoint": {
+    "fn": "CBP Staff",
+    "hasEmail": "mailto:ewd.county.business.patterns@census.gov"
+   },
+   "identifier": "http://api.census.gov/data/id/CBP1986",
+   "keyword": [
+    "census"
+   ],
+   "license": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "modified": "2019-02-13",
+   "programCode": [
+    "006:007"
+   ],
+   "references": [
+    "http://www.census.gov/developers/"
+   ],
+   "temporal": [
+    {
+     "@type": "PeriodOfTime",
+     "description": "1986/1986"
+    }
+   ],
+   "spatial": [
+    {
+     "@type": "Location",
+     "description": "United States"
+    }
+   ],
+   "publisher": {
+    "@type": "org:Organization",
+    "name": "U.S. Census Bureau",
+    "subOrganizationOf": {
+     "@type": "org:Organization",
+     "name": "U.S. Department Of Commerce",
+     "subOrganizationOf": {
+      "@type": "org:Organization",
+      "name": "U.S. Government"
+     }
+    }
+   }
+  },
+  {
+   "c_vintage": 1994,
+   "c_dataset": [
+    "zbp"
+   ],
+   "c_geographyLink": "https://api.census.gov/data/1994/zbp/geography.json",
+   "c_variablesLink": "https://api.census.gov/data/1994/zbp/variables.json",
+   "c_tagsLink": "https://api.census.gov/data/1994/zbp/tags.json",
+   "c_examplesLink": "https://api.census.gov/data/1994/zbp/examples.json",
+   "c_groupsLink": "https://api.census.gov/data/1994/zbp/groups.json",
+   "c_sorts_url": "https://api.census.gov/data/1994/zbp/sorts.json",
+   "c_isAggregate": true,
+   "c_isAvailable": true,
+   "@type": "Dataset",
+   "title": "1994 County Business Patterns - Zip Code Business Patterns: Total For Zip Code",
+   "rights": "public",
+   "bureauCode": [
+    "006:07"
+   ],
+   "description": "ZIP Code Business Patterns (ZBP) is an annual series that provides economic data by ZIP Code.  This table includes the number of establishments, employment during the week of March 12, first quarter payroll, and annual payroll for All Industries by 5-digit ZIP Code.  All Industries is set using SIC=00 from 1994 to 1997 and then with NAICS=00 from 1998 to present.",
+   "distribution": [
+    {
+     "@type": "dcat:Distribution",
+     "accessURL": "https://api.census.gov/data/1994/zbp",
+     "description": "API endpoint",
+     "format": "API",
+     "mediaType": "application/json",
+     "title": "API endpoint"
+    }
+   ],
+   "contactPoint": {
+    "fn": "CBP Staff",
+    "hasEmail": "mailto:ewd.county.business.patterns@census.gov"
+   },
+   "identifier": "http://api.census.gov/data/id/ZBPTotal1994",
+   "keyword": [
+    "census"
+   ],
+   "license": "http://creativecommons.org/publicdomain/zero/1.0/",
+   "modified": "2018-01-25",
+   "programCode": [
+    "006:007"
+   ],
+   "references": [
+    "http://www.census.gov/developers/"
+   ],
+   "temporal": [
+    {
+     "@type": "PeriodOfTime",
+     "description": "1994/1994"
+    }
+   ],
+   "spatial": [
+    {
+     "@type": "Location",
+     "description": "United States"
+    }
+   ],
+   "publisher": {
+    "@type": "org:Organization",
+    "name": "U.S. Census Bureau",
+    "subOrganizationOf": {
+     "@type": "org:Organization",
+     "name": "U.S. Department Of Commerce",
+     "subOrganizationOf": {
+      "@type": "org:Organization",
+      "name": "U.S. Government"
+     }
+    }
+   }
+  }
+ ]
+}

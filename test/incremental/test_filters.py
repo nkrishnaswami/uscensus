@@ -1,0 +1,43 @@
+import re
+
+from uscensus.incremental import filters, model, wrappers
+
+
+def _datasets_2022(client):
+    catalog = wrappers.Catalog.get_catalog(client)
+    return filters.filter_datasets(catalog.dataset, vintages=[2022])
+
+
+def test_filter_title_description(httpx_client_full_sync):
+    datasets = _datasets_2022(httpx_client_full_sync)
+    assert datasets
+    by_title = filters.filter_datasets(datasets, title='Planning')
+    assert by_title and all('Planning' in d.title for d in by_title)
+    by_regex = filters.filter_datasets(datasets, title=re.compile('planning', re.I))
+    assert by_regex == by_title
+    by_desc = filters.filter_datasets(datasets, description=lambda s: False)
+    assert by_desc == []
+
+
+def test_filter_fetching_filters(httpx_client_full_sync, variables, tags):
+    datasets = filters.filter_datasets(
+        _datasets_2022(httpx_client_full_sync), title='Planning')
+    var_name = next(iter(variables['variables']))
+    assert filters.filter_datasets(datasets, variable=var_name) == datasets
+    assert filters.filter_datasets(datasets, variable='no such variable') == []
+    assert filters.filter_datasets(datasets, tags=tags['tags'][0]) == datasets
+    assert filters.filter_datasets(datasets, geography='tract') == datasets
+    # Geography matches exactly, not by substring.
+    assert filters.filter_datasets(datasets, geography='trac') == []
+
+
+def test_filter_groups_missing_universe(httpx_client_full_sync):
+    ds = filters.filter_datasets(
+        _datasets_2022(httpx_client_full_sync), title='Planning')[0]
+    ds.__dict__['groups'] = {
+        'G1': wrappers.Group(
+            model.Group(name='G1', description='desc', variables=''),
+            ds.client),
+    }
+    assert filters.filter_datasets([ds], group='zzz') == []
+    assert filters.filter_datasets([ds], group='desc') == [ds]

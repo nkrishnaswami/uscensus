@@ -1,0 +1,382 @@
+"""Tests for uscensus.tiger.tigerweb against a fake TIGERweb server."""
+import json
+from urllib.parse import parse_qs
+
+import httpx
+import pandas as pd
+import pytest
+from shapely.geometry import Point, box
+
+from uscensus.tiger import tigerweb
+from uscensus.tiger.tigerweb import (
+    Layer,
+    TigerWebError,
+    afind_layer,
+    aget_boundaries,
+    find_layer,
+    geoid,
+    get_boundaries,
+    list_layers,
+    query_features,
+)
+from uscensus.util.datastores import AsyncNopDataStore, SyncNopDataStore
+from uscensus.util.webcache import make_client
+
+ROOT = '/arcgis/rest/services'
+ACS2023 = f'{ROOT}/TIGERweb/tigerWMS_ACS2023/MapServer'
+
+
+def _tract(i):
+    """A fake tract feature: a unit square at x=i."""
+    state, county = ('36', '061') if i % 2 else ('44', '007')
+    return {'type': 'Feature',
+            'geometry': box(i, 0, i + 1, 1).__geo_interface__,
+            'properties': {'GEOID': f'{state}{county}{i:06d}',
+                           'NAME': f'Census Tract {i}', 'STATE': state,
+                           'COUNTY': county, 'OBJECTID': i}}
+
+
+class FakeTigerWeb:
+    """Serves the directory, services, layers and a paged tracts query.
+    Pages over `fail_above` features get an empty response, as large
+    responses do from the real server.
+    """
+
+    def __init__(self, n_tracts=25, fail_above=None):
+        self.tracts = [_tract(i) for i in range(n_tracts)]
+        self.fail_above = fail_above
+        self.queries = []
+        self.urls = []
+
+    def documents(self):
+        layer_meta = {
+            'name': 'Census Tracts', 'maxRecordCount': 100000,
+            'objectIdField': 'OBJECTID',
+            'fields': [{'name': n, 'type': 'esriFieldTypeString'}
+                       for n in ('GEOID', 'NAME', 'STATE', 'COUNTY')] +
+                      [{'name': 'STGEOMETRY', 'type': 'esriFieldTypeGeometry'},
+                       {'name': 'OBJECTID', 'type': 'esriFieldTypeOID'}]}
+        return {
+            ROOT: {'folders': ['Generalized_ACS2023', 'TIGERweb'],
+                   'services': []},
+            f'{ROOT}/TIGERweb': {'services': [
+                {'name': 'TIGERweb/tigerWMS_ACS2023', 'type': 'MapServer'},
+                {'name': 'TIGERweb/tigerWMS_Census2020', 'type': 'MapServer'},
+                {'name': 'TIGERweb/tigerWMS_Current', 'type': 'MapServer'}]},
+            ACS2023: {'layers': [
+                {'id': 8, 'name': 'Census Tracts'},
+                {'id': 9, 'name': 'Census Tracts Labels'},
+                {'id': 54, 'name': '118th Congressional Districts'},
+                {'id': 55, 'name': '116th Congressional Districts'},
+                {'id': 80, 'name': 'States'},
+                {'id': 99, 'name': 'Boundaries', 'subLayerIds': [8, 80]}]},
+            f'{ACS2023}/8': layer_meta,
+            f'{ACS2023}/80': {**layer_meta, 'name': 'States', 'fields': [
+                {'name': 'GEOID', 'type': 'esriFieldTypeString'}]},
+            f'{ROOT}/Generalized_ACS2023': {'services': [
+                {'name': 'Generalized_ACS2023/State_County',
+                 'type': 'MapServer'}]},
+            f'{ROOT}/Generalized_ACS2023/State_County/MapServer': {'layers': [
+                {'id': 4, 'name': 'States 20M'},
+                {'id': 12, 'name': 'Counties 5M'},
+                {'id': 13, 'name': 'Counties 20M'}]},
+        }
+
+    def query(self, params):
+        self.queries.append(params)
+        if 'BAD' in params['where']:
+            return {'error': {'code': 400, 'message': 'Invalid query',
+                              'details': ['bad where']}}
+        size = int(params['resultRecordCount'])
+        if self.fail_above and size > self.fail_above:
+            return None
+        matches = self.tracts
+        where = params['where']
+        if "STATE='36'" in where:
+            matches = [t for t in matches if t['properties']['STATE'] == '36']
+        if "COUNTY='061'" in where:
+            matches = [t for t in matches if t['properties']['COUNTY'] == '061']
+        if 'geometry' in params:
+            x = float(params['geometry'].split(',')[0])
+            matches = [t for t in matches
+                       if t['properties']['OBJECTID'] == int(x)]
+        start = int(params['resultOffset'])
+        page = matches[start:start + size]
+        fields = params['outFields'].split(',')
+        features = [{**t, 'properties': {k: v for k, v in t['properties'].items()
+                                         if fields == ['*'] or k in fields},
+                     'geometry': t['geometry']
+                     if params['returnGeometry'] == 'true' else None}
+                    for t in page]
+        doc = {'type': 'FeatureCollection', 'features': features}
+        if start + size < len(matches):
+            doc['properties'] = {'exceededTransferLimit': True}
+        return doc
+
+    def __call__(self, request):
+        self.urls.append(request.url)
+        path = request.url.path
+        params = {k: v[0] for k, v in parse_qs(request.url.query.decode()).items()}
+        if path == f'{ACS2023}/8/query':
+            doc = self.query(params)
+        else:
+            doc = self.documents().get(path)
+            if doc is None:
+                return httpx.Response(404, text='not found')
+        if doc is None:
+            return httpx.Response(200, content=b'')
+        return httpx.Response(200, json=doc)
+
+
+@pytest.fixture
+def server():
+    return FakeTigerWeb()
+
+
+class SyncTransport(httpx.BaseTransport):
+    # Not httpx.MockTransport: the caching client takes a transport
+    # that is also an AsyncBaseTransport to be async.
+    def __init__(self, handler):
+        self.handler = handler
+
+    def handle_request(self, request):
+        return self.handler(request)
+
+
+class AsyncTransport(httpx.AsyncBaseTransport):
+    def __init__(self, handler):
+        self.handler = handler
+
+    async def handle_async_request(self, request):
+        return self.handler(request)
+
+
+@pytest.fixture
+def client(server):
+    return make_client(cache=SyncNopDataStore(), key='KEY', sync=True,
+                       transport=SyncTransport(server))
+
+
+@pytest.fixture
+def aclient(server):
+    return make_client(cache=AsyncNopDataStore(), sync=False,
+                       transport=AsyncTransport(server))
+
+
+TRACTS = Layer('TIGERweb/tigerWMS_ACS2023', 8, 'Census Tracts')
+
+
+def test_layer_url():
+    assert TRACTS.url == (
+        'https://tigerweb.geo.census.gov/arcgis/rest/services/'
+        'TIGERweb/tigerWMS_ACS2023/MapServer/8')
+
+
+def test_list_layers_skips_labels_and_groups(client):
+    names = [layer.name for layer in list_layers(client, 2023)]
+    assert names == ['Census Tracts', '118th Congressional Districts',
+                     '116th Congressional Districts', 'States']
+    labelled = [layer.name for layer in list_layers(client, 2023, labels=True)]
+    assert 'Census Tracts Labels' in labelled
+
+
+def test_list_layers_unknown_vintage(client):
+    with pytest.raises(ValueError, match=r"No TIGERweb service for 2011; "
+                       r"vintages: \['2020', '2023'\]"):
+        list_layers(client, 2011)
+
+
+@pytest.mark.parametrize(('vintage', 'service'), [
+    ('current', 'TIGERweb/tigerWMS_Current'),
+    (2010, 'TIGERweb/tigerWMS_Census2010'),
+    (2020, 'TIGERweb/tigerWMS_Census2020'),
+    ('2023', 'TIGERweb/tigerWMS_ACS2023'),
+])
+def test_service_for_vintage(vintage, service):
+    assert tigerweb._service_folder(vintage, False) == ('TIGERweb', service)
+
+
+def test_generalized_service_folder():
+    assert tigerweb._service_folder(2020, True)[0] == 'Generalized_TAB2020'
+    assert tigerweb._service_folder(2023, True)[0] == 'Generalized_ACS2023'
+    with pytest.raises(ValueError, match='require a vintage'):
+        tigerweb._service_folder('current', True)
+
+
+def test_find_layer(client):
+    assert find_layer(client, 'census tracts', 2023) == TRACTS
+    # Exact match is preferred to a partial one.
+    assert find_layer(client, 'States', 2023).id == 80
+
+
+def test_find_layer_ambiguous_and_missing(client):
+    with pytest.raises(ValueError, match='ambiguous.*116th.*118th'):
+        find_layer(client, 'Congressional Districts', 2023)
+    assert find_layer(client, '118th Congressional', 2023).id == 54
+    with pytest.raises(ValueError, match="No layer 'Places'"):
+        find_layer(client, 'Places', 2023)
+
+
+def test_find_generalized_layer(client):
+    layer = find_layer(client, 'Counties', 2023, generalized=True,
+                       resolution='20m')
+    assert layer == Layer('Generalized_ACS2023/State_County', 13,
+                          'Counties 20M')
+    with pytest.raises(ValueError, match='Invalid resolution'):
+        find_layer(client, 'Counties', 2023, generalized=True,
+                   resolution='1M')
+    with pytest.raises(ValueError, match='No generalized boundaries for 2019'):
+        find_layer(client, 'Counties', 2019, generalized=True)
+
+
+def test_query_features_pages(client, server):
+    gdf = query_features(client, TRACTS, page_size=10)
+    assert len(gdf) == 25
+    assert gdf.crs == 'EPSG:4326'
+    assert gdf.GEOID.is_unique
+    assert list(gdf.columns)[-1] == 'geometry'
+    assert [q['resultOffset'] for q in server.queries] == ['0', '10', '20']
+    assert all(q['orderByFields'] == 'OBJECTID' and q['outSR'] == '4326'
+               and q['f'] == 'geojson' for q in server.queries)
+
+
+def test_query_features_by_name(client):
+    gdf = query_features(client, 'Census Tracts', vintage=2023)
+    assert len(gdf) == 25
+
+
+def test_query_features_retries_smaller_pages(client, server):
+    server.fail_above = 12
+    gdf = query_features(client, TRACTS, page_size=40)
+    assert len(gdf) == 25
+    sizes = [q['resultRecordCount'] for q in server.queries]
+    assert sizes == ['40', '20', '10', '10', '10']
+    assert [q['resultOffset'] for q in server.queries[2:]] == ['0', '10', '20']
+
+
+def test_query_features_gives_up(client, server, monkeypatch):
+    server.fail_above = 1
+    monkeypatch.setattr(tigerweb, 'MIN_PAGE_SIZE', 4)
+    with pytest.raises(TigerWebError, match='even 4 features'):
+        query_features(client, TRACTS, page_size=16)
+
+
+def test_query_features_filters(client, server):
+    gdf = query_features(client, TRACTS, state='NY', county='061',
+                         where='AREALAND > 0')
+    assert set(gdf.STATE) == {'36'} and set(gdf.COUNTY) == {'061'}
+    assert server.queries[-1]['where'] == (
+        "STATE='36' AND COUNTY='061' AND (AREALAND > 0)")
+
+
+def test_query_features_point_and_bbox(client, server):
+    gdf = query_features(client, TRACTS, point=(3.5, 0.5))
+    assert gdf.NAME.tolist() == ['Census Tract 3']
+    q = server.queries[-1]
+    assert (q['geometry'], q['geometryType'], q['inSR']) == (
+        '3.5,0.5', 'esriGeometryPoint', '4326')
+    query_features(client, TRACTS, bbox=(1, 0, 2, 1))
+    assert server.queries[-1]['geometryType'] == 'esriGeometryEnvelope'
+    with pytest.raises(ValueError, match='not both'):
+        query_features(client, TRACTS, point=(0, 0), bbox=(0, 0, 1, 1))
+    with pytest.raises(ValueError, match='xmin, ymin'):
+        query_features(client, TRACTS, bbox=(2, 0, 1, 1))
+
+
+def test_query_features_attributes_only(client, server):
+    gdf = query_features(client, TRACTS, fields=['GEOID'], geometry=False,
+                         simplify=0.01)
+    assert list(gdf.columns) == ['GEOID', 'geometry']
+    assert gdf.geometry.isna().all()
+    q = server.queries[-1]
+    assert q['returnGeometry'] == 'false'
+    assert q['maxAllowableOffset'] == '0.01'
+    # Without geometry, pages are as large as the server allows.
+    assert q['resultRecordCount'] == '100000'
+
+
+def test_query_features_validation(client):
+    with pytest.raises(ValueError, match="Unknown fields.*'POP'"):
+        query_features(client, TRACTS, fields=['GEOID', 'POP'])
+    with pytest.raises(ValueError, match='Invalid state'):
+        query_features(client, TRACTS, state='New York')
+    with pytest.raises(ValueError, match='county requires state'):
+        query_features(client, TRACTS, county='061')
+    with pytest.raises(ValueError, match='Invalid county'):
+        query_features(client, TRACTS, state='36', county="1' OR 1=1")
+    states = Layer('TIGERweb/tigerWMS_ACS2023', 80, 'States')
+    with pytest.raises(ValueError, match='no STATE field'):
+        query_features(client, states, state='36')
+
+
+def test_query_features_empty_result(client):
+    gdf = query_features(client, TRACTS, point=(1000, 0), fields=['GEOID', 'NAME'])
+    assert gdf.empty
+    assert list(gdf.columns) == ['GEOID', 'NAME', 'geometry']
+    assert gdf.crs == 'EPSG:4326'
+
+
+def test_arcgis_error_reported(client):
+    with pytest.raises(TigerWebError, match=r'400: Invalid query \(bad where\)'):
+        query_features(client, TRACTS, where='BAD')
+
+
+def test_api_key_not_sent(client, server):
+    query_features(client, TRACTS)
+    assert all('key' not in url.params for url in server.urls)
+
+
+def test_get_boundaries(client):
+    gdf = get_boundaries(client, 'Census Tracts', vintage=2023, state='36')
+    assert gdf.index.name == 'GEOID'
+    assert list(gdf.columns) == ['NAME', 'geometry']
+    assert all(i.startswith('36') for i in gdf.index)
+
+
+@pytest.mark.asyncio
+async def test_async(aclient, server):
+    assert await afind_layer(aclient, 'Census Tracts', 2023) == TRACTS
+    gdf = await aget_boundaries(aclient, TRACTS, state='36', county='061')
+    assert len(gdf) == 12
+    gdf = await tigerweb.aquery_features(aclient, TRACTS, page_size=10)
+    assert len(gdf) == 25
+
+
+def test_geoid_from_geo_id_and_ucgid():
+    data = pd.DataFrame({'GEO_ID': ['1400000US36061007600', '0400000US44']})
+    assert geoid(data).tolist() == ['36061007600', '44']
+    data = pd.DataFrame({'ucgid': ['0500000US44007']})
+    assert geoid(data).tolist() == ['44007']
+    assert geoid(data).name == 'GEOID'
+
+
+def test_geoid_from_columns():
+    data = pd.DataFrame({'B19013_001E': [1, 2], 'state': ['36', '36'],
+                         'county': ['061', '047'], 'tract': ['007600', '000100']})
+    with pytest.raises(ValueError, match='pass columns'):
+        geoid(data)
+    data.attrs['geography'] = ['state', 'county', 'tract']
+    assert geoid(data).tolist() == ['36061007600', '36047000100']
+    assert geoid(data, ['state', 'county']).tolist() == ['36061', '36047']
+    with pytest.raises(ValueError, match=r"not in data: \['place'\]"):
+        geoid(data, ['state', 'place'])
+
+
+def test_join_data_to_boundaries(client):
+    boundaries = get_boundaries(client, TRACTS, state='36')
+    data = pd.DataFrame({'value': [1.0, 2.0], 'state': ['36', '36'],
+                         'county': ['061', '061'], 'tract': ['000001', '000003']})
+    data.attrs['geography'] = ['state', 'county', 'tract']
+    joined = boundaries.join(data.set_index(geoid(data)), how='inner')
+    assert joined.value.tolist() == [1.0, 2.0]
+    assert joined.geometry.iloc[0].contains(Point(1.5, 0.5))
+
+
+def test_response_parsing():
+    request = httpx.Request('GET', 'https://tigerweb.invalid/x')
+    assert tigerweb._parse(httpx.Response(200, content=b' ', request=request)) is None
+    with pytest.raises(TigerWebError, match='Invalid JSON'):
+        tigerweb._parse(httpx.Response(200, content=b'<html>', request=request))
+    doc = {'features': []}
+    assert tigerweb._parse(httpx.Response(
+        200, content=json.dumps(doc).encode(), request=request)) == doc

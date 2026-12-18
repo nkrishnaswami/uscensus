@@ -14,6 +14,53 @@ from uscensus.util.errors import CensusError
 _logger = logging.getLogger(__name__)
 
 
+def _redacted_url(url: httpx.URL) -> httpx.URL:
+    """Return `url` without the API key, for logging."""
+    return url.copy_remove_param('key') if 'key' in url.params else url
+
+
+# The host the API key (a client default param) is meant for.
+API_HOST = 'api.census.gov'
+
+
+def _build_request(session: httpx.Client | httpx.AsyncClient, url: str,
+                   **kwargs) -> httpx.Request:
+    """Build a GET request.  build_request (unlike constructing
+    httpx.Request directly) merges in the client's default params,
+    such as the Census Data API key; drop the key for other hosts
+    (e.g. TIGERweb or www2.census.gov), which don't need it.
+    """
+    req = session.build_request('GET', url, **kwargs)
+    if req.url.host != API_HOST and 'key' in req.url.params:
+        req.url = req.url.copy_remove_param('key')
+    return req
+
+
+def _is_retryable(r: httpx.Response) -> bool:
+    """Server errors and rate limiting may be transient; other client
+    errors (bad variables, geographies, etc.) will not succeed on retry.
+    """
+    return r.status_code >= 500 or r.status_code == 429
+
+
+def _check_response(r: httpx.Response) -> httpx.Response:
+    """Log cache status and raise `httpx.HTTPStatusError` for an error
+    response.  The message includes the server's error text (the
+    Census API explains bad requests in the body) and omits the API key.
+    """
+    url = _redacted_url(r.request.url)
+    if r.extensions.get('from_cache'):
+        _logger.debug(f'Cache hit for {url}')
+    else:
+        _logger.debug(f'Cache miss for {url}')
+    if r.is_error:
+        raise httpx.HTTPStatusError(
+            f'{r.status_code} {r.reason_phrase} for url {url}: '
+            f'{r.text.strip()[:500]}',
+            request=r.request, response=r)
+    return r
+
+
 def make_client(*,
                 cache,
                 key=None,
@@ -99,37 +146,26 @@ async def afetch(
     if not isinstance(session._transport, AsyncCachingTransport):  # noqa: SLF001
         raise CensusError('Caching not enabled in httpx client')
 
-    req = httpx.Request('GET', url, **kwargs)
-    r = None
+    req = _build_request(session, url, **kwargs)
     # Requests fail transiently sometimes. We retry with backoff to
     # handle this.
     for retry in range(retries):
-        _logger.debug(f'Trying: attempt {retry + 1}/{retries}: {req.url}')
-        r = None
+        last = retry == retries - 1
+        _logger.debug(f'Trying: attempt {retry + 1}/{retries}: {_redacted_url(req.url)}')
         try:
             r = await session.send(req)
         except httpx.HTTPError as e:
-            if retry < retries - 1:
-                # Log and drop the exception if we will retry the
-                # request.
-                _logger.exception(e)
-            else:
-                # Otherwise let it percolate.
+            if last:
                 raise
-        if r and r.status_code < 400:
-            break
+            # Log and drop the exception if we will retry the request.
+            _logger.exception(e)
+        else:
+            if last or not _is_retryable(r):
+                return _check_response(r)
+            _logger.warning('HTTP request failed with status code %d; retrying',
+                            r.status_code)
         await asyncio.sleep(3**retry)
-
-    # If we get here, r should not be None.
-    if r is None:
-        raise ValueError('HTTP response is None')
-    if r.extensions.get('from_cache'):
-        _logger.debug(f'Cache hit for {url}')
-    else:
-        _logger.debug(f'Cache miss for {url}')
-
-    r.raise_for_status()
-    return r
+    raise ValueError(f'Invalid retries value {retries}')
 
 
 def fetch(
@@ -145,36 +181,23 @@ def fetch(
     if not isinstance(session._transport, SyncCachingTransport):  # noqa: SLF001
         raise CensusError('Caching not enabled in httpx client')
 
-    req = httpx.Request('GET', url, **kwargs)
-    r = None
+    req = _build_request(session, url, **kwargs)
     # Requests fail transiently sometimes. We retry with backoff to
     # handle this.
     for retry in range(retries):
-        _logger.debug(f'Trying: attempt {retry + 1}/{retries}: {req.url}')
-        r = None
+        last = retry == retries - 1
+        _logger.debug(f'Trying: attempt {retry + 1}/{retries}: {_redacted_url(req.url)}')
         try:
             r = session.send(req)
-            if not r.is_success:
-                _logger.error('HTTP request failed with status code %d: %s', r.status_code, r.text)
         except httpx.HTTPError as e:
-            if retry < retries - 1:
-                # Log and drop the exception if we will retry the
-                # request.
-                _logger.exception(e)
-            else:
-                # Otherwise let it percolate.
+            if last:
                 raise
-        if r and r.status_code < 400:
-            break
+            # Log and drop the exception if we will retry the request.
+            _logger.exception(e)
+        else:
+            if last or not _is_retryable(r):
+                return _check_response(r)
+            _logger.warning('HTTP request failed with status code %d; retrying',
+                            r.status_code)
         time.sleep(3**retry)
-
-    # If we get here, r should not be None.
-    if r is None:
-        raise ValueError('HTTP response is None')
-    if r.extensions.get('from_cache'):
-        _logger.debug(f'Cache hit for {url}')
-    else:
-        _logger.debug(f'Cache miss for {url}')
-
-    r.raise_for_status()
-    return r
+    raise ValueError(f'Invalid retries value {retries}')

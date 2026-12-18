@@ -3,7 +3,7 @@ from setuptools import setup, find_packages
 
 setup(
     name="uscensus",
-    version="0.3.0",
+    version="0.4.0",
     packages=find_packages(),
     description="US Census API discovery wrappers",
     long_description="""This module fetches metadata for the Census Data API to make it easier to find relevant data sets and variables to query, and returns data as a Pandas dataframe.""",
@@ -23,12 +23,10 @@ setup(
         'httpx>=0.17.0',
         'httpx_caching',
         'pandas',
-        'pymongo',
         'pytest',
         'pytest-asyncio',
         'shapely',
         'sqlalchemy[asyncio]',
-        'whoosh',
     ],
 
     author="Natarajan Krishnaswami",

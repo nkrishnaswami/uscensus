@@ -1,0 +1,104 @@
+# Changelog
+
+All notable changes to this project are documented here. The format is based
+on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [0.4.0] - Unreleased
+
+### Removed
+- The legacy Discovery interface: `DiscoveryInterface`,
+  `AsyncDiscoveryInterface`, `CensusDataEndpoint` and
+  `AsyncCensusDataEndpoint`. Use `uscensus.incremental` (`Catalog`,
+  `QueryBuilder`, `TabulationQueryBuilder`) instead; see
+  [Data API example.ipynb](Data%20API%20example.ipynb).
+- The Whoosh and MongoDB text indexes, and the `whoosh` and `pymongo` extras.
+- The `Census-example` and `Census-async-example` notebooks, which used the
+  Discovery interface.
+- `uscensus.tiger.tiger_api.get_tigerweb_catalog()` and the `arcgis` extra,
+  replaced by `uscensus.tiger` below.
+
+### Added
+- `uscensus.tiger`: TIGERweb boundaries as GeoDataFrames, queried directly
+  through the package's caching clients (sync and async), without `arcgis`.
+  `list_layers` and `find_layer` find a geography's layer by name and vintage
+  (full resolution, or generalized at 500K/5M/20M); `query_features` filters by
+  state, county, SQL `where`, point or bounding box, pages automatically and
+  retries smaller pages when a response is too large, and can simplify
+  geometry; `get_boundaries` returns boundaries indexed by GEOID.
+- `uscensus.tiger.geoid()` computes TIGERweb GEOIDs for Census Data API
+  results (from `GEO_ID`/`ucgid` or the geography columns), and query results
+  record their geography columns in `DataFrame.attrs['geography']`, so data
+  joins to boundaries in one line.
+- `Dataset.aload()` loads a dataset's metadata with an async client, so the
+  query builders, filters and `aquery()` work with an `httpx.AsyncClient`.
+- `QueryBuilder` splits field lists longer than the API's 50-variable limit
+  across requests and joins the results.
+- `QueryBuilder.set_ucgid()` selects geographies by UCGID.
+- `QueryBuilder.set_descriptive()` returns column labels in
+  `DataFrame.attrs['labels']`.
+- `QueryBuilder.set_fields(..., annotations=True)` also requests the
+  annotation field of each field that has one (e.g. `B19013_001EA` for an ACS
+  estimate, `P13E_001NA` for a decennial count), which explains special values
+  and qualifies others (e.g. `250,000+`).
+- `uscensus.incremental.specialvalues`: each program's special values
+  (`SpecialValue`: code, annotation and meaning), and `special_values(dataset)`
+  to look them up. Add an entry to `SPECIAL_VALUES_BY_PROGRAM` to handle
+  another program.
+- `NAME` is accepted on aggregate datasets that don't list it in their
+  variables.
+- Validation of `time` predicates against the forms the API accepts.
+- `Dataset.examples` and `Dataset.sorts` (and their async forms).
+- `Persister.close()` and context-manager support for geocoder persisters.
+- `NoMatchingGeoLevelError`, which is both an `ExceptionGroup` and a
+  `ValueError`.
+
+### Changed
+- Special values become NaN in numeric columns by default, so they cannot
+  distort arithmetic: the six ACS codes (e.g. -666666666) in ACS datasets, and
+  -666666666 in decennial census datasets. Other programs and microdata have
+  none. Pass `QueryBuilder(..., special_values_as_na=False)` to keep them. The
+  reason for each is in the field's annotation column; request those with
+  `annotations=True`. An ACS margin of error of -555555555 (annotation
+  `*****`) marks a controlled estimate, whose margin of error is effectively
+  zero rather than unknown.
+- `QueryBuilder` rejects fields requested more than once, and fields also in
+  the requested group (which includes `NAME` and `GEO_ID`), since the API
+  would return them twice.
+- Every result column matching a known variable is typed, not only requested
+  fields; annotation (`EA`/`MA`) columns stay strings.
+- The client's API key is sent only to `api.census.gov`, not to TIGERweb,
+  `www2.census.gov` or other hosts.
+- HTTP errors raise at once for 4xx responses (only 5xx and 429 are retried),
+  and their messages include the server's error text without the API key.
+- The bulk geocoder raises `httpx.HTTPStatusError` when a chunk still fails
+  after its retries, instead of returning results without it.
+- `FilePersister.prepare()` deletes chunk files left by earlier runs.
+- Variables marked `required: "default displayed"` are no longer treated as
+  required.
+
+### Fixed
+- `get_state_boundaries`, `get_county_boundaries` and the code lookups failed
+  for any vintage but 2021: the download URL hard-coded the 2021 folder.
+- The API key given to `make_client` was never sent with requests.
+- The incremental API could not parse the current catalog format, so no
+  catalog loaded.
+- Queries on datasets with a default geography sent `for=:`, which the API
+  rejects.
+- Tabulation recodes failed: they were serialized with a nonexistent method
+  and sent as `recode%2BNAME`, which the API rejects.
+- Recode validation failed on non-numeric value codes and built huge sets for
+  large value ranges.
+- Empty (204 No Content) results raised a JSON decode error.
+- Geography level selection ignored the `in` geographies given.
+- Copying a dataset wrapper recursed forever.
+- Dataset filters failed on missing metadata fields.
+- A required `for` variable (e.g. in 1986 County Business Patterns) was
+  treated as a field to request.
+- `SqlAlchemyPersister` failed on any geocoding chunk of more than one
+  address.
+- The bulk geocoder failed on empty input and left its HTTP client open.
+- `FilePersister` failed on paths without a directory component.
+
+## [0.3.0] and earlier
+
+No changelog was kept for these versions.

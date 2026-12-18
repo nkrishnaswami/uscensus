@@ -145,3 +145,9 @@ def test_get_state_codes(client):
     alabama = df.loc['01']
     assert alabama.NAME == 'Alabama'
     assert alabama.STUSPS == 'AL'
+
+
+def test_get_state_boundaries_other_vintage(client):
+    # The download URL follows the vintage (it was fixed at 2021).
+    df = get_state_boundaries(client, state='RI', vintage=2023)
+    assert df.NAME.tolist() == ['Rhode Island']
