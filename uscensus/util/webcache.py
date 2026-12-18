@@ -115,6 +115,57 @@ def make_client(*,
         **caching_client_args)
 
 
+def _prepare(url: str, session: httpx.Client | httpx.AsyncClient,
+             expected: type, other: type, mismatch: str,
+             **kwargs) -> httpx.Request:
+    """Check that `session` is a caching client with an `expected`
+    transport, raising CensusError(mismatch) for an `other` one, and
+    build the request.
+    """
+    _logger.debug(f'Fetching: {url}')
+    transport = session._transport  # noqa: SLF001
+    if isinstance(transport, other):
+        raise CensusError(mismatch)
+    if not isinstance(transport, expected):
+        raise CensusError('Caching not enabled in httpx client')
+    return _build_request(session, url, **kwargs)
+
+
+def _attempts(retries: int) -> range:
+    """The attempt numbers for a request, from 0."""
+    if retries < 1:
+        raise ValueError(f'Invalid retries value {retries}')
+    return range(retries)
+
+
+def _outcome(result: httpx.Response | httpx.HTTPError,
+             attempt: int, retries: int) -> httpx.Response | None:
+    """Decide what to do with the result of attempt `attempt` (from 0)
+    of `retries`: return the response to give the caller, raise its
+    error, or return None to retry after a delay of 3**attempt seconds.
+
+    Requests fail transiently sometimes, so connection errors, server
+    errors and rate limiting are retried; other client errors are not.
+    """
+    last = attempt == retries - 1
+    if isinstance(result, httpx.HTTPError):
+        if last:
+            raise result
+        # Log and drop the exception if we will retry the request.
+        _logger.exception(result)
+        return None
+    if last or not _is_retryable(result):
+        return _check_response(result)
+    _logger.warning('HTTP request failed with status code %d; retrying',
+                    result.status_code)
+    return None
+
+
+def _log_attempt(req: httpx.Request, attempt: int, retries: int) -> None:
+    _logger.debug(f'Trying: attempt {attempt + 1}/{retries}: '
+                  f'{_redacted_url(req.url)}')
+
+
 async def afetch(
         url: str,
         session: httpx.AsyncClient,
@@ -122,50 +173,36 @@ async def afetch(
         retries: int = 3,
         **kwargs) -> httpx.Response:
     """Caching wrapper around httpx to get a URL, check for
-    errors, and return the pickled reponse.
+    errors, and return the response.
 
-    The document will be retrieved and stored in the cached using the
-    DataStore/Cache specified for the httpx CachingClient
-    AsyncSession.
+    The response is retrieved from and stored in the cache using the
+    DataStore given to the caching client.  Connection errors, server
+    errors and rate limiting are retried with exponential backoff.
 
     Arguments:
     ---------
-      * url: URL from which to fetch JSON resonse.
+      * url: URL to fetch.
       * session: caching httpx.AsyncClient for making API calls.
-      * retries: number of times to retry failed GETs.
-      * kwargs: additional arguments to `httpx.get`
+      * retries: number of attempts to make.
+      * kwargs: additional arguments to `httpx.Client.build_request`
 
     Exceptions:
       * httpx.HTTPError on HTTP failure.
-      * ValueError on JSON parse failure.
 
     """
-    _logger.debug(f'Fetching: {url}')
-    if isinstance(session._transport, SyncCachingTransport):  # noqa: SLF001
-        raise CensusError('Async fetch with sync httpx client')
-    if not isinstance(session._transport, AsyncCachingTransport):  # noqa: SLF001
-        raise CensusError('Caching not enabled in httpx client')
-
-    req = _build_request(session, url, **kwargs)
-    # Requests fail transiently sometimes. We retry with backoff to
-    # handle this.
-    for retry in range(retries):
-        last = retry == retries - 1
-        _logger.debug(f'Trying: attempt {retry + 1}/{retries}: {_redacted_url(req.url)}')
+    req = _prepare(url, session, AsyncCachingTransport, SyncCachingTransport,
+                   'Async fetch with sync httpx client', **kwargs)
+    for attempt in _attempts(retries):
+        _log_attempt(req, attempt, retries)
+        result: httpx.Response | httpx.HTTPError
         try:
-            r = await session.send(req)
+            result = await session.send(req)
         except httpx.HTTPError as e:
-            if last:
-                raise
-            # Log and drop the exception if we will retry the request.
-            _logger.exception(e)
-        else:
-            if last or not _is_retryable(r):
-                return _check_response(r)
-            _logger.warning('HTTP request failed with status code %d; retrying',
-                            r.status_code)
-        await asyncio.sleep(3**retry)
-    raise ValueError(f'Invalid retries value {retries}')
+            result = e
+        if (response := _outcome(result, attempt, retries)) is not None:
+            return response
+        await asyncio.sleep(3**attempt)
+    raise AssertionError('unreachable: the last attempt returns or raises')
 
 
 def fetch(
@@ -175,29 +212,16 @@ def fetch(
         retries: int = 3,
         **kwargs) -> httpx.Response:
     """See `afetch` for description of arguments and behavior."""
-    _logger.debug(f'Fetching: {url}')
-    if isinstance(session._transport, AsyncCachingTransport):  # noqa: SLF001
-        raise CensusError('Sync fetch with async httpx client')
-    if not isinstance(session._transport, SyncCachingTransport):  # noqa: SLF001
-        raise CensusError('Caching not enabled in httpx client')
-
-    req = _build_request(session, url, **kwargs)
-    # Requests fail transiently sometimes. We retry with backoff to
-    # handle this.
-    for retry in range(retries):
-        last = retry == retries - 1
-        _logger.debug(f'Trying: attempt {retry + 1}/{retries}: {_redacted_url(req.url)}')
+    req = _prepare(url, session, SyncCachingTransport, AsyncCachingTransport,
+                   'Sync fetch with async httpx client', **kwargs)
+    for attempt in _attempts(retries):
+        _log_attempt(req, attempt, retries)
+        result: httpx.Response | httpx.HTTPError
         try:
-            r = session.send(req)
+            result = session.send(req)
         except httpx.HTTPError as e:
-            if last:
-                raise
-            # Log and drop the exception if we will retry the request.
-            _logger.exception(e)
-        else:
-            if last or not _is_retryable(r):
-                return _check_response(r)
-            _logger.warning('HTTP request failed with status code %d; retrying',
-                            r.status_code)
-        time.sleep(3**retry)
-    raise ValueError(f'Invalid retries value {retries}')
+            result = e
+        if (response := _outcome(result, attempt, retries)) is not None:
+            return response
+        time.sleep(3**attempt)
+    raise AssertionError('unreachable: the last attempt returns or raises')

@@ -48,15 +48,6 @@ wheels = [
 ]
 
 [[package]]
-name = "async-cache"
-version = "2.0.3"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/f3/48/eeeef74bc9c60cbd240b108901eaaab8de330c519ede4d6fbac70c1e0e15/async_cache-2.0.3.tar.gz", hash = "sha256:b59fa5ffcc0490fe993dc5bc07b7b7110e31ba0204693188e2569a839b28c51b", size = 18879, upload-time = "2026-04-22T00:56:43.068Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/d2/6f/d3278dfbe128f73f909872dbc5e3116bd22542cba35450cb0725159e351b/async_cache-2.0.3-py3-none-any.whl", hash = "sha256:a28b93156ab253d400a34c6fb46e618a7709fc15fc8516b530d4ea61abc010a7", size = 9896, upload-time = "2026-04-22T00:56:42.078Z" },
-]
-
-[[package]]
 name = "async-property"
 version = "0.2.2"
 source = { registry = "https://pypi.org/simple" }
@@ -1071,7 +1062,6 @@ version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiosqlite" },
-    { name = "async-cache" },
     { name = "async-property" },
     { name = "geopandas" },
     { name = "httpx" },
@@ -1098,7 +1088,6 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "aiosqlite", specifier = "~=0.20" },
-    { name = "async-cache", specifier = "~=2.0" },
     { name = "async-property", specifier = "~=0.2" },
     { name = "geopandas", specifier = "~=1.1" },
     { name = "httpx", specifier = "~=0.28" },

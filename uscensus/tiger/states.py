@@ -6,6 +6,9 @@ The boundary files are generalized (at resolution '20m', '5m' or
 maps, and each vintage is one download, cached.  For other geographies
 (tracts, places, ZCTAs, districts, ...), full-resolution geometry or
 only part of the country, use `uscensus.tiger` (TIGERweb).
+
+Each function has an `a`-prefixed async twin for async clients; the
+twins share everything but the download.
 """
 
 import re
@@ -16,82 +19,99 @@ from tempfile import NamedTemporaryFile
 import geopandas as gpd
 import httpx
 import pandas as pd
-from cache import AsyncLRU
-
-from uscensus.util.errors import CensusError
 from uscensus.util.webcache import afetch, fetch
 
 BOUNDARY_RESOLUTIONS = ('20m', '5m', '500k')
 
+# Downloads by _aget_boundaries, keyed like functools.cache keys
+# _get_boundaries: by client (identity) and arguments.
+_async_boundaries: dict[tuple, gpd.GeoDataFrame] = {}
+
+_STATE_CODE_COLUMNS = ['STATEFP', 'STATENS', 'STUSPS', 'NAME']
+_COUNTY_CODE_COLUMNS = ['GEOID', 'STATEFP', 'STUSPS', 'STATE_NAME',
+                        'COUNTYFP', 'COUNTYNS', 'NAME']
+
+
+def _boundaries_url(resolution: str, vintage: str | int) -> str:
+    if resolution not in BOUNDARY_RESOLUTIONS:
+        raise ValueError(f'Invalid resolution {resolution}')
+    return (f'https://www2.census.gov/geo/tiger/GENZ{vintage}/gdb/'
+            f'cb_{vintage}_us_all_{resolution}.zip')
+
+
+def _layer_name(kind: str, resolution: str, vintage: str | int) -> str:
+    return f'cb_{vintage}_us_{kind}_{resolution}'
+
+
+def _read_layer(content: bytes, layer: str) -> gpd.GeoDataFrame:
+    """Extract one layer, as a GeoDataFrame, from the zipped
+    geodatabase in `content`.
+    """
+    # Save the zip data to a temporary file. It needs to be in the FS
+    # so we can refer to its name.
+    with NamedTemporaryFile(suffix='.zip') as tempzip:
+        tempzip.write(content)
+        tempzip.flush()
+        # The geodatabase is the first directory with a '.gdb/' suffix.
+        with zipfile.ZipFile(tempzip.name, 'r') as zf:
+            gdbname = next((name[:-1] for name in zf.namelist()
+                            if name.endswith('.gdb/')), None)
+        if gdbname is None:
+            raise ValueError('Geodatabase not found in downloaded data!')
+        return gpd.read_file(f'/vsizip/{tempzip.name}/{gdbname}', layer=layer)
+
 
 @cache
-def _get_boundaries(
-        session: httpx.Client,
-        resolution: str,
-        vintage: str,
-        layer: str) -> gpd.GeoDataFrame:
-    """Retrieves a cartographic boundary file geodatabase, and
-    extracts one layer as GeoDataFrame.
+def _get_boundaries(session: httpx.Client, resolution: str,
+                    vintage: str | int, kind: str) -> gpd.GeoDataFrame:
+    """Retrieve a cartographic boundary file geodatabase, and extract
+    the `kind` ('state' or 'county') layer as a GeoDataFrame.
     """
-    if resolution not in BOUNDARY_RESOLUTIONS:
-        raise ValueError(f'Invalid resolution {resolution}')
-    basename = f'cb_{vintage}_us_all_{resolution}'
-    url = f'https://www2.census.gov/geo/tiger/GENZ{vintage}/gdb/{basename}.zip'
-    r = fetch(url, session)
-    if not r:
-        raise CensusError(f'Unable to retrieve census data from {url}')
-    # Save the zip data to a temporary file. It needs to be in the FS
-    # so we can refer to its name.
-    with NamedTemporaryFile(suffix='.zip') as tempzip:
-        tempzip.write(r.content)
-        # Read the zip file index to find the first directory with
-        # '.gdb/' suffix.
-        with zipfile.ZipFile(tempzip.name, 'r') as zf:
-            gdbname = None
-            for name in zf.namelist():
-                if name.endswith('.gdb/'):
-                    gdbname = name[:-1]
-                    break
-            if gdbname is None:
-                raise ValueError('Geodatabase not found in downloaded data!')
-        return gpd.read_file(
-            f'/vsizip/{tempzip.name}/{gdbname}',
-            layer=layer)
+    response = fetch(_boundaries_url(resolution, vintage), session)
+    return _read_layer(response.content, _layer_name(kind, resolution, vintage))
 
 
-@AsyncLRU(maxsize=None)
-async def _aget_boundaries(
-        session: httpx.AsyncClient,
-        resolution: str,
-        vintage: str,
-        layer: str) -> gpd.GeoDataFrame:
-    """Retrieves a cartographic boundary file geodatabase, and
-    extracts one layer as GeoDataFrame.
+async def _aget_boundaries(session: httpx.AsyncClient, resolution: str,
+                           vintage: str | int, kind: str) -> gpd.GeoDataFrame:
+    """See `_get_boundaries`.  (async-cache's AsyncLRU, used before,
+    recursed forever hashing the client.)
     """
-    if resolution not in BOUNDARY_RESOLUTIONS:
-        raise ValueError(f'Invalid resolution {resolution}')
-    basename = f'cb_{vintage}_us_all_{resolution}'
-    url = f'https://www2.census.gov/geo/tiger/GENZ{vintage}/gdb/{basename}.zip'
-    r = await afetch(url, session)
-    if not r:
-        raise CensusError(f'Unable to retrieve census data from {url}')
-    # Save the zip data to a temporary file. It needs to be in the FS
-    # so we can refer to its name.
-    with NamedTemporaryFile(suffix='.zip') as tempzip:
-        tempzip.write(r.content)
-        # Read the zip file index to find the first directory with
-        # '.gdb/' suffix.
-        with zipfile.ZipFile(tempzip.name, 'r') as zf:
-            gdbname = None
-            for name in zf.namelist():
-                if name.endswith('.gdb/'):
-                    gdbname = name[:-1]
-                    break
-            if gdbname is None:
-                raise ValueError('Geodatabase not found in downloaded data!')
-        return gpd.read_file(
-            f'/vsizip/{tempzip.name}/{gdbname}',
-            layer=layer)
+    key = (session, resolution, vintage, kind)
+    if key not in _async_boundaries:
+        response = await afetch(_boundaries_url(resolution, vintage), session)
+        _async_boundaries[key] = _read_layer(
+            response.content, _layer_name(kind, resolution, vintage))
+    return _async_boundaries[key]
+
+
+def _filter_states(boundaries: gpd.GeoDataFrame,
+                   state: str | None) -> gpd.GeoDataFrame:
+    """Select a state by postal abbreviation, FIPS code, GNIS code or
+    name.
+    """
+    if not state:
+        return boundaries
+    if re.match(r'^[A-Z]{2}$', state):
+        return boundaries[boundaries['STUSPS'] == state]
+    if re.match(r'^[0-9]{2}$', state):
+        return boundaries[boundaries['STATEFP'] == state]
+    if re.match(r'^[0-9]{8}$', state):
+        return boundaries[boundaries['STATENS'] == state]
+    return boundaries[boundaries['NAME'] == state]
+
+
+def _filter_counties(boundaries: gpd.GeoDataFrame,
+                     state: str | None) -> gpd.GeoDataFrame:
+    """Select a state's counties by its postal abbreviation, FIPS code
+    or name.
+    """
+    if not state:
+        return boundaries
+    if re.match(r'^[A-Z]{2}$', state):
+        return boundaries[boundaries['STUSPS'] == state]
+    if re.match(r'^[0-9]{2}$', state):
+        return boundaries[boundaries['STATEFP'] == state]
+    return boundaries[boundaries['STATE_NAME'] == state]
 
 
 def get_county_boundaries(
@@ -100,16 +120,11 @@ def get_county_boundaries(
         state: str | None = None,
         vintage: str | int = 2021,
         resolution: str = '20m') -> gpd.GeoDataFrame:
-    boundaries = _get_boundaries(session, resolution, vintage,
-                                 f'cb_{vintage}_us_county_{resolution}')
-    if state:
-        if re.match(r'^[A-Z]{2}$', state):
-            boundaries = boundaries[boundaries['STUSPS'] == state]
-        elif re.match(r'^[0-9]{2}$', state):
-            boundaries = boundaries[boundaries['STATEFP'] == state]
-        else:
-            boundaries = boundaries[boundaries['STATENAME'] == state]
-    return boundaries
+    """Return county boundaries for `vintage`, for one state if `state`
+    (postal abbreviation, FIPS code or name) is given.
+    """
+    return _filter_counties(
+        _get_boundaries(session, resolution, vintage, 'county'), state)
 
 
 async def aget_county_boundaries(
@@ -118,16 +133,9 @@ async def aget_county_boundaries(
         state: str | None = None,
         vintage: str | int = 2021,
         resolution: str = '20m') -> gpd.GeoDataFrame:
-    boundaries = await _aget_boundaries(session, resolution, vintage,
-                                 f'cb_{vintage}_us_county_{resolution}')
-    if state:
-        if re.match(r'^[A-Z]{2}$', state):
-            boundaries = boundaries[boundaries['STUSPS'] == state]
-        elif re.match(r'^[0-9]{2}$', state):
-            boundaries = boundaries[boundaries['STATEFP'] == state]
-        else:
-            boundaries = boundaries[boundaries['STATENAME'] == state]
-    return boundaries
+    """See `get_county_boundaries`."""
+    return _filter_counties(
+        await _aget_boundaries(session, resolution, vintage, 'county'), state)
 
 
 def get_state_boundaries(
@@ -136,18 +144,12 @@ def get_state_boundaries(
         state: str | None = None,
         vintage: str | int = 2021,
         resolution: str = '20m') -> gpd.GeoDataFrame:
-    boundaries = _get_boundaries(session, resolution, vintage,
-                                 f'cb_{vintage}_us_state_{resolution}')
-    if state:
-        if re.match(r'^[A-Z]{2}$', state):
-            boundaries = boundaries[boundaries['STUSPS'] == state]
-        elif re.match(r'^[0-9]{2}$', state):
-            boundaries = boundaries[boundaries['STATEFP'] == state]
-        elif re.match(r'^[0-9]{8}$', state):
-            boundaries = boundaries[boundaries['STATENS'] == state]
-        else:
-            boundaries = boundaries[boundaries['NAME'] == state]
-    return boundaries
+    """Return state and territory boundaries for `vintage`, or one
+    state's if `state` (postal abbreviation, FIPS code, GNIS code or
+    name) is given.
+    """
+    return _filter_states(
+        _get_boundaries(session, resolution, vintage, 'state'), state)
 
 
 async def aget_state_boundaries(
@@ -156,18 +158,9 @@ async def aget_state_boundaries(
         state: str | None = None,
         vintage: str | int = 2021,
         resolution: str = '20m') -> gpd.GeoDataFrame:
-    boundaries = await _aget_boundaries(session, resolution, vintage,
-                                        f'cb_{vintage}_us_state_{resolution}')
-    if state:
-        if re.match(r'^[A-Z]{2}$', state):
-            boundaries = boundaries[boundaries['STUSPS'] == state]
-        elif re.match(r'^[0-9]{2}$', state):
-            boundaries = boundaries[boundaries['STATEFP'] == state]
-        elif re.match(r'^[0-9]{8}$', state):
-            boundaries = boundaries[boundaries['STATENS'] == state]
-        else:
-            boundaries = boundaries[boundaries['NAME'] == state]
-    return boundaries
+    """See `get_state_boundaries`."""
+    return _filter_states(
+        await _aget_boundaries(session, resolution, vintage, 'state'), state)
 
 
 def get_state_codes(
@@ -177,19 +170,16 @@ def get_state_codes(
     """Return a DataFrame with codes and names for US states and
     territories, for vintage.
     """
-    boundaries = get_state_boundaries(session, vintage=vintage)
-    return boundaries[['STATEFP', 'STATENS', 'STUSPS', 'NAME']]
+    return get_state_boundaries(session, vintage=vintage)[_STATE_CODE_COLUMNS]
 
 
 async def aget_state_codes(
         session: httpx.AsyncClient,
         *,
         vintage: str | int = 2021) -> pd.DataFrame:
-    """Return a DataFrame with codes and names for US states and
-    territories, for vintage.
-    """
+    """See `get_state_codes`."""
     boundaries = await aget_state_boundaries(session, vintage=vintage)
-    return boundaries[['STATEFP', 'STATENS', 'STUSPS', 'NAME']]
+    return boundaries[_STATE_CODE_COLUMNS]
 
 
 def get_county_codes(
@@ -197,12 +187,11 @@ def get_county_codes(
         *,
         vintage: str | int = 2021,
         state: str | None = None) -> pd.DataFrame:
-    """Return a DataFrame with codes and names for US states and
-    territories, for vintage and state, if specified.
+    """Return a DataFrame with codes and names for US counties, for
+    vintage, and for one state if `state` is given.
     """
     boundaries = get_county_boundaries(session, vintage=vintage, state=state)
-    return boundaries[['GEOID', 'STATEFP', 'STUSPS', 'STATE_NAME', 'COUNTYFP',
-                       'COUNTYNS', 'NAME']]
+    return boundaries[_COUNTY_CODE_COLUMNS]
 
 
 async def aget_county_codes(
@@ -210,9 +199,7 @@ async def aget_county_codes(
         *,
         vintage: str | int = 2021,
         state: str | None = None) -> pd.DataFrame:
-    """Return a DataFrame with codes and names for US states and
-    territories, for vintage and state, if specified.
-    """
-    boundaries = await aget_county_boundaries(session, vintage=vintage, state=state)
-    return boundaries[['GEOID', 'STATEFP', 'STUSPS', 'STATE_NAME', 'COUNTYFP',
-                       'COUNTYNS', 'NAME']]
+    """See `get_county_codes`."""
+    boundaries = await aget_county_boundaries(session, vintage=vintage,
+                                              state=state)
+    return boundaries[_COUNTY_CODE_COLUMNS]
