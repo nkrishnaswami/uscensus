@@ -1,6 +1,7 @@
 import json
 
 import httpx
+import pandas as pd
 import pytest
 
 from uscensus.incremental import filters, model, query, wrappers
@@ -981,3 +982,25 @@ def test_required_for_means_geography(httpx_client_full_sync):
     assert 'for' not in _request_url(
         query.QueryBuilder(ds).set_fields('pct_US_Cit_Nat_ACSMOE_16_20')
         .set_ucgid('0400000US36')).params
+
+
+def test_set_fields_with_annotations(httpx_client_full_sync, monkeypatch):
+    ds = _state_query_dataset(httpx_client_full_sync)
+    ds.variables['X_001E'] = model.Variable(
+        label='x', predicateType='int',
+        attributes='X_001EA,X_001M,X_001MA')
+    ds.variables['Y_001E'] = model.Variable(label='y', predicateType='int')
+    qb = query.QueryBuilder(ds).set_fields(
+        'X_001E', 'X_001M', 'Y_001E', 'X_001MA', annotations=True)
+    # Annotations follow their fields; one requested explicitly keeps its
+    # place and isn't repeated; none for Y (no attributes).
+    assert qb.fields == ['X_001E', 'X_001EA', 'X_001M', 'Y_001E', 'X_001MA']
+    assert query.QueryBuilder(ds).set_fields('X_001E').fields == ['X_001E']
+
+    monkeypatch.setattr(query, 'fetch', _fake_fetch(
+        {'36': {'X_001E': '-666666666', 'X_001EA': '-',
+                'X_001M': '-222222222', 'X_001MA': '**'}}, []))
+    df = qb.set_geo_for('state', '36').query()
+    row = df.iloc[0]
+    assert pd.isna(row['X_001E']) and row['X_001EA'] == '-'
+    assert pd.isna(row['X_001M']) and row['X_001MA'] == '**'

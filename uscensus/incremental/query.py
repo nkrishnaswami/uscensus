@@ -94,6 +94,27 @@ def _lookup_variable(dataset: Dataset, field: str) -> tuple[str, Variable] | Non
     return None
 
 
+def _with_annotations(dataset: Dataset, fields: Iterable[str]) -> list[str]:
+    """Add the annotation field (e.g. B19013_001EA) after each estimate
+    or margin of error field that has one, per the estimate variable's
+    `attributes`.  Fields already requested are not repeated.
+    """
+    fields = list(fields)
+    seen = set(fields)
+    ret = []
+    for field in fields:
+        ret.append(field)
+        found = _lookup_variable(dataset, field)
+        if not found:
+            continue
+        annotation = f'{field}A'
+        if (annotation not in seen and
+                annotation in found[1].attributes.split(',')):
+            ret.append(annotation)
+            seen.add(annotation)
+    return ret
+
+
 _DATE_TOKEN = r'\d{4}(?:-(?:Q[1-4]|\d{2}(?:-\d{2})?))?'
 
 
@@ -458,9 +479,16 @@ class QueryBuilder(QueryBuilderBase):
                  special_values_as_na: bool = True) -> None:
         """Arguments:
           * dataset: the dataset to query.
-          * special_values_as_na: replace the ACS annotation values in
+          * special_values_as_na: replace the ACS special values in
             `SPECIAL_VALUES` (e.g. -666666666, "estimate not available")
-            with NaN in numeric columns.
+            with NaN in numeric columns, so they cannot distort
+            arithmetic.  The reason for each value is kept in the
+            field's annotation column (e.g. B19013_001EA is "-" where
+            B19013_001E was -666666666); request those with
+            `set_fields(..., annotations=True)`.  Note that a margin of
+            error of -555555555 (annotation "*****") marks a controlled
+            estimate, whose margin of error is effectively zero rather
+            than unknown.
 
         """
         super().__init__(dataset)
@@ -469,8 +497,14 @@ class QueryBuilder(QueryBuilderBase):
         self.descriptive = False
         self.special_values_as_na = special_values_as_na
 
-    def set_fields(self, *fields: str) -> Self:
+    def set_fields(self, *fields: str, annotations: bool = False) -> Self:
         """Set the data fields (variables) to request from the API.
+
+        With `annotations`, also request the annotation field of each
+        estimate (`...E`) or margin of error (`...M`) field that has
+        one.  Annotations explain special values (e.g. "-" for an
+        estimate that could not be computed) and qualify others (e.g.
+        "250,000+" for a top-coded median).
 
         The API allows at most `MAX_GET_VARIABLES` per request; longer
         lists for aggregate datasets are split across several requests
@@ -494,6 +528,8 @@ class QueryBuilder(QueryBuilderBase):
         if suggestedWeights - requestedWeights:
             raise ValueError(
                 'Suggested weights not requested for microdata endpoint')
+        if annotations:
+            fields = tuple(_with_annotations(self.dataset, fields))
         if len(fields) > MAX_GET_VARIABLES and self.dataset.c_isMicrodata:
             raise ValueError(
                 f'At most {MAX_GET_VARIABLES} fields may be requested from '

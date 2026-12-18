@@ -23,6 +23,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `QueryBuilder.set_ucgid()` selects geographies by UCGID.
 - `QueryBuilder.set_descriptive()` returns column labels in
   `DataFrame.attrs['labels']`.
+- `QueryBuilder.set_fields(..., annotations=True)` also requests each
+  estimate's and margin of error's annotation field (e.g. `B19013_001EA`),
+  which explains special values and qualifies others (e.g. `250,000+`).
 - `NAME` is accepted on aggregate datasets that don't list it in their
   variables.
 - Validation of `time` predicates against the forms the API accepts.
@@ -33,7 +36,12 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 - ACS special values such as -666666666 become NaN in numeric columns by
-  default. Pass `QueryBuilder(..., special_values_as_na=False)` to keep them.
+  default, so they cannot distort arithmetic. Pass
+  `QueryBuilder(..., special_values_as_na=False)` to keep them. The reason for
+  each is in the field's annotation column; request those with
+  `annotations=True`. A margin of error of -555555555 (annotation `*****`)
+  marks a controlled estimate, whose margin of error is effectively zero
+  rather than unknown.
 - Every result column matching a known variable is typed, not only requested
   fields; annotation (`EA`/`MA`) columns stay strings.
 - HTTP errors raise at once for 4xx responses (only 5xx and 429 are retried),
