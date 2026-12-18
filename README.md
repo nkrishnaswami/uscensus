@@ -1,5 +1,5 @@
 # Census API helpers
-[![CI](https://github.com/nkrishnaswami/uscensus/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/nkrishnaswami/uscensus/actions/workflows/ci.yml)
+[![CI](https://github.com/nkrishnaswami/uscensus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nkrishnaswami/uscensus/actions/workflows/ci.yml)
 
 This package fetches metadata for the Census Data API to make it easier to find relevant data sets and variables to query, and returns data as a Pandas dataframe. It also wraps the Census geocoder and the TIGERweb boundary services.
 
