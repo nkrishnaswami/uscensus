@@ -3,7 +3,7 @@ from uscensus.util.textindex.sqlitefts5index import SqliteFts5Index
 
 
 def test_Index():
-    index = SqliteFts5Index(FieldSet.DATASET, 'varindex', 'title')
+    index = SqliteFts5Index(FieldSet.DATASET, 'varindex')
     data = [
         DatasetFields(dataset_id='id1',
                       title='title one',
