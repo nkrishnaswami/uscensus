@@ -4,3 +4,4 @@
 *.db
 .coverage
 .coverage.*
+docs/_build/

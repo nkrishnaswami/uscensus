@@ -20,12 +20,14 @@ uv run pytest --cov                       # with line and branch coverage of usc
 uv run pytest test/data/test_search.py::test_dataset_search_ranks_and_filters
 uv run ruff check .
 uv run mypy uscensus
+uv run docs/build.py                      # API docs (pdoc) into docs/_build
 uv build
 ```
 
 - **Lockfile:** CI runs `uv sync --locked` on Python 3.11–3.14, so after changing dependencies run `uv lock` and commit `uv.lock`.
 - **CI:** `.github/workflows/ci.yml` runs ruff, mypy and the offline tests with coverage (summary on the 3.13 job). The pre-commit hooks run ruff and mypy.
 - **Packaging:** `pyproject.toml`, with the uv build backend.
+- **API docs:** `docs/build.py` runs pdoc over the modules in its `MODULES` list (add new public submodules there); `.github/workflows/docs.yml` publishes them to GitHub Pages (https://nkrishnaswami.github.io/uscensus/) on pushes to `main`.
 
 ## Tests
 
