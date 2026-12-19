@@ -1,31 +1,154 @@
-import pytest
+import zipfile
 
+import geopandas as gpd
+import httpx
+import pytest
+from shapely.geometry import box
+
+from uscensus.tiger import states
 from uscensus.tiger.states import (
+    aget_county_boundaries,
+    aget_county_codes,
+    aget_state_boundaries,
+    aget_state_codes,
     get_county_boundaries,
     get_county_codes,
     get_state_boundaries,
     get_state_codes,
 )
-from uscensus.util.datastores import SyncSqlAlchemyDataStore
+from uscensus.util.datastores import (
+    AsyncNopDataStore,
+    AsyncSqlAlchemyDataStore,
+    SyncNopDataStore,
+    SyncSqlAlchemyDataStore,
+)
 from uscensus.util.webcache import make_client
+
+# ---------------------------------------------------------------------------
+# A fake boundary file server
+# ---------------------------------------------------------------------------
+
+# A few states and counties, with the boundary files' columns and
+# rectangles for shapes.
+STATES = [
+    # STATEFP, STATENS, STUSPS, NAME
+    ('01', '01779775', 'AL', 'Alabama'),
+    ('44', '01219835', 'RI', 'Rhode Island'),
+]
+COUNTIES = [
+    # STATEFP, COUNTYFP, COUNTYNS, NAME
+    ('01', '001', '00161526', 'Autauga'),
+    ('01', '003', '00161527', 'Baldwin'),
+    ('01', '005', '00161528', 'Barbour'),
+    ('44', '005', '01219781', 'Newport'),
+    ('44', '007', '01219782', 'Providence'),
+]
+
+
+def _boundary_layers() -> dict[str, gpd.GeoDataFrame]:
+    state_info = {fp: (usps, name) for fp, _, usps, name in STATES}
+    state_layer = gpd.GeoDataFrame(
+        [{'STATEFP': fp, 'STATENS': ns, 'GEOID': fp, 'STUSPS': usps,
+          'NAME': name, 'geometry': box(i, 0, i + 1, 1)}
+         for i, (fp, ns, usps, name) in enumerate(STATES)],
+        crs='EPSG:4269')
+    county_layer = gpd.GeoDataFrame(
+        [{'STATEFP': fp, 'COUNTYFP': cfp, 'COUNTYNS': ns, 'GEOID': fp + cfp,
+          'NAME': name, 'STUSPS': state_info[fp][0],
+          'STATE_NAME': state_info[fp][1],
+          'geometry': box(i, 0, i + 0.5, 0.5)}
+         for i, (fp, cfp, ns, name) in enumerate(COUNTIES)],
+        crs='EPSG:4269')
+    return {'state': state_layer, 'county': county_layer}
+
+
+def _boundary_zip(tmp_path, resolution: str, vintage: str | int) -> bytes:
+    """A zipped geodatabase laid out like a cartographic boundary file,
+    with state and county layers.
+    """
+    gdb = tmp_path / f'cb_{vintage}_us_all_{resolution}.gdb'
+    for kind, layer in _boundary_layers().items():
+        layer.to_file(gdb, layer=states._layer_name(kind, resolution, vintage),
+                      driver='OpenFileGDB')
+    path = tmp_path / f'{gdb.name}.zip'
+    with zipfile.ZipFile(path, 'w') as zf:
+        zf.write(gdb, f'{gdb.name}/')
+        for file in sorted(gdb.iterdir()):
+            zf.write(file, f'{gdb.name}/{file.name}')
+    return path.read_bytes()
+
+
+class FakeBoundaryServer:
+    """Serves boundary file zips for the vintages and resolutions it was
+    given, counting the requests for each.
+    """
+
+    def __init__(self, files: dict[str, bytes]) -> None:
+        self.files = files
+        self.requests: dict[str, int] = {}
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        self.requests[url] = self.requests.get(url, 0) + 1
+        if url in self.files:
+            return httpx.Response(200, content=self.files[url])
+        return httpx.Response(404, text='Not Found')
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        return self.handle_request(request)
+
+
+class FakeBoundaryServerSync(FakeBoundaryServer, httpx.BaseTransport):
+    pass
+
+
+class FakeBoundaryServerAsync(FakeBoundaryServer, httpx.AsyncBaseTransport):
+    pass
+
+
+@pytest.fixture(scope='module')
+def boundary_files(tmp_path_factory) -> dict[str, bytes]:
+    files = {}
+    for resolution, vintage in (('20m', 2021), ('20m', 2023), ('5m', 2021)):
+        tmp_path = tmp_path_factory.mktemp(f'gdb{vintage}{resolution}')
+        files[states._boundaries_url(resolution, vintage)] = _boundary_zip(
+            tmp_path, resolution, vintage)
+    return files
 
 
 @pytest.fixture
-def client():
-    return make_client(cache=SyncSqlAlchemyDataStore(
-        'sqlite:///testing.db'), sync=True)
+def server(boundary_files) -> FakeBoundaryServerSync:
+    return FakeBoundaryServerSync(boundary_files)
 
+
+@pytest.fixture
+def client(server) -> httpx.Client:
+    return make_client(cache=SyncNopDataStore(), transport=server, sync=True)
+
+
+@pytest.fixture
+def aserver(boundary_files) -> FakeBoundaryServerAsync:
+    return FakeBoundaryServerAsync(boundary_files)
+
+
+@pytest.fixture
+def aclient(aserver) -> httpx.AsyncClient:
+    return make_client(cache=AsyncNopDataStore(), transport=aserver, sync=False)
+
+
+# ---------------------------------------------------------------------------
+# Offline tests
+# ---------------------------------------------------------------------------
 
 def test_get_county_boundaries_no_state_bad_res(client):
     with pytest.raises(ValueError):
         get_county_boundaries(client, resolution='20k')
 
 
-@pytest.mark.network
 def test_get_county_boundaries_no_state(client):
     df = get_county_boundaries(client)
     df = df.set_index('GEOID').sort_index()
-    assert(len(df)) > 3000
+    assert len(df) == len(COUNTIES)
     assert '01001' in df.index
     autauga = df.loc['01001']
     assert autauga.STATE_NAME == 'Alabama'
@@ -35,11 +158,10 @@ def test_get_county_boundaries_no_state(client):
     assert autauga.COUNTYFP == '001'
 
 
-@pytest.mark.network
 def test_get_county_boundaries_usps_state(client):
     df = get_county_boundaries(client, state='AL')
     df = df.set_index('GEOID').sort_index()
-    assert(len(df)) < 100
+    assert len(df) == 3
     assert '01001' in df.index
     autauga = df.loc['01001']
     assert autauga.STATE_NAME == 'Alabama'
@@ -49,11 +171,10 @@ def test_get_county_boundaries_usps_state(client):
     assert autauga.COUNTYFP == '001'
 
 
-@pytest.mark.network
 def test_get_county_boundaries_fips_state(client):
     df = get_county_boundaries(client, state='01')
     df = df.set_index('GEOID').sort_index()
-    assert(len(df)) < 100
+    assert len(df) == 3
     assert '01001' in df.index
     autauga = df.loc['01001']
     assert autauga.STATE_NAME == 'Alabama'
@@ -63,13 +184,11 @@ def test_get_county_boundaries_fips_state(client):
     assert autauga.COUNTYFP == '001'
 
 
-@pytest.mark.network
 def test_get_county_boundaries_bad_fips_state(client):
     df = get_county_boundaries(client, state='99')
     assert len(df.index) == 0
 
 
-@pytest.mark.network
 def test_get_county_boundaries_bad_usps_state(client):
     df = get_county_boundaries(client, state='ZZ')
     assert len(df.index) == 0
@@ -80,7 +199,6 @@ def test_get_state_boundaries_no_state_bad_res(client):
         get_state_boundaries(client, resolution='20k')
 
 
-@pytest.mark.network
 def test_get_state_boundaries_no_state(client):
     df = get_state_boundaries(client)
     df = df.set_index('GEOID').sort_index()
@@ -91,23 +209,20 @@ def test_get_state_boundaries_no_state(client):
     assert alabama.STUSPS == 'AL'
 
 
-@pytest.mark.network
 def test_get_state_boundaries_bad_fips_state(client):
     df = get_state_boundaries(client, state='99')
     assert len(df.index) == 0
 
 
-@pytest.mark.network
 def test_get_state_boundaries_bad_usps_state(client):
     df = get_state_boundaries(client, state='ZZ')
     assert len(df.index) == 0
 
 
-@pytest.mark.network
 def test_get_county_codes_no_state(client):
     df = get_county_codes(client)
     df = df.set_index(['STATEFP', 'COUNTYFP']).sort_index()
-    assert(len(df)) > 3000
+    assert len(df) == len(COUNTIES)
     assert ('01', '001') in df.index
     autauga = df.loc[('01', '001')]
     assert autauga.STATE_NAME == 'Alabama'
@@ -115,11 +230,10 @@ def test_get_county_codes_no_state(client):
     assert autauga.NAME == 'Autauga'
 
 
-@pytest.mark.network
 def test_get_county_codes_usps_state(client):
     df = get_county_codes(client, state='AL')
     df = df.set_index(['STATEFP', 'COUNTYFP']).sort_index()
-    assert(len(df)) < 100
+    assert len(df) == 3
     assert ('01', '001') in df.index
     autauga = df.loc[('01', '001')]
     assert autauga.STATE_NAME == 'Alabama'
@@ -127,11 +241,10 @@ def test_get_county_codes_usps_state(client):
     assert autauga.NAME == 'Autauga'
 
 
-@pytest.mark.network
 def test_get_county_codes_fips_state(client):
     df = get_county_codes(client, state='01')
     df = df.set_index(['STATEFP', 'COUNTYFP']).sort_index()
-    assert(len(df)) < 100
+    assert len(df) == 3
     assert ('01', '001') in df.index
     autauga = df.loc[('01', '001')]
     assert autauga.STATE_NAME == 'Alabama'
@@ -139,19 +252,16 @@ def test_get_county_codes_fips_state(client):
     assert autauga.NAME == 'Autauga'
 
 
-@pytest.mark.network
 def test_get_county_codes_bad_fips_state(client):
     df = get_county_codes(client, state='99')
     assert len(df.index) == 0
 
 
-@pytest.mark.network
 def test_get_county_codes_bad_usps_state(client):
     df = get_county_codes(client, state='ZZ')
     assert len(df.index) == 0
 
 
-@pytest.mark.network
 def test_get_state_codes(client):
     df = get_state_codes(client)
     df = df.set_index('STATEFP').sort_index()
@@ -161,22 +271,19 @@ def test_get_state_codes(client):
     assert alabama.STUSPS == 'AL'
 
 
-@pytest.mark.network
 def test_get_state_boundaries_other_vintage(client):
     # The download URL follows the vintage (it was fixed at 2021).
     df = get_state_boundaries(client, state='RI', vintage=2023)
     assert df.NAME.tolist() == ['Rhode Island']
 
 
-@pytest.mark.network
 def test_get_county_boundaries_state_name(client):
     # This filtered on a nonexistent STATENAME column, raising KeyError.
     df = get_county_boundaries(client, state='Alabama')
     assert set(df.STUSPS) == {'AL'}
-    assert len(df) == 67
+    assert len(df) == 3
 
 
-@pytest.mark.network
 def test_get_state_boundaries_by_name_and_gnis(client):
     assert get_state_boundaries(client, state='Rhode Island').STUSPS.tolist() == ['RI']
     gnis = get_state_boundaries(client, state='RI').STATENS.iloc[0]
@@ -184,7 +291,6 @@ def test_get_state_boundaries_by_name_and_gnis(client):
 
 
 def test_boundary_url_and_layer():
-    from uscensus.tiger import states
     assert states._boundaries_url('5m', 2023) == (
         'https://www2.census.gov/geo/tiger/GENZ2023/gdb/cb_2023_us_all_5m.zip')
     assert states._layer_name('county', '5m', 2023) == 'cb_2023_us_county_5m'
@@ -192,22 +298,8 @@ def test_boundary_url_and_layer():
         states._boundaries_url('1m', 2023)
 
 
-@pytest.fixture
-def aclient():
-    from uscensus.util.datastores import AsyncSqlAlchemyDataStore
-    return make_client(cache=AsyncSqlAlchemyDataStore(
-        'sqlite+aiosqlite:///testing.db'), sync=False)
-
-
-@pytest.mark.network
 @pytest.mark.asyncio
 async def test_async_twins_match_sync(client, aclient):
-    from uscensus.tiger.states import (
-        aget_county_boundaries,
-        aget_county_codes,
-        aget_state_boundaries,
-        aget_state_codes,
-    )
     pairs = [
         (get_county_boundaries(client, state='Alabama'),
          await aget_county_boundaries(aclient, state='Alabama')),
@@ -220,4 +312,80 @@ async def test_async_twins_match_sync(client, aclient):
     for sync_df, async_df in pairs:
         assert sync_df.drop(columns='geometry', errors='ignore').equals(
             async_df.drop(columns='geometry', errors='ignore'))
-    await aclient.aclose()
+
+
+def test_download_cached_per_client(client, server):
+    get_state_boundaries(client)
+    get_county_boundaries(client, state='RI')
+    get_county_codes(client)
+    # Downloads are cached per client, vintage, resolution and layer
+    # kind: once for the state layer and once for the county layer.
+    url = states._boundaries_url('20m', 2021)
+    assert server.requests == {url: 2}
+    get_state_boundaries(client, resolution='5m')
+    assert server.requests[states._boundaries_url('5m', 2021)] == 1
+
+
+@pytest.mark.asyncio
+async def test_async_download_cached(aclient, aserver):
+    await aget_state_boundaries(aclient)
+    await aget_state_boundaries(aclient, state='RI')
+    assert aserver.requests == {states._boundaries_url('20m', 2021): 1}
+
+
+def test_missing_vintage_raises(client):
+    with pytest.raises(httpx.HTTPStatusError, match='404'):
+        get_state_boundaries(client, vintage=1999)
+
+
+def test_zip_without_geodatabase():
+    import io
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w') as zf:
+        zf.writestr('README.txt', 'no geodatabase here')
+    with pytest.raises(ValueError, match='Geodatabase not found'):
+        states._read_layer(buf.getvalue(), 'cb_2021_us_state_20m')
+
+
+def test_shapes_are_read(client):
+    df = get_state_boundaries(client, state='RI')
+    assert df.crs.to_epsg() == 4269
+    assert df.geometry.iloc[0].bounds == (1.0, 0.0, 2.0, 1.0)
+
+
+# ---------------------------------------------------------------------------
+# Live tests: the real files, from www2.census.gov
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def live_client():
+    return make_client(cache=SyncSqlAlchemyDataStore(
+        'sqlite:///testing.db'), sync=True)
+
+
+@pytest.mark.network
+def test_live_county_boundaries(live_client):
+    df = get_county_boundaries(live_client).set_index('GEOID')
+    assert len(df) > 3000
+    autauga = df.loc['01001']
+    assert (autauga.STATE_NAME, autauga.STUSPS, autauga.NAME) == (
+        'Alabama', 'AL', 'Autauga')
+    assert len(get_county_boundaries(live_client, state='Alabama')) == 67
+    assert set(get_state_codes(live_client).columns) == set(
+        states._STATE_CODE_COLUMNS)
+
+
+@pytest.mark.network
+def test_live_other_vintage(live_client):
+    # The download URL and layer names follow the vintage.
+    df = get_state_boundaries(live_client, state='RI', vintage=2023)
+    assert df.NAME.tolist() == ['Rhode Island']
+
+
+@pytest.mark.network
+@pytest.mark.asyncio
+async def test_live_async(live_client):
+    async with make_client(cache=AsyncSqlAlchemyDataStore(
+            'sqlite+aiosqlite:///testing.db'), sync=False) as aclient:
+        df = await aget_county_codes(aclient, state='RI')
+    assert df.equals(get_county_codes(live_client, state='RI'))
