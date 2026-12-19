@@ -18,7 +18,6 @@ at https://www.census.gov/developers/ .
 
 Exceptions:
  * CensusError(Exception): base class for module exceptions
- * DBError(CensusError): errors accessing databases
 
 Classes:
  * CensusBulkGeocoder: geocodes batches of addresses
@@ -36,15 +35,11 @@ from uscensus.tiger import (
     get_state_codes,
 )
 from uscensus.geocode.bulk import CensusBulkGeocoder
-from uscensus.util import (
-    CensusError,
-    DBError,
-)
+from uscensus.util import CensusError
 
 __all__ = [
     'CensusBulkGeocoder',
     'CensusError',
-    'DBError',
     'get_county_boundaries',
     'get_county_codes',
     'get_state_boundaries',
