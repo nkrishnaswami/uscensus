@@ -110,3 +110,118 @@ def test_examples_and_sorts(examples, httpx_client_single_sync):
     assert [f.name for f in ds.examples.fips] == [
         f['name'] for f in examples['fips']]
     assert ds.sorts == []
+
+
+# Documents the catalog doesn't link to, as for datasets without tags,
+# examples or sorts, come back empty without a request.
+_LINKS = ('c_geographyLink', 'c_variablesLink', 'c_tagsLink',
+          'c_examplesLink', 'c_groupsLink', 'c_sorts_url')
+
+
+def test_missing_links_give_empty_documents(catalog, httpx_client_single_sync):
+    for link in _LINKS:
+        del catalog['dataset'][0][link]
+    ds = wrappers.Catalog.get_catalog(httpx_client_single_sync).dataset[0]
+    assert ds.geography.levels == {}
+    assert not ds.geography.has_default
+    assert ds.variables == {}
+    assert ds.groups == {}
+    assert ds.tags == []
+    assert ds.examples == model.Examples()
+    assert ds.sorts == []
+
+
+@pytest.mark.asyncio
+async def test_missing_links_give_empty_documents_async(
+        catalog,
+        httpx_client_single_async,
+):
+    for link in _LINKS:
+        del catalog['dataset'][0][link]
+    cat = await wrappers.Catalog.aget_catalog(httpx_client_single_async)
+    ds = cat.dataset[0]
+    assert (await ds.ageography).levels == {}
+    assert await ds.avariables == {}
+    assert await ds.agroups == {}
+    assert await ds.atags == []
+    assert await ds.aexamples == model.Examples()
+    assert await ds.asorts == []
+    # The sync properties were filled too.
+    assert ds.tags == []
+    assert ds.sorts == []
+
+
+@pytest.mark.asyncio
+async def test_async_properties_with_sync_client(
+        examples,
+        tags,
+        variables,
+        httpx_client_single_sync,
+):
+    ds = wrappers.Catalog.get_catalog(httpx_client_single_sync).dataset[0]
+    assert len(await ds.avariables) == len(variables['variables'])
+    assert (await ds.ageography).levels
+    assert await ds.atags == tags['tags']
+    assert (await ds.aexamples).get == examples['get']
+    assert await ds.asorts == []
+    group = next(iter((await ds.agroups).values()))
+    assert await group.avariables
+
+
+@pytest.mark.asyncio
+async def test_async_properties_reuse_sync_values(httpx_client_single_sync):
+    ds = wrappers.Catalog.get_catalog(httpx_client_single_sync).dataset[0]
+    loaded = {name: getattr(ds, name) for name in (
+        'geography', 'variables', 'groups', 'tags', 'examples', 'sorts')}
+    group = next(iter(ds.groups.values()))
+    group_variables = group.variables
+    # Each awaitable returns the value already loaded, without refetching.
+    assert await ds.ageography is loaded['geography']
+    assert await ds.avariables is loaded['variables']
+    assert await ds.agroups is loaded['groups']
+    assert await ds.atags is loaded['tags']
+    assert await ds.aexamples is loaded['examples']
+    assert await ds.asorts is loaded['sorts']
+    assert await group.avariables is group_variables
+
+
+def _add_special_variables(variables):
+    variables['variables']['PWGTP'] = {'label': 'Person weight', 'is-weight': True}
+    variables['variables']['PERIOD'] = {'label': 'Period', 'required': 'true'}
+
+
+def test_weight_and_required_variables(catalog, variables, httpx_client_single_sync):
+    _add_special_variables(variables)
+    ds = wrappers.Catalog.get_catalog(httpx_client_single_sync).dataset[0]
+    # Only microdata datasets have weights.
+    assert ds.weight_variables is None
+    assert list(ds.required_variables) == ['PERIOD']
+    catalog['dataset'][0]['c_isMicrodata'] = True
+    microdata = wrappers.Catalog.get_catalog(httpx_client_single_sync).dataset[0]
+    assert list(microdata.weight_variables) == ['PWGTP']
+
+
+@pytest.mark.asyncio
+async def test_weight_and_required_avariables(
+        catalog,
+        variables,
+        httpx_client_single_async,
+):
+    _add_special_variables(variables)
+    ds = (await wrappers.Catalog.aget_catalog(httpx_client_single_async)).dataset[0]
+    assert await ds.weight_avariables is None
+    assert list(await ds.required_avariables) == ['PERIOD']
+    catalog['dataset'][0]['c_isMicrodata'] = True
+    microdata = (await wrappers.Catalog.aget_catalog(
+        httpx_client_single_async)).dataset[0]
+    assert list(await microdata.weight_avariables) == ['PWGTP']
+
+
+def test_api_url_and_repr(catalog, httpx_client_single_sync):
+    ds = wrappers.Catalog.get_catalog(httpx_client_single_sync).dataset[0]
+    assert ds.api_url.startswith('https://')
+    assert repr(ds) == f"<{ds.title}:1999:['nonemp']>"
+    # Without a JSON API distribution there is no API URL.
+    catalog['dataset'][0]['distribution'][0]['format'] = 'CSV'
+    ds = wrappers.Catalog.get_catalog(httpx_client_single_sync).dataset[0]
+    assert ds.api_url == ''

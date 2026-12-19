@@ -16,6 +16,7 @@ uv sync                                   # install, including dev tools
 uv run pytest                             # offline tests (network tests are deselected)
 uv run pytest -m network                  # only the tests that call live Census services
 uv run pytest -m ""                       # everything
+uv run pytest --cov                       # with line and branch coverage of uscensus
 uv run pytest test/data/test_search.py::test_dataset_search_ranks_and_filters
 uv run ruff check .
 uv run mypy uscensus
@@ -23,7 +24,7 @@ uv build
 ```
 
 - **Lockfile:** CI runs `uv sync --locked` on Python 3.11–3.14, so after changing dependencies run `uv lock` and commit `uv.lock`.
-- **CI:** `.github/workflows/ci.yml` runs ruff, mypy and the offline tests. The pre-commit hooks run ruff and mypy.
+- **CI:** `.github/workflows/ci.yml` runs ruff, mypy and the offline tests with coverage (summary on the 3.13 job). The pre-commit hooks run ruff and mypy.
 - **Packaging:** `pyproject.toml`, with the uv build backend.
 
 ## Tests

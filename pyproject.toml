@@ -33,6 +33,14 @@ markers = [
     "network: calls live Census services (deselected by default)",
 ]
 
+[tool.coverage.run]
+source = ["uscensus"]
+branch = true
+
+[tool.coverage.report]
+skip_empty = true
+show_missing = true
+
 [tool.ruff]
 target-version = "py311"
 
@@ -52,6 +60,7 @@ dev = [
     "types-shapely>=2.1.0.20260728",
     "types-geopandas>=1.1.4.20260728",
     "pre-commit>=4.6.1",
+    "pytest-cov~=7.0",
 ]
 
 [tool.uv]

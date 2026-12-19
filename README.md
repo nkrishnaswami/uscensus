@@ -94,7 +94,8 @@ instead.
 Run the tests with `uv run pytest`. Tests that call live Census services
 (boundary downloads and the geocoder) are marked `network` and skipped by
 default; run them with `uv run pytest -m network`, or everything with
-`uv run pytest -m ""`. CI runs only the offline tests.
+`uv run pytest -m ""`. Add `--cov` for line and branch coverage. CI runs only
+the offline tests.
 
 ## TODOs
 * generate API documentation

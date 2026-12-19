@@ -20,6 +20,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   uv's build backend).
 - `GetCountyShapes.ipynb`, which fetched county shapes from a 2015 TIGERweb
   layer by hand; use `uscensus.tiger.get_boundaries`.
+- `uscensus.util.DBAPIQueryHelper`, `uscensus.util.ensuretext`,
+  `uscensus.util.types` and `DBError`, which nothing in the package used.
 - `uscensus.util.textindex` (`TextIndex`, `AsyncTextIndex`, `SqliteFts5Index`),
   which only the Discovery interface used. Use the search methods below.
 
@@ -68,6 +70,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 - Continuous integration runs on GitHub Actions (tests on Python 3.11 to 3.14,
   plus ruff and mypy), replacing the defunct Travis CI configuration.
+- Coverage: `uv run pytest --cov` reports line and branch coverage
+  (pytest-cov is a dev dependency), and CI shows a coverage summary.
 - Tests that call live Census services are marked `network` and skipped by
   default (run them with `pytest -m network`). CI runs only the offline tests.
 - The lockfile installs on Python 3.14: pyproj, shapely, pyogrio, pydantic and
