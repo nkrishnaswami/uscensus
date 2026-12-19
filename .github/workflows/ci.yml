@@ -27,6 +27,8 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run mypy uscensus
+      # Catch docstrings that break the API documentation build.
+      - run: uv run docs/build.py
 
   test:
     runs-on: ubuntu-latest

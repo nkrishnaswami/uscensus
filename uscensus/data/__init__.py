@@ -36,10 +36,12 @@ from uscensus.data.query import (
     TabulationQueryBuilder,
 )
 from uscensus.data.specialvalues import SpecialValue, special_values
-from uscensus.data.wrappers import Catalog
+from uscensus.data.wrappers import Catalog, Dataset, Group
 
 __all__ = [
     'Catalog',
+    'Dataset',
+    'Group',
     'NoMatchingGeoLevelError',
     'QueryBuilder',
     'RecodeRange',

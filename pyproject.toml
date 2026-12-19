@@ -60,6 +60,9 @@ dev = [
     "pre-commit>=4.6.1",
     "pytest-cov~=7.0",
 ]
+docs = [
+    "pdoc~=16.0",
+]
 
 [tool.uv]
 default-groups = "all"

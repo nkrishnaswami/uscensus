@@ -26,6 +26,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   which only the Discovery interface used. Use the search methods below.
 
 ### Added
+- API documentation, built with pdoc (`uv run docs/build.py`) and published at
+  https://nkrishnaswami.github.io/uscensus/.
+- `uscensus.data` exports `Dataset` and `Group`.
 - Full-text search at each step towards a query (`uscensus.data.search`):
   `Catalog.search` ranks datasets by title, API path and description (with
   `vintage` and `latest` filters); `Dataset.search_groups` ranks a dataset's

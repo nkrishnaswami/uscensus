@@ -3,7 +3,8 @@
 
 This package fetches metadata for the Census Data API to make it easier to find relevant data sets and variables to query, and returns data as a Pandas dataframe. It also wraps the Census geocoder and the TIGERweb boundary services.
 
-See the example notebook, [Data API example.ipynb](Data%20API%20example.ipynb), for usage.
+See the example notebook, [Data API example.ipynb](Data%20API%20example.ipynb), for usage,
+and the [API documentation](https://nkrishnaswami.github.io/uscensus/).
 
 # Installation
 The package is available on PyPi, so you can install the latest version using `pip`:
@@ -97,8 +98,10 @@ default; run them with `uv run pytest -m network`, or everything with
 `uv run pytest -m ""`. Add `--cov` for line and branch coverage. CI runs only
 the offline tests.
 
+Build the API documentation with `uv run docs/build.py` (into `docs/_build`). It's
+published to GitHub Pages from `main` by `.github/workflows/docs.yml`.
+
 ## TODOs
-* generate API documentation
 * wrap the geocoder's single-address queries
 
 ## License
