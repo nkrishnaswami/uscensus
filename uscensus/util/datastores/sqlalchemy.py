@@ -1,3 +1,4 @@
+"""Datastores that cache responses in a database, with SQLAlchemy."""
 from __future__ import annotations
 
 import logging
@@ -14,8 +15,15 @@ _logger = logging.getLogger(__name__)
 
 
 class AsyncSqlAlchemyDataStore(AsyncDataStore):
-    """Async datastore for httpx_caching that backs to a database via
-    SQLAlchemy.
+    """Caches responses for an async client in a database table.
+
+    The table is created, if needed, on first use (or by `create`).
+
+    Args:
+        connstr: An async SQLAlchemy database URL, e.g.
+            `'sqlite+aiosqlite:///census-cache.db'`, or
+            `'sqlite+aiosqlite://'` for an in-memory cache.
+        table_name: The table to keep responses in.
     """
 
     connstr: str
@@ -25,11 +33,6 @@ class AsyncSqlAlchemyDataStore(AsyncDataStore):
     _async_initialized: bool
 
     def __init__(self, connstr: str, table_name: str = 'urlcache') -> None:
-        """Arguments:
-        ---------
-          * connstr: sqlalchemy connection string.
-          * table: name of table to use/create for response storage.
-        """
         _logger.debug(f'create: Instantiating async connection to {connstr}')
         self.connstr = connstr
         self.aengine = create_async_engine(self.connstr, logging_name=__name__)
@@ -54,6 +57,9 @@ class AsyncSqlAlchemyDataStore(AsyncDataStore):
 
     @classmethod
     async def create(cls, connstr: str, table_name: str = 'urlcache') -> AsyncSqlAlchemyDataStore:
+        """Create a datastore and its table now, rather than on first
+        use.  The arguments are as for the constructor.
+        """
         cache = cls(connstr, table_name)
         await cache._finish_async_init()
         return cache
@@ -106,12 +112,18 @@ class AsyncSqlAlchemyDataStore(AsyncDataStore):
                     }))
 
     async def aclose(self):
-        pass
+        """Do nothing: connections are opened and closed per request."""
 
 
 class SyncSqlAlchemyDataStore(SyncDataStore):
-    """Async datastore for httpx_caching that backs to a database via
-    SQLAlchemy.
+    """Caches responses for a sync client in a database table, created
+    if needed.
+
+    Args:
+        connstr: A SQLAlchemy database URL, e.g.
+            `'sqlite:///census-cache.db'`, or `'sqlite://'` for an
+            in-memory cache.
+        table_name: The table to keep responses in.
     """
 
     connstr: str
@@ -120,11 +132,6 @@ class SyncSqlAlchemyDataStore(SyncDataStore):
     table: sqlalchemy.Table
 
     def __init__(self, connstr: str, table_name: str = 'urlcache') -> None:
-        """Arguments:
-        ---------
-          * connstr: sqlalchemy connection string.
-          * table: name of table to use/create for response storage.
-        """
         _logger.debug(f'create: Instantiating async connection to {connstr}')
         self.connstr = connstr
         self.engine = sqlalchemy.create_engine(
@@ -188,4 +195,4 @@ class SyncSqlAlchemyDataStore(SyncDataStore):
                         }))
 
     def close(self):
-        pass
+        """Do nothing: connections are opened and closed per request."""

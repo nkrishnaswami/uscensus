@@ -187,6 +187,22 @@ class Group(_LinkedDocuments):
 # ---------------------------------------------------------------------------
 
 class Dataset(_LinkedDocuments):
+    """One dataset in the catalog, e.g. the 2023 ACS 5-year detailed
+    tables.
+
+    The catalog entry's fields are attributes, e.g. `title`,
+    `description`, `c_vintage` (the year, or None for a time series),
+    `c_dataset` (the API path, e.g. `['acs', 'acs5']`) and
+    `c_isMicrodata`.  The documents it links to (`variables`, `groups`,
+    `geography`, `tags`, `examples`, `sorts`) are fetched on first use.
+
+    With an async client, the plain properties can't fetch: await their
+    `a`-prefixed forms (e.g. `await dataset.avariables`) or, before
+    querying, filtering or searching, `await dataset.aload()`.
+
+    Datasets come from a `Catalog`, not from this constructor.
+    """
+
     _model: model.Dataset
 
     def __init__(self, model: model.Dataset, client: httpx.AsyncClient | httpx.Client) -> None:
@@ -333,13 +349,24 @@ class Dataset(_LinkedDocuments):
             match: str = 'auto',
             limit: int | None = 20,
     ) -> pd.DataFrame:
-        """Rank this dataset's groups (tables) for `query`, by their
-        description (concept), e.g. "median household income".
+        """Rank this dataset's groups (tables) by how well their
+        description (concept), name and universe match `query`.  See
+        `uscensus.data.search`.
 
-        Returns the best `limit` (None for all) as a DataFrame of group,
-        description, universe and score.  `match` is 'all' (every word
-        must match), 'any', or 'auto' ('all', falling back to 'any').
-        See `uscensus.data.search`.
+        Args:
+            query: The words to search for, e.g.
+                `'median household income'`, or a group's name.
+            match: How to combine the words: `'all'` (every word must
+                match), `'any'`, or `'auto'` (`'all'`, falling back to
+                `'any'` when that finds nothing).
+            limit: How many results to return; None for all.
+
+        Returns:
+            The best matches, best first, with columns group,
+            description, universe and score.
+
+        Raises:
+            ValueError: `query` has no words, or `match` is invalid.
         """
         return self._group_index.search(query, match=match, limit=limit)
 
@@ -351,15 +378,26 @@ class Dataset(_LinkedDocuments):
             match: str = 'auto',
             limit: int | None = 20,
     ) -> pd.DataFrame:
-        """Rank this dataset's variables for `query`, by concept, label
-        and group, preferring a table's totals to its breakdowns and
-        variables in groups that match the query.  This fetches the
-        groups as well as the variables.
+        """Rank this dataset's variables by how well their concept, label
+        and group match `query`, preferring a table's totals to its
+        breakdowns, and variables in the groups that best match.  This
+        fetches the groups as well as the variables.  Margins of error
+        and annotations are left out.  See `uscensus.data.search`.
 
-        Returns the best `limit` (None for all) as a DataFrame of
-        variable, label, concept, group and score.  `group` limits the
-        search to one group, and `match` is as for `search_groups`.  See
-        `uscensus.data.search`.
+        Args:
+            query: The words to search for, e.g. `'median gross rent'`.
+            group: Only variables in this group, e.g. `'B25064'`.
+            match: How to combine the words: `'all'` (every word must
+                match), `'any'`, or `'auto'` (`'all'`, falling back to
+                `'any'` when that finds nothing).
+            limit: How many results to return; None for all.
+
+        Returns:
+            The best matches, best first, with columns variable, label,
+            concept, group and score.
+
+        Raises:
+            ValueError: `query` has no words, or `match` is invalid.
         """
         group_relevance = (self._group_index.relevance(query, match)
                            if self.groups else None)
@@ -405,6 +443,13 @@ CAT = TypeVar('CAT', bound='Catalog')
 
 
 class Catalog(_ModelDelegate):
+    """The Census Data API's catalog of datasets.
+
+    Get it with `get_catalog` (or `aget_catalog` with an async client).
+    `dataset` lists its datasets; `search` ranks them by how well they
+    match some words.
+    """
+
     _model: model.Catalog
 
     @staticmethod
@@ -420,8 +465,18 @@ class Catalog(_ModelDelegate):
         *,
         catalog_subpath: str = '',
     ) -> CAT:
-        """Retrieve and process the root or subpath data catalog
-        document from the Census API server.
+        """Fetch the catalog of every dataset, or of some.
+
+        Args:
+            client: A client from `uscensus.util.make_client`.
+            catalog_subpath: An API path to fetch only its datasets,
+                e.g. `'2023/acs/acs5'` for one dataset or `'2023'` for
+                one vintage's; by default the whole catalog
+                (https://api.census.gov/data.json, about 1,800
+                datasets).
+
+        Returns:
+            The catalog.
         """
         url = cls._catalog_url(catalog_subpath)
         _logger.debug('Fetching catalog: %s', url)
@@ -435,8 +490,8 @@ class Catalog(_ModelDelegate):
         *,
         catalog_subpath: str = '',
     ) -> CAT:
-        """Retrieve and process the root or subpath data catalog
-        document from the Census API server.
+        """Fetch the catalog with an async client.  The arguments are as
+        for `get_catalog`.
         """
         url = cls._catalog_url(catalog_subpath)
         _logger.debug('Fetching catalog: %s', url)
@@ -467,15 +522,26 @@ class Catalog(_ModelDelegate):
             match: str = 'auto',
             limit: int | None = 20,
     ) -> pd.DataFrame:
-        """Rank the catalog's datasets for `query`, by title, keywords
-        (including the API path, e.g. "acs/acs5") and description.
+        """Rank the catalog's datasets by how well their title, API path
+        (e.g. "acs/acs5", which also matches the program's name) and
+        description match `query`.  See `uscensus.data.search`.
 
-        Returns the best `limit` (None for all) as a DataFrame of
-        vintage, path, title, score and the `Dataset` itself.  Limit
-        the search to `vintage` (a year or years), and with `latest`
-        keep only the newest vintage of each path.  `match` is 'all'
-        (every word must match), 'any', or 'auto' ('all', falling back
-        to 'any').  See `uscensus.data.search`.
+        Args:
+            query: The words to search for, e.g. `'health insurance'`.
+            vintage: Only datasets of this year or these years.
+            latest: Keep only the newest vintage of each API path.
+            match: How to combine the words: `'all'` (every word must
+                match), `'any'`, or `'auto'` (`'all'`, falling back to
+                `'any'` when that finds nothing).
+            limit: How many results to return; None for all.
+
+        Returns:
+            The best matches, best first, with columns vintage, path,
+            title, score (higher is better, comparable only within one
+            search) and dataset (the `Dataset`).
+
+        Raises:
+            ValueError: `query` has no words, or `match` is invalid.
         """
         return self._dataset_index.search(
             query, vintage=vintage, latest=latest, match=match, limit=limit)

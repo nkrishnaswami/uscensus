@@ -1,3 +1,4 @@
+"""Geocoding with the Census Geocoder.  See `uscensus.geocode.bulk`."""
 from .bulk import (
     CensusBulkGeocoder,
     FilePersister,

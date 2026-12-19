@@ -1,10 +1,15 @@
+"""The interfaces of the caches `make_client` stores responses in."""
 from abc import ABC, abstractmethod
 
 from httpx_caching._models import Response
 
 
 class AsyncDataStore(ABC):
-    """DataStore interface used for webcache functionality."""
+    """Where an async client from `make_client` caches responses.
+
+    `AsyncSqlAlchemyDataStore` keeps them in a database, and
+    `AsyncNopDataStore` doesn't keep them.
+    """
 
     @abstractmethod
     async def aget(self, key: str) -> tuple[Response | None,
@@ -29,11 +34,15 @@ class AsyncDataStore(ABC):
 
     @abstractmethod
     async def aclose(self) -> None:
-        pass
+        """Release any resources the datastore holds."""
 
 
 class SyncDataStore(ABC):
-    """DataStore interface used for webcache functionality."""
+    """Where a sync client from `make_client` caches responses.
+
+    `SyncSqlAlchemyDataStore` keeps them in a database, and
+    `SyncNopDataStore` doesn't keep them.
+    """
 
     @abstractmethod
     def get(self, key: str) -> tuple[Response | None,
@@ -58,4 +67,4 @@ class SyncDataStore(ABC):
 
     @abstractmethod
     def close(self) -> None:
-        pass
+        """Release any resources the datastore holds."""

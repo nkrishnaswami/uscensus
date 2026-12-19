@@ -1,14 +1,23 @@
-"""Bulk geocoding API wrapper.
+"""Geocode many addresses with the Census Geocoder's batch service.
 
-Attributes
-----------
-CENSUS_GEO_COLNAMES: column names in output from geocoding API.
+`CensusBulkGeocoder` sends addresses to the
+[batch geocoder](https://geocoding.geo.census.gov/geocoder/Geocoding_Services_API.html)
+in chunks, concurrently, and saves each chunk's results with a
+`Persister` as they arrive: `FilePersister` writes CSV files, and
+`SqlAlchemyPersister` writes a database table.  `to_geodataframe`
+turns the results into a GeoDataFrame of points.
 
+Attributes:
+    CENSUS_GEO_COLNAMES: The columns of the geocoder's results, in
+        order.
+    DEFAULT_TIMEOUT: The timeouts of the client `CensusBulkGeocoder`
+        creates.
 """
 import asyncio
 import csv
 import functools
 import glob
+import inspect
 import logging
 import os
 import os.path
@@ -67,23 +76,8 @@ Row5 = tuple[str, str, str, str, str]
 
 
 def _select_columns(df: pd.DataFrame, columns: Row4 | Row5) -> Iterable[Any]:
-    """Extract key/street/city/state/zip columns from a DataFrame as
-    row tuples.
-
-    Arguments
-    ---------
-      * df: the pandas DataFrame.
-      * columns: a 4- or 5-tuple/list of columns to extract:
-            0. unique key. If omitted, index will be used.
-            1. street address.
-            2. city name.
-            3. state abbreviation.
-            4. ZIP code as string.
-
-    Raises
-    ------
-      ValueError: `columns` has the wrong number of elements.
-
+    """Extract key, street, city, state and ZIP columns from a DataFrame
+    as row tuples.  See `CensusBulkGeocoder.async_geocode_df`.
     """
     if len(columns) == 4:
         return df.loc[:, list(columns)].itertuples()
@@ -99,45 +93,68 @@ R = TypeVar('R')
 def _sync_variant(
     async_method: Callable[Concatenate[Any, P], Coroutine[Any, Any, R]],
 ) -> Callable[Concatenate[Any, P], R]:
-    """Derive a blocking counterpart from an async instance method.
+    """Derive a blocking counterpart from an async instance method,
+    named without its `async_` prefix, with its docstring and a note
+    on running it.
 
-    Runs the coroutine to completion via `asyncio.run`, so -- exactly
-    like the original hand-written `geocode_rows` -- the resulting
-    method cannot be called from a thread that already has a running
-    event loop.
+    Runs the coroutine to completion via `asyncio.run`, so the
+    resulting method cannot be called from a thread that already has a
+    running event loop.
     """
     @functools.wraps(async_method)
     def wrapper(self, *args: P.args, **kwargs: P.kwargs) -> R:
         return asyncio.run(async_method(self, *args, **kwargs))
 
+    async_name = async_method.__name__
+    name = async_name.removeprefix('async_')
+    wrapper.__name__ = name
+    wrapper.__qualname__ = async_method.__qualname__.replace(async_name, name)
     if async_method.__doc__:
+        summary, _, rest = inspect.cleandoc(async_method.__doc__).partition('\n')
         wrapper.__doc__ = (
-            async_method.__doc__.replace(' asynchronously', '')
-            + '\n        This function invokes `asyncio.run`, so it cannot be used\n'
-              '        when an event loop is already running.\n'
-        )
+            f'{summary.replace(" asynchronously", "")}\n{rest}\n\n'
+            f'This method runs `{async_name}` with `asyncio.run`, so it can\'t\n'
+            'be called where an event loop is already running, such as in a\n'
+            f'Jupyter notebook: `await` `{async_name}` there instead.\n')
     return wrapper
 
 
 class Persister(ABC):
-    """ABC for data persistence across multiple Census geocoding API
-    calls.
+    """Where `CensusBulkGeocoder` saves results as chunks finish, so a
+    long run's progress isn't only in memory.
+
+    A persister is a context manager; leaving the `with` block calls
+    `close`.
     """
 
     @abstractmethod
     def prepare(self, cols: list[str], dtypes: Mapping[str, type[str]]) -> None:
-        """Prepare the Persister to persist rows."""
+        """Get ready to save rows with these columns.
+
+        Args:
+            cols: The column names, in order.
+            dtypes: The pandas dtype of each column read back as other
+                than the default.
+        """
 
     @abstractmethod
     def persistTemp(self, rows: Iterable[Mapping[str, Any]]) -> None:
-        """Persist data to staging area, if needed."""
+        """Save one chunk's rows.
+
+        Args:
+            rows: The rows, as mappings from column name to value.
+        """
 
     @abstractmethod
     def persistFinal(self) -> pd.DataFrame:
-        """Finalize persisted data and return as a dataframe."""
+        """Combine the saved chunks.
+
+        Returns:
+            All the rows saved since `prepare`.
+        """
 
     def close(self) -> None:
-        """Release any resources held by the Persister."""
+        """Release any resources the persister holds."""
 
     def __enter__(self):
         return self
@@ -147,7 +164,18 @@ class Persister(ABC):
 
 
 class FilePersister(Persister):
-    """Saves progress to files."""
+    """Saves each chunk to its own CSV file, then combines them into one
+    final CSV file.
+
+    Args:
+        tempOut: A filename template with one `{}` field for the chunk
+            number, e.g. `'parts/part-{}.csv'`.  `prepare` deletes files
+            matching the template, so an earlier run's chunks aren't
+            merged into this run's output.
+        finalOut: The filename of the combined CSV file.
+
+    Missing directories in either path are created.
+    """
 
     temp: str
     final: str
@@ -156,14 +184,6 @@ class FilePersister(Persister):
     idx: int
 
     def __init__(self, tempOut: str, finalOut: str) -> None:
-        """Arguments:
-        ---------
-          * tempOut: filename template with one positional parameter
-                for temporary files.  `prepare` deletes existing files
-                matching the template, so they are not merged into the
-                final output.
-          * finalOut: filename for final CSV output.
-        """
         self.temp = tempOut
         self.final = finalOut
         self.idx = 0
@@ -203,6 +223,19 @@ class FilePersister(Persister):
 
 
 class SqlAlchemyPersister(Persister):
+    """Saves results to a database table, with every column stored as a
+    string.
+
+    Args:
+        connstr: A SQLAlchemy database URL, e.g.
+            `'sqlite:///geocoded.db'`, or `'sqlite://'` for an
+            in-memory database.
+        table: The table name.  The table is created if it doesn't
+            exist, and rows are added to any already in it.
+        extend_existing: Passed to `sqlalchemy.Table`: whether to
+            redefine a table already in the reflected metadata.
+    """
+
     connstr: str
     engine: sqlalchemy.engine.Engine
     tablename: str
@@ -253,8 +286,10 @@ class SqlAlchemyPersister(Persister):
             conn.execute(self.table.insert(), values)
 
     def persistFinal(self) -> pd.DataFrame:
-        """Return the persisted rows.  Every column is stored as a
-        string, matching the string `dtypes`.
+        """Return every row in the table, as strings.
+
+        Returns:
+            The table's rows, including any it held before this run.
         """
         if self.table is None:
             raise ValueError('prepare() has not been called')
@@ -271,7 +306,37 @@ class SqlAlchemyPersister(Persister):
 
 
 class CensusBulkGeocoder:
-    """Geocode many addresses."""
+    """Geocode many addresses with the Census Geocoder's batch service.
+
+    Addresses are sent in chunks of `chunksize`, up to `concurrency` at
+    a time.  The service matches each address to a street segment and
+    returns its standardized form, longitude and latitude, and Census
+    state, county, tract and block.  Its documentation allows up to
+    10,000 addresses per batch.
+
+    Each chunk's results are saved with `persister` as it finishes; the
+    `geocode_*` methods return them all once every chunk is done.
+
+    Args:
+        persister: Where to save results as chunks finish.
+        endpoint: The batch service's URL.
+        benchmark: The address data to match against; see the service's
+            documentation for others.
+        vintage: The vintage of the Census geographies returned.
+        chunksize: Addresses per request.
+        concurrency: The most requests in flight at once.
+        timeout: Timeouts for the HTTP client the geocoder creates:
+            seconds, an `httpx.Timeout`, or None for no limit.  The
+            service takes about 10-20 seconds per 1,000 addresses.
+
+    Example:
+        ```python
+        with SqlAlchemyPersister('sqlite://', 'geocoded') as persister:
+            geocoder = CensusBulkGeocoder(persister)
+            results = geocoder.geocode_df(
+                addresses, ['id', 'street', 'city', 'state', 'zip'])
+        ```
+    """
 
     BATCH_ENDPOINT = ('https://geocoding.geo.census.gov/geocoder/' +
                        'geographies/addressbatch')
@@ -328,32 +393,31 @@ class CensusBulkGeocoder:
                                   *,
                                   retries: int = 3,
                                   client: None | httpx.AsyncClient = None) -> pd.DataFrame:
-        """Geocode addresses stored as rows asynchronously.
-
-        Arguments:
-        ---------
-          * row: iterator of iterables containing
-                * key: unique identifier.
-                * street: street address.
-                * city: city name.
-                * state: state abbreviation.
-                * zip5: ZIP code as string.
-
-        Returns: DataFrame with geocoding output with rows keyed by
-        the input key.
+        """Geocode addresses given as rows asynchronously.
 
         Failed chunks, whether from an error response or a transport
-        error such as a timeout, are retried up to `retries` times.  A
-        caller's `client` keeps its own timeouts; the geocoder's own
-        client uses the `timeout` given to the constructor.
+        error such as a timeout, are retried up to `retries` times,
+        waiting 1, 3, 9, ... seconds between tries.
+
+        Args:
+            rows: Each address as (key, street, city, state, ZIP), where
+                the key is a unique identifier and the ZIP code a string
+                (it may be empty).
+            retries: How many times to retry a failed chunk.
+            client: An `httpx.AsyncClient` to use, which keeps its own
+                timeouts and stays open.  By default the geocoder
+                creates one with the constructor's `timeout` and closes
+                it when done.
+
+        Returns:
+            The results, one row per address, with the columns in
+            `CENSUS_GEO_COLNAMES`.
 
         Raises:
-        ------
-          httpx.HTTPStatusError: a chunk still got an error response
+            httpx.HTTPStatusError: A chunk still got an error response
                 after `retries` retries.
-          httpx.TransportError: a chunk still failed to connect or
+            httpx.TransportError: A chunk still failed to connect or
                 timed out after `retries` retries.
-
         """
         if client is not None:
             return await self._geocode_rows(rows, retries=retries, client=client)
@@ -417,57 +481,39 @@ class CensusBulkGeocoder:
         state: Iterable[str],
         zip5: Iterable[str],
     ) -> pd.DataFrame:
-        """Geocode addresses stored as separate columns.
+        """Geocode addresses given as separate columns asynchronously.
 
-        Arguments:
-        ---------
-          * key: unique identifiers.
-          * street: street addresses.
-          * city: city names.
-          * state: state abbreviations.
-          * zip5: ZIP codes as strings.
+        Args:
+            key: Unique identifiers.
+            street: Street addresses.
+            city: City names.
+            state: State abbreviations.
+            zip5: ZIP codes, as strings.
 
-        Returns: DataFrame with geocoding output with rows keyed by
-        the input key.
-
+        Returns:
+            The results, as for `async_geocode_rows`.
         """
         return await self.async_geocode_rows(
             zip(key, street, city, state, zip5, strict=False))
 
     async def async_geocode_df(self, df: pd.DataFrame, columns: Row4 | Row5) -> pd.DataFrame:
-        """Geocode from a dataframe.
+        """Geocode the addresses in a DataFrame asynchronously.
 
-        Arguments:
-        ---------
-          * df: the pandas DataFrame
-          * columns: a 4- or 5-tuple/list of columns to extract:
-                0. unique key. If omitted, index will be used.
-                1. street address.
-                2. city name.
-                3. state abbreviation.
-                4. ZIP code as string.
+        Args:
+            df: The addresses.
+            columns: The names of 5 columns: unique key, street, city,
+                state and ZIP code (as strings); or of 4, without the
+                key, to use the index as the key.
 
-        Returns: DataFrame with geocoding output with rows keyed by
-        the input key.
+        Returns:
+            The results, as for `async_geocode_rows`.
 
         Raises:
-        ------
-          ValueError: `columns` has the wrong number of elements.
-
+            ValueError: `columns` doesn't name 4 or 5 columns.
         """
         return await self.async_geocode_rows(_select_columns(df, columns))
 
-    # The three methods below are mechanically derived from their
-    # `async_`-prefixed counterparts above: same behavior, same
-    # docstring (minus the "asynchronously" wording), driven to
-    # completion via `asyncio.run`. This replaces what used to be
-    # three fully duplicated method bodies (~90 lines) -- including a
-    # duplicate of the `_select_columns` branching logic inside
-    # `geocode_df` -- and also fixes a real bug: the previous sync
-    # `geocode_rows` used `asyncio.get_event_loop().run_until_complete(...)`,
-    # which is deprecated for auto-creating a loop and, unlike
-    # `asyncio.run`, never closes the loop it creates, so repeated
-    # calls could leak resources across invocations.
+    # Blocking versions of the methods above, run with `asyncio.run`.
     geocode_rows = _sync_variant(async_geocode_rows)
     geocode_cols = _sync_variant(async_geocode_cols)
     geocode_df = _sync_variant(async_geocode_df)
@@ -481,11 +527,32 @@ def _to_point(x: Any) -> Any:
 
 
 def parse_lonlat(series: pd.Series) -> pd.Series:
-    """Turn a Geo.Lon.Lat series into a shapely Geometry series."""
+    """Turn the geocoder's "lon,lat" strings into points.
+
+    Args:
+        series: A `Geo.Lon.Lat` column.
+
+    Returns:
+        A shapely `Point` for each matched address, and an empty value
+        for each unmatched one.
+    """
     return series.str.split(',').apply(_to_point)
 
 
 def to_geodataframe(df: pd.DataFrame) -> gpd.GeoDataFrame:
+    """Turn geocoder results into a GeoDataFrame of points.
+
+    Args:
+        df: Results from `CensusBulkGeocoder`.
+
+    Returns:
+        The results, with each address's location as its geometry
+        (empty for unmatched addresses).  The coordinates are longitude
+        and latitude in NAD83, but no CRS is set.
+
+    Raises:
+        ValueError: `df` has no `Geo.Lon.Lat` column.
+    """
     if 'Geo.Lon.Lat' not in df.columns:
         raise ValueError('DataFrame has no Geo.Lon.Lat column.')
     return gpd.GeoDataFrame(df, geometry=parse_lonlat(df['Geo.Lon.Lat']))

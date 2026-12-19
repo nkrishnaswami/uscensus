@@ -1,3 +1,10 @@
+"""Build and run Census Data API queries.
+
+`QueryBuilder` queries aggregate data (e.g. ACS tables) and microdata
+records; `TabulationQueryBuilder` has the API tabulate microdata.  Both
+check the query against the dataset's metadata before sending it, and
+return a pandas DataFrame.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -183,6 +190,10 @@ def _all_string(values: Iterable[PredicateScalarValue]) -> bool:
 
 
 class QueryBuilderBase(ABC):
+    """What `QueryBuilder` and `TabulationQueryBuilder` share: the
+    geography, predicates and running the query.
+    """
+
     def __init__(self, dataset: Dataset) -> None:
         if not dataset.api_url:
             raise ValueError('No API URL found')
@@ -230,7 +241,27 @@ class QueryBuilderBase(ABC):
         return self._make_dataframe(resp.json())
 
     def set_geo_for(self, geo_for: str, *values: str) -> Self:
-        """Set the Census geographies for which to retrieve data."""
+        """Set the geographies to get data for: the API's `for` clause.
+
+        Some levels must be qualified by enclosing geographies with
+        `add_geo_in` (e.g. counties within a state); the dataset's
+        `geography.levels` lists each level's `requires` and the ones
+        accepting a wildcard.  The combination is checked when the
+        query is run.
+
+        Args:
+            geo_for: A geography level the dataset offers, e.g.
+                `'state'`, `'county'` or `'tract'`.
+            *values: Codes of the geographies, usually FIPS codes (e.g.
+                `'36'` for New York State), or `'*'` for all of them.
+
+        Returns:
+            The builder, for chaining.
+
+        Raises:
+            ValueError: The dataset doesn't offer the level, no values
+                were given, or `'*'` was given with other values.
+        """
         geo_level = self.dataset.geography.levels.get(geo_for)
         if not geo_level:
             raise ValueError(f'Invalid "for" geography "{geo_for}"')
@@ -247,9 +278,24 @@ class QueryBuilderBase(ABC):
         return self
 
     def add_geo_in(self, geo_in: str, *values: str) -> Self:
-        """Indicate the Census geographies containing the "for"
-        geography, if required.
+        """Add enclosing geographies for the `for` geography: the API's
+        `in` clause.
 
+        For example, counties in New York State are
+        `.set_geo_for('county', '*').add_geo_in('state', '36')`.  Call
+        it once per enclosing level.
+
+        Args:
+            geo_in: An enclosing geography level, e.g. `'state'`.
+            *values: Codes of the geographies, or `'*'` where the level
+                accepts a wildcard.
+
+        Returns:
+            The builder, for chaining.
+
+        Raises:
+            ValueError: No values were given, or `'*'` was given with
+                other values.
         """
         if not values:
             raise ValueError(
@@ -443,22 +489,37 @@ class QueryBuilderBase(ABC):
         } for params in self._param_sets()]
 
     def query(self) -> pd.DataFrame:
-        """Issue the query represented by the `QueryBuilderBase` and
-        return the results as a pandas DataFrame.
+        """Run the query with the dataset's (sync) client.
 
+        Returns:
+            For `QueryBuilder`, one row per geography (or microdata
+            record), with the requested fields followed by the predicate
+            and geography columns; numeric fields are converted to
+            numbers, and a query that matches nothing gives an empty
+            DataFrame with those columns.  For `TabulationQueryBuilder`,
+            the tabulation, indexed by the row variables, with a column
+            for each combination of the column variables' values.
+            Either way, the geography code columns are listed, outermost
+            first, in `df.attrs['geography']`, for
+            `uscensus.tiger.geoid`.
+
+        Raises:
+            ValueError: The query is incomplete or invalid for the
+                dataset, e.g. no fields, a missing required variable,
+                or geographies no level accepts
+                (`NoMatchingGeoLevelError`).
+            httpx.HTTPStatusError: The API rejected the query; the
+                message includes its explanation.
         """
         return self._with_geography(self._combine([
             self._response_dataframe(fetch(**args), args['params'])
             for args in self._prepare_fetch_args()]))
 
     async def aquery(self) -> pd.DataFrame:
-        """Issue the query represented by the `QueryBuilderBase` and
-        return the results as a pandas DataFrame.
+        """Run the query with the dataset's async client.
 
-        Requires an async client, and that the dataset's metadata have
-        been loaded with `await dataset.aload()` before building the
-        query.
-
+        Load the dataset's metadata with `await dataset.aload()` before
+        building the query.  The result and errors are as for `query`.
         """
         await self._aprepare()
         args_list = self._prepare_fetch_args()
@@ -483,28 +544,42 @@ class QueryBuilderBase(ABC):
 
 
 class QueryBuilder(QueryBuilderBase):
-    """Builds a data API query as described in
-    https://www.census.gov/content/dam/Census/data/developers/api-user-guide/api-guide.pdf.
+    """A Census Data API query for fields (variables) or a group
+    (table), for some geographies.
 
+    See the
+    [Census Data API User Guide](https://www.census.gov/content/dam/Census/data/developers/api-user-guide/api-guide.pdf)
+    for the query language.
+
+    Args:
+        dataset: The dataset to query.  With an async client, load its
+            metadata with `await dataset.aload()` first.
+        special_values_as_na: Replace the dataset's special values (see
+            `uscensus.data.specialvalues`; e.g. ACS -666666666,
+            "estimate could not be computed") with NaN in numeric
+            columns, so they can't distort arithmetic.  The reason for
+            each value is kept in the field's annotation column (e.g.
+            B19013_001EA is "-" where B19013_001E was -666666666);
+            request those with `set_fields(..., annotations=True)`.  An
+            ACS margin of error of -555555555 (annotation "*****") marks
+            a controlled estimate, whose margin of error is effectively
+            zero rather than unknown.
+
+    Raises:
+        ValueError: The dataset has no JSON API URL.
+
+    Example:
+        ```python
+        rent = (QueryBuilder(acs)
+                .set_fields('NAME', 'B25064_001E')
+                .set_geo_for('county', '*')
+                .add_geo_in('state', '36')
+                .query())
+        ```
     """
 
     def __init__(self, dataset: Dataset, *,
                  special_values_as_na: bool = True) -> None:
-        """Arguments:
-          * dataset: the dataset to query.
-          * special_values_as_na: replace the dataset's special values
-            (see `uscensus.data.specialvalues`; e.g. ACS
-            -666666666, "estimate could not be computed") with NaN in
-            numeric columns, so they cannot distort arithmetic.  The
-            reason for each value is kept in the field's annotation
-            column (e.g. B19013_001EA is "-" where B19013_001E was
-            -666666666); request those with
-            `set_fields(..., annotations=True)`.  Note that an ACS
-            margin of error of -555555555 (annotation "*****") marks a
-            controlled estimate, whose margin of error is effectively
-            zero rather than unknown.
-
-        """
         super().__init__(dataset)
         self.fields: list[str] = []
         self.group: str | None = None
@@ -678,6 +753,14 @@ class QueryBuilder(QueryBuilderBase):
 
 
 class RecodeRange(USCensusBaseModel):
+    """A range of a numeric variable's values for
+    `TabulationQueryBuilder.add_recode`, including both ends.
+
+    Attributes:
+        mn: The smallest value in the range.
+        mx: The largest value in the range.
+    """
+
     mn: int | float
     mx: int | float
 
@@ -760,9 +843,33 @@ def _check_valid_recode_values(
 
 
 class TabulationQueryBuilder(QueryBuilderBase):
-    """Builds a microdata tabulation query as described in
-    https://www2.census.gov/data/api-documentation/microdata-api-user-guide.pdf.
+    """A tabulation of a microdata dataset (e.g. ACS PUMS) computed by
+    the Census Data API: weighted counts or averages by row and column
+    variables, optionally recoded into categories.
 
+    See the
+    [microdata API user guide](https://www2.census.gov/data/api-documentation/microdata-api-user-guide.pdf).
+
+    Args:
+        dataset: A microdata dataset.
+
+    Raises:
+        TypeError: The dataset isn't microdata.
+        ValueError: The dataset has no JSON API URL.
+
+    Example:
+        ```python
+        age_by_sex = (TabulationQueryBuilder(pums)
+                      .set_weight('PWGTP')
+                      .add_recode('AGE_GROUP', 'AGEP',
+                                  [RecodeRange(mn=0, mx=17)],
+                                  [RecodeRange(mn=18, mx=64)],
+                                  [RecodeRange(mn=65, mx=99)])
+                      .set_rows('AGE_GROUP')
+                      .set_cols('SEX')
+                      .set_geo_for('state', '36')
+                      .query())
+        ```
     """
 
     def __init__(self, dataset: Dataset) -> None:
@@ -794,9 +901,11 @@ class TabulationQueryBuilder(QueryBuilderBase):
         return self
 
     def set_avg(self, avg: str) -> Self:
-        """Return average values the specified continuous-valued field
-        instead of returning a sum of sample units.
+        """Tabulate the average of a continuous variable, rather than
+        weighted counts.
 
+        Raises:
+            ValueError: The variable is unknown or categorical.
         """
         variable = self.dataset.variables.get(avg)
         if not variable:
@@ -838,11 +947,25 @@ class TabulationQueryBuilder(QueryBuilderBase):
 
     def add_recode(self, new_var: str, base_var: str,
                    *category_defs: list[str | int | RecodeRange]) -> Self:
-        """Specify how to recode an existing variable with a new name.
+        """Define a new variable grouping an existing variable's values
+        into categories.
 
-        Each category definition is a list of the base variable's
-        values (codes or `RecodeRange`s) making up one new category.
-        Call this before using `new_var` in `set_rows` or `set_cols`.
+        The API numbers the new categories `'1'`, `'2'`, ... in the
+        order given.  Call this before naming `new_var` in `set_rows`
+        or `set_cols`.
+
+        Args:
+            new_var: The new variable's name.
+            base_var: The variable to recode.
+            *category_defs: One list per category, of the base
+                variable's codes and `RecodeRange`s.
+
+        Returns:
+            The builder, for chaining.
+
+        Raises:
+            ValueError: The base variable is unknown, or a value isn't
+                valid for it.
         """
         variable = self.dataset.variables.get(base_var)
         if not variable:

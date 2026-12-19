@@ -1,3 +1,30 @@
+"""The Census Data API (https://www.census.gov/data/developers/data-sets.html).
+
+1. Get the catalog of datasets with `Catalog.get_catalog`, and find a
+   dataset with `Catalog.search` or `filter_datasets`.
+2. Find what to request with `Dataset.search_groups` and
+   `Dataset.search_variables`, or look through `Dataset.groups`,
+   `Dataset.variables` and `Dataset.geography`.
+3. Build and run the query with `QueryBuilder` (or
+   `TabulationQueryBuilder` for microdata tabulations).
+
+```python
+client = make_client(cache=SyncSqlAlchemyDataStore('sqlite://'),
+                     key=api_key, sync=True)
+catalog = Catalog.get_catalog(client)
+acs = catalog.search('acs 5-year detailed tables', vintage=2023).dataset.iloc[0]
+acs.search_variables('median household income')
+income = (QueryBuilder(acs)
+          .set_fields('NAME', 'B19013_001E')
+          .set_geo_for('county', '*')
+          .add_geo_in('state', '36')
+          .query())
+```
+
+With an async client, use `Catalog.aget_catalog`,
+`await dataset.aload()` before searching or building queries, and
+`aquery`.
+"""
 from __future__ import annotations
 
 from uscensus.data.filters import filter_datasets

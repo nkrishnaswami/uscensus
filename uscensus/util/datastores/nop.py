@@ -1,11 +1,14 @@
 
+"""Datastores that don't cache anything."""
 from httpx_caching._models import Response
 
 from uscensus.util.datastores.datastore import AsyncDataStore, SyncDataStore
 
 
 class AsyncNopDataStore(AsyncDataStore):
-    """Async data store implementation for webcache that does not store data."""
+    """A datastore for async clients that caches nothing, so every
+    request goes to the server.
+    """
 
     async def aget(self, key: str) -> tuple[Response | None,
                                             dict | None]:
@@ -26,7 +29,9 @@ class AsyncNopDataStore(AsyncDataStore):
 
 
 class SyncNopDataStore(SyncDataStore):
-    """data store implementation for webcache that does not store data."""
+    """A datastore for sync clients that caches nothing, so every
+    request goes to the server.
+    """
 
     def get(self, key: str) -> tuple[Response | None,
                                      dict | None]:
