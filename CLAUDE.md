@@ -73,6 +73,7 @@ uv build
 
 These match the existing code:
 - **Quotes:** single quotes for strings, double for docstrings (enforced by ruff).
+- **Docstrings:** Google style (`Args:`, `Returns:`, `Raises:`, `Example:` with fenced ```` ```python ```` blocks) and Markdown, for doc generators such as pdoc (`--docformat google`) or Sphinx with napoleon. Constructor arguments go in the class docstring; async twins say "See `name`."; implementations of an abstract method inherit its docstring.
 - **Type-only imports:** under `if TYPE_CHECKING:`, with `from __future__ import annotations`.
 - **Multi-line signatures:** one parameter per line, with the closing `) -> T:` dedented.
 - **Constants:** a comment above each explaining its value.

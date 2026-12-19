@@ -1,3 +1,8 @@
+"""HTTP clients that cache responses, and requests that retry failures.
+
+Every request the package makes goes through `fetch` or `afetch`, with
+a client from `make_client`.
+"""
 import asyncio
 import logging
 import time
@@ -69,9 +74,37 @@ def make_client(*,
                 sync=False,
                 transport: httpx.AsyncBaseTransport | httpx.BaseTransport | None = None,
                 ) -> httpx.AsyncClient | httpx.Client:
-    """Create a caching httpx AsyncClient with the caller-specified
-    datastore and optionally caching heuristic.
+    """Create an httpx client that caches responses in a datastore.
 
+    Census metadata and data change rarely, so caching avoids
+    refetching them; responses are kept for `heuristic`'s lifetime
+    unless the server says otherwise.
+
+    Args:
+        cache: Where to cache responses: a `SyncDataStore` with
+            `sync=True`, otherwise an `AsyncDataStore`.  For example,
+            `SyncSqlAlchemyDataStore('sqlite:///census-cache.db')`
+            keeps the cache between sessions, and
+            `SyncSqlAlchemyDataStore('sqlite://')` keeps it in memory.
+        key: A Census Data API key
+            (https://api.census.gov/data/key_signup.html).  It's added
+            to requests to api.census.gov, and never sent to other
+            hosts (TIGERweb, www2.census.gov, ...).  Light use works
+            without one.
+        heuristic: An httpx-caching heuristic deciding how long to keep
+            responses that don't say; by default 30 days.
+        max_connections: The most connections open at once.
+        sync: Whether to create an `httpx.Client`, rather than an
+            `httpx.AsyncClient`.
+        transport: An httpx transport to send requests through, e.g. an
+            `httpx.MockTransport` in tests: an `httpx.BaseTransport`
+            with `sync=True`, otherwise an `httpx.AsyncBaseTransport`.
+
+    Returns:
+        An `httpx.Client` if `sync`, otherwise an `httpx.AsyncClient`.
+
+    Raises:
+        TypeError: `cache` or `transport` doesn't match `sync`.
     """
     params = None
     if key:
@@ -98,18 +131,18 @@ def make_client(*,
     }
     if sync:
         if not isinstance(cache, SyncDataStore):
-            raise TypeError('cache is not not a SyncDataStore')
+            raise TypeError('cache is not a SyncDataStore')
         if transport:
             if not isinstance(transport, httpx.BaseTransport):
-                raise TypeError('transport is not not a BaseTransport')
+                raise TypeError('transport is not a BaseTransport')
         return CachingClient(
             httpx.Client(**client_args, transport=cast(httpx.BaseTransport, transport)),
             **caching_client_args)
     if not isinstance(cache, AsyncDataStore):
-        raise TypeError('cache is not not an AsyncDataStore')
+        raise TypeError('cache is not an AsyncDataStore')
     if transport:
         if not isinstance(transport, httpx.AsyncBaseTransport):
-            raise TypeError('transport is not not an AsyncBaseTransport')
+            raise TypeError('transport is not an AsyncBaseTransport')
     return CachingClient(
         httpx.AsyncClient(**client_args, transport=cast(httpx.AsyncBaseTransport, transport)),
         **caching_client_args)
@@ -172,23 +205,31 @@ async def afetch(
         *,
         retries: int = 3,
         **kwargs) -> httpx.Response:
-    """Caching wrapper around httpx to get a URL, check for
-    errors, and return the response.
+    """Get a URL with a client from `make_client`, retrying failures.
 
-    The response is retrieved from and stored in the cache using the
-    DataStore given to the caching client.  Connection errors, server
-    errors and rate limiting are retried with exponential backoff.
+    The response comes from the client's cache when it has one.
+    Connection errors, server errors (5xx) and rate limiting (429) are
+    retried, waiting 1, 3, 9, ... seconds between attempts; other error
+    responses, such as a request for an unknown variable, are raised at
+    once.
 
-    Arguments:
-    ---------
-      * url: URL to fetch.
-      * session: caching httpx.AsyncClient for making API calls.
-      * retries: number of attempts to make.
-      * kwargs: additional arguments to `httpx.Client.build_request`
+    Args:
+        url: The URL to get.
+        session: An `httpx.AsyncClient` from `make_client`.
+        retries: How many attempts to make in all.
+        **kwargs: More arguments for `httpx.AsyncClient.build_request`,
+            e.g. `params`.
 
-    Exceptions:
-      * httpx.HTTPError on HTTP failure.
+    Returns:
+        The successful response.
 
+    Raises:
+        httpx.HTTPStatusError: An error response (after the last retry,
+            if it's retried).
+            The message includes the server's explanation from the
+            response body, without the API key.
+        httpx.HTTPError: A connection or other transport failure, after
+            the last retry.
     """
     req = _prepare(url, session, AsyncCachingTransport, SyncCachingTransport,
                    'Async fetch with sync httpx client', **kwargs)
@@ -211,7 +252,11 @@ def fetch(
         *,
         retries: int = 3,
         **kwargs) -> httpx.Response:
-    """See `afetch` for description of arguments and behavior."""
+    """Get a URL with a client from `make_client`, retrying failures.
+
+    The blocking version of `afetch`, which describes the arguments;
+    `session` is an `httpx.Client`.
+    """
     req = _prepare(url, session, SyncCachingTransport, AsyncCachingTransport,
                    'Sync fetch with async httpx client', **kwargs)
     for attempt in _attempts(retries):

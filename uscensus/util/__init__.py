@@ -1,3 +1,6 @@
+"""HTTP clients with caching (`make_client`), the requests made with
+them (`fetch`, `afetch`), and the package's base error.
+"""
 from .datastores import (
     AsyncNopDataStore,
     AsyncSqlAlchemyDataStore,

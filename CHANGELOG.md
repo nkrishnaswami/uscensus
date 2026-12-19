@@ -70,6 +70,11 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 - Continuous integration runs on GitHub Actions (tests on Python 3.11 to 3.14,
   plus ruff and mypy), replacing the defunct Travis CI configuration.
+- Docstrings follow Google style, with Markdown, so API documentation can be
+  generated (e.g. `pdoc --docformat google`); the main classes and functions
+  now document their arguments, results and errors. The geocoder's sync methods
+  are named `geocode_rows` etc. in tracebacks and docs, rather than
+  `async_geocode_rows`.
 - Coverage: `uv run pytest --cov` reports line and branch coverage
   (pytest-cov is a dev dependency), and CI shows a coverage summary.
 - Tests that call live Census services are marked `network` and skipped by

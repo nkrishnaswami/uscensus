@@ -13,14 +13,19 @@ them directly, through the package's caching httpx clients:
    bounding box.  Results are paged automatically.
  * `get_boundaries` returns a layer's boundaries indexed by GEOID, and
    `geoid` computes the matching GEOIDs for Census Data API results,
-   so data and geometry join in one line::
+   so data and geometry join in one line.
 
-       tracts = get_boundaries(client, 'Census Tracts', vintage=2023,
-                               state='36', county='061')
-       data = QueryBuilder(ds).set_fields('B19013_001E') \\
-           .set_geo_for('tract', '*') \\
-           .add_geo_in('state', '36').add_geo_in('county', '061').query()
-       gdf = tracts.join(data.set_index(geoid(data)), how='inner')
+```python
+tracts = get_boundaries(client, 'Census Tracts', vintage=2023,
+                        state='36', county='061', fields=['GEOID'])
+data = (QueryBuilder(ds)
+        .set_fields('B19013_001E')
+        .set_geo_for('tract', '*')
+        .add_geo_in('state', '36')
+        .add_geo_in('county', '061')
+        .query())
+gdf = tracts.join(data.set_index(geoid(data)), how='inner')
+```
 
 Each function has an `a`-prefixed async twin for async clients.
 
@@ -85,7 +90,13 @@ class TigerWebError(CensusError):
 @dataclass(frozen=True)
 class Layer:
     """A TIGERweb map service layer, e.g. ('TIGERweb/tigerWMS_ACS2023',
-    8, 'Census Tracts').
+    8, 'Census Tracts').  Find one with `find_layer` or `list_layers`.
+
+    Attributes:
+        service: The map service's path, e.g.
+            `'TIGERweb/tigerWMS_ACS2023'`.
+        id: The layer's number in the service.
+        name: The layer's name, e.g. `'Census Tracts'`.
     """
     service: str
     id: int
@@ -93,6 +104,7 @@ class Layer:
 
     @property
     def url(self) -> str:
+        """The layer's REST endpoint."""
         return f'{TIGERWEB_URL}/{self.service}/MapServer/{self.id}'
 
 
@@ -213,12 +225,24 @@ def _list_layers(vintage: int | str, generalized: bool,
 def list_layers(client: httpx.Client, vintage: int | str = 'current', *,
                 generalized: bool = False,
                 labels: bool = False) -> list[Layer]:
-    """List the TIGERweb layers for `vintage`: a year (2010, 2012-, using
-    the decennial census services for 2010 and 2020 and the ACS
-    services otherwise) or 'current'.
+    """List the TIGERweb layers for a vintage.
 
-    With `generalized`, list the cartographic boundary layers instead
-    (e.g. 'Counties 5M').  Label layers are left out unless `labels`.
+    Args:
+        client: A sync client from `uscensus.util.make_client`.
+        vintage: A year (2010, or 2012 on; the decennial census services
+            are used for 2010 and 2020, and the ACS services otherwise)
+            or `'current'`.
+        generalized: List the cartographic boundary layers instead
+            (e.g. 'Counties 5M'), which need a year.
+        labels: Include the label layers.
+
+    Returns:
+        The layers.
+
+    Raises:
+        ValueError: There are no services for the vintage.
+        TigerWebError: TIGERweb reported an error or returned an
+            unusable response.
     """
     return _run(_list_layers(vintage, generalized, labels), client)
 
@@ -261,12 +285,26 @@ def find_layer(client: httpx.Client, name: str,
                vintage: int | str = 'current', *,
                generalized: bool = False,
                resolution: str | None = None) -> Layer:
-    """Find the layer for `vintage` named `name` (case insensitive),
-    e.g. 'Census Tracts', 'Counties' or 'Congressional Districts'.  A
-    name that only part of one layer's name matches is accepted.
+    """Find a layer by name for a vintage.
 
-    For generalized layers, `resolution` ('500K', '5M' or '20M') is
-    appended to the name.
+    Args:
+        client: A sync client from `uscensus.util.make_client`.
+        name: The layer's name, ignoring case, e.g. 'Census Tracts',
+            'Counties' or 'Congressional Districts'.  Part of a name is
+            enough if it matches only one layer.
+        vintage: As for `list_layers`.
+        generalized: Find a cartographic boundary layer.
+        resolution: For generalized layers, '500K', '5M' or '20M',
+            appended to the name.
+
+    Returns:
+        The layer.
+
+    Raises:
+        ValueError: No layer, or more than one, matches; or the
+            vintage or resolution is invalid.
+        TigerWebError: TIGERweb reported an error or returned an
+            unusable response.
     """
     layers = list_layers(client, vintage, generalized=generalized)
     return _match_layer(layers, name, vintage, resolution)
@@ -417,27 +455,43 @@ def query_features(
         geometry: bool = True,
         simplify: float | None = None,
         page_size: int | None = None) -> gpd.GeoDataFrame:
-    """Return the features of `layer` (a `Layer`, or a name for
-    `find_layer` with `vintage`, `generalized` and `resolution`) as a
-    GeoDataFrame in EPSG:4326.
+    """Get a layer's features, optionally filtered.
 
-    Filters, all optional and combined with AND:
-      * state: FIPS code or postal abbreviation; county: three-digit
-        FIPS code (requires state).
-      * where: an SQL condition on the layer's fields, e.g.
-        "AREALAND > 1000000".
-      * point (lon, lat) or bbox (xmin, ymin, xmax, ymax): features
-        intersecting it, e.g. the tract containing a point.
+    The filters are all optional and combine with AND.  Results are
+    paged automatically, and a page too large for the server is retried
+    with smaller pages.
 
-    Other options:
-      * fields: the attribute fields to return (default all).
-      * geometry: False to return attributes only (the geometry column
-        is then empty), which is much faster.
-      * simplify: let the server generalize geometry, keeping it within
-        this many degrees of the original (e.g. 0.001, about 100 m).
-      * page_size: features per request; by default 1000 with
-        geometry.  Results are paged, and a page too large for the
-        server is retried with smaller pages.
+    Args:
+        client: A sync client from `uscensus.util.make_client`.
+        layer: A `Layer`, or a name to look up with `find_layer`, using
+            `vintage`, `generalized` and `resolution`.
+        vintage: As for `list_layers`.
+        generalized: As for `find_layer`.
+        resolution: As for `find_layer`.
+        where: An SQL condition on the layer's fields, e.g.
+            `"AREALAND > 1000000"`.
+        state: A state FIPS code (e.g. `'36'`) or postal abbreviation
+            (e.g. `'NY'`).
+        county: A three-digit county FIPS code; needs `state`.
+        point: A (longitude, latitude) point: features containing it,
+            e.g. the tract an address is in.
+        bbox: An (xmin, ymin, xmax, ymax) box in longitude and
+            latitude: features intersecting it.
+        fields: The attribute fields to return; by default all.
+        geometry: Whether to return geometry; without it (the geometry
+            column is then empty) queries are much faster.
+        simplify: Let the server generalize geometry, keeping it within
+            this many degrees of the original (e.g. 0.001, about 100 m).
+        page_size: Features per request; by default 1000.
+
+    Returns:
+        The features, in WGS 84 longitude/latitude (EPSG:4326).
+
+    Raises:
+        ValueError: An invalid argument, e.g. `county` without `state`,
+            both `point` and `bbox`, or a field the layer doesn't have.
+        TigerWebError: TIGERweb reported an error or returned an
+            unusable response.
     """
     resolved = _layer_or_name(layer) or find_layer(
         client, str(layer), vintage, generalized=generalized,
@@ -498,16 +552,30 @@ def get_boundaries(
         where: str | None = None,
         fields: Sequence[str] = _BOUNDARY_FIELDS,
         simplify: float | None = None) -> gpd.GeoDataFrame:
-    """Return the boundaries of `layer`'s geographies, indexed by GEOID,
-    with `fields` (by default NAME) as columns.  The arguments are as
-    for `query_features`.
-
-    Join Census Data API results to them with `geoid`::
-
-        boundaries.join(data.set_index(geoid(data)), how='inner')
+    """Get a layer's boundaries, indexed by GEOID, to join to Census
+    Data API results.
 
     Use the vintage of the data: boundaries (tracts in particular)
-    change between vintages.
+    change between vintages.  The arguments are as for
+    `query_features`, except that `fields` defaults to NAME (GEOID is
+    always included, as the index).
+
+    Returns:
+        The boundaries, indexed by GEOID, in WGS 84 longitude/latitude
+        (EPSG:4326).
+
+    Raises:
+        TigerWebError: The layer has no GEOID field, or TIGERweb
+            reported an error.
+
+    Example:
+        Join query results to their tracts with `geoid`:
+
+        ```python
+        boundaries = get_boundaries(client, 'Census Tracts', vintage=2023,
+                                    state='NY', county='061')
+        gdf = boundaries.join(data.set_index(geoid(data)), how='inner')
+        ```
     """
     fields = tuple(dict.fromkeys(('GEOID', *fields)))
     gdf = query_features(client, layer, vintage=vintage,
@@ -541,14 +609,25 @@ async def aget_boundaries(
 
 def geoid(data: pd.DataFrame, columns: Sequence[str] | None = None
           ) -> pd.Series:
-    """The GEOID of each row of Census Data API results, matching
-    TIGERweb's GEOID field (e.g. '36061007600' for a tract).
+    """Compute the GEOID of each row of Census Data API results,
+    matching TIGERweb's GEOID field (e.g. '36061007600' for a tract).
 
-    Taken from the GEO_ID or ucgid column when there is one (e.g.
-    '1400000US36061007600'); otherwise the geography code columns are
-    concatenated: `columns` if given (e.g. ['state', 'county',
-    'tract']), or those `QueryBuilder` recorded in
-    `data.attrs['geography']`.
+    The GEOID comes from the GEO_ID or ucgid column when there is one
+    (e.g. '1400000US36061007600'); otherwise the geography code columns
+    are concatenated.
+
+    Args:
+        data: Results from `QueryBuilder.query`.
+        columns: The geography code columns to concatenate, outermost
+            first (e.g. `['state', 'county', 'tract']`); by default
+            those `QueryBuilder` recorded in `data.attrs['geography']`.
+
+    Returns:
+        The GEOIDs, with `data`'s index.
+
+    Raises:
+        ValueError: There's no GEO_ID or ucgid column and no geography
+            columns to use, or `columns` names columns `data` lacks.
     """
     for column in ('GEO_ID', 'ucgid'):
         if column in data.columns:

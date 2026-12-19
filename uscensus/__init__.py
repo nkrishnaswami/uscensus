@@ -1,32 +1,27 @@
 """Wrappers for US Census Bureau web services.
 
-Census Data API access is in `uscensus.data`: `Catalog` reads
-the API's dataset catalog (https://api.census.gov/data.json) and
-fetches each dataset's metadata on demand, and `QueryBuilder` and
-`TabulationQueryBuilder` build and run validated queries, returning
-pandas DataFrames.
+- `uscensus.data`: the Census Data API.  `Catalog` reads the API's
+  dataset catalog (https://api.census.gov/data.json, in the
+  [DCAT-US schema](https://resources.data.gov/resources/dcat-us/)) and
+  fetches each dataset's metadata on demand; `Catalog.search`,
+  `Dataset.search_groups` and `Dataset.search_variables` find what to
+  query; and `QueryBuilder` and `TabulationQueryBuilder` build and run
+  validated queries, returning pandas DataFrames.
+- `uscensus.tiger`: boundaries of Census geographies as GeoDataFrames,
+  from TIGERweb or the cartographic boundary files, with `geoid` to
+  join them to Census Data API results.
+- `uscensus.geocode`: `CensusBulkGeocoder`, for geocoding many
+  addresses.
+- `uscensus.util`: `make_client`, which creates the caching HTTP
+  clients the rest of the package uses.
 
-The fields in the dataset catalog are described at
-https://project-open-data.cio.gov/v1.1/schema/ .
+Heavy use of the Census Data API needs a key, which you can request at
+https://api.census.gov/data/key_signup.html; pass it to `make_client`.
 
-Geography boundaries and codes are in `uscensus.tiger`: TIGERweb
-boundaries for any geography, with `geoid` to join them to Census Data
-API results, and the state and county helpers below.
-
-Heavy use of the Census Data API requires a key, which you can request
-at https://www.census.gov/developers/ .
-
-Exceptions:
- * CensusError(Exception): base class for module exceptions
-
-Classes:
- * CensusBulkGeocoder: geocodes batches of addresses
-
-Functions:
- * get_state_codes, get_county_codes: retrieve state and county
-   codes/names/abbreviations
- * get_state_boundaries, get_county_boundaries: retrieve boundaries
-
+This module also exports `CensusError`, the base class of the package's
+errors, `CensusBulkGeocoder`, and the state and county helpers
+`get_state_codes`, `get_county_codes`, `get_state_boundaries` and
+`get_county_boundaries`.
 """
 from uscensus.tiger import (
     get_county_boundaries,

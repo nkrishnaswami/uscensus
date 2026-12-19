@@ -416,14 +416,27 @@ def search_variables_across(
         match: str = 'auto',
         limit: int | None = 20,
 ) -> pd.DataFrame:
-    """Search the variables of each of `datasets` for `query`, and
-    return the results together, most relevant first, with each
-    dataset's vintage, API path and wrapper.
+    """Search the variables of several datasets at once.
 
-    This fetches each dataset's variables (one request apiece), so pass
-    a short list, e.g. one vintage's ACS products from
-    `filter_datasets`.  Scores are only roughly comparable between
-    datasets, since each is ranked against its own variables.
+    This fetches each dataset's variables and groups, so pass a short
+    list, e.g. one vintage's ACS products.  Scores are only roughly
+    comparable between datasets, since each is ranked against its own
+    variables.  With async clients, `await dataset.aload()` on each
+    first.
+
+    Args:
+        datasets: The datasets to search.
+        query: The words to search for.
+        match: As for `Dataset.search_variables`.
+        limit: How many results to return in all; None for all.
+
+    Returns:
+        The best matches from all the datasets, best first, with the
+        columns of `Dataset.search_variables` plus each dataset's
+        vintage, path and the `Dataset` itself (dataset).
+
+    Raises:
+        ValueError: `query` has no words, or `match` is invalid.
     """
     frames = []
     for dataset in datasets:

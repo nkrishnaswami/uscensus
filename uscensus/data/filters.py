@@ -46,19 +46,36 @@ def filter_datasets(
         tags: Callable[[str], bool] | re.Pattern | str = '',
         geography: Callable[[str], bool] | re.Pattern | str = '',
 ) -> list[Dataset]:
-    """Return the datasets matching every given criterion.
+    """Select the datasets matching every given criterion exactly.
 
-    String criteria match substrings (`geography` matches exactly);
-    compiled regexes are searched (`geography` must fully match); and
-    callables are passed each candidate string.
+    For ranked, fuzzier matching use `Catalog.search`.  Each criterion
+    other than `vintages` may be a string, which matches as a substring
+    (`geography`: the whole level name); a compiled regex, which is
+    searched for (`geography`: must match fully); or a callable taking
+    each candidate string and returning whether it matches.
 
     The `vintages`, `title` and `description` filters only use the
-    catalog itself and are applied first.  The `variable`, `group`,
-    `tags` and `geography` filters fetch a document per remaining
-    dataset (cached, but over a thousand requests for the full
-    catalog), so narrow the list with the cheap filters first.  With an
-    async client, `await dataset.aload(tags=True)` on the remaining
-    datasets before using the fetching filters.
+    catalog and are applied first.  The `variable`, `group`, `tags` and
+    `geography` filters fetch a document per remaining dataset (cached,
+    but over a thousand requests for the whole catalog), so narrow the
+    list with the cheap filters first.  With an async client,
+    `await dataset.aload(tags=True)` on the remaining datasets before
+    using the fetching filters.
+
+    Args:
+        datasets: The datasets to filter, e.g. `catalog.dataset`.
+        vintages: Years to keep.
+        title: Matched against the title.
+        description: Matched against the description.
+        variable: Matched against each variable's name and label.
+        group: Matched against each group's name, description and
+            universe.
+        tags: Matched against each tag.
+        geography: Matched against each geography level's name, e.g.
+            `'tract'`.
+
+    Returns:
+        The matching datasets, in their original order.
     """
     if vintages:
         datasets = list(filter_datasets_vintages(
