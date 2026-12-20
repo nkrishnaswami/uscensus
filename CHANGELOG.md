@@ -32,6 +32,13 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   by population (each block's census population split by land among the
   blocks it became); `apply_crosswalk` moves data with them, splitting
   and adding up count columns.
+- Geocoding one address or point, in `uscensus.geocode.single`:
+  `geocode_point` returns the Census geographies containing a point (any
+  vintage's: e.g. the 2020 census's tracts), and `geocode_address` an
+  address's location and geographies, from the Census Geocoder's
+  single-request services.  Each call takes exactly one point or
+  address, so it can't flood the shared service; many addresses go to
+  `CensusBulkGeocoder`.
 - Joining results across years, in `uscensus.geo.harmonization`:
   `harmonize` moves Census Data API results onto another result's (or
   year's) geographies, working out the steps from the results' `attrs`:

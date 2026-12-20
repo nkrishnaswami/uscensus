@@ -28,6 +28,7 @@ MODULES = [
     'uscensus.geo.zcta',
     'uscensus.geocode',
     'uscensus.geocode.bulk',
+    'uscensus.geocode.single',
     'uscensus.util',
     'uscensus.util.webcache',
     'uscensus.util.datastores',

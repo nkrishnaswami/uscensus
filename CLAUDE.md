@@ -31,8 +31,8 @@ uv build
 
 ## Tests
 
-- **Network marker:** mark every test that reaches a live service `@pytest.mark.network`. `--strict-markers` is on, and the offline suite has to pass with no network. Right now that's the three live tests in each of `test/geo/test_boundaries.py` and `test/geocode/test_bulk.py`, and one in each of `test/geo/test_codes.py`, `test/geo/test_zcta.py`, `test/geo/test_crosswalk.py` and `test/geo/test_harmonization.py` (the last two need a key in `~/.census` and skip without one); the rest of those files use fakes.
-- **No network in unit tests:** use `httpx.MockTransport` or a fake service class, as in `FakeTigerWeb` (`test/geo/test_tigerweb.py`), `FakeBoundaryServer` (`test/geo/test_boundaries.py`, which writes a small boundary-file geodatabase at test time), `FakeReferenceServer` (`test/geo/test_codes.py`), `FakeRelationshipServer` (`test/geo/test_zcta.py`), `FakeServer` (`test/geo/test_crosswalk.py`, relationship files plus block populations from the Census Data API) and `MockGeocoder` (`test/geocode/test_bulk.py`). Use separate sync and async transports: one object that implements both makes the caching client treat it as async.
+- **Network marker:** mark every test that reaches a live service `@pytest.mark.network`. `--strict-markers` is on, and the offline suite has to pass with no network. Right now that's the three live tests in each of `test/geo/test_boundaries.py` and `test/geocode/test_bulk.py`, and one in each of `test/geo/test_codes.py`, `test/geo/test_zcta.py`, `test/geo/test_crosswalk.py` and `test/geo/test_harmonization.py` (those two need a key in `~/.census` and skip without one) and `test/geocode/test_single.py`; the rest of those files use fakes.
+- **No network in unit tests:** use `httpx.MockTransport` or a fake service class, as in `FakeTigerWeb` (`test/geo/test_tigerweb.py`), `FakeBoundaryServer` (`test/geo/test_boundaries.py`, which writes a small boundary-file geodatabase at test time), `FakeReferenceServer` (`test/geo/test_codes.py`), `FakeRelationshipServer` (`test/geo/test_zcta.py`), `FakeServer` (`test/geo/test_crosswalk.py`, relationship files plus block populations from the Census Data API) `MockGeocoder` (`test/geocode/test_bulk.py`) and `FakeGeocoder` (`test/geocode/test_single.py`). Use separate sync and async transports: one object that implements both makes the caching client treat it as async.
 - **Sample data:** `test/sample_data/` holds real API documents (catalog `data.json`, ACS `variables.json`/`groups.json`, geography, microdata). `test/conftest.py` serves them through mock-transport clients (e.g. `httpx_client_full_sync` and `httpx_client_full_async`).
 - **pytest-asyncio:** it runs in strict mode, so async tests need `@pytest.mark.asyncio`.
 - **No stray files:** tests mustn't write into the working tree. Use `tmp_path` or in-memory SQLite (`sqlite://`). `test_boundaries.py` caches downloads in `testing.db`, which is gitignored.
@@ -73,6 +73,10 @@ uv build
   - `census_geography` encodes which census's tracts and ZCTAs a vintage uses (ACS: tracts 2010 for 2010–2019, 2020 from 2020; ZCTAs 2010 through 2020, 2020 from 2021), checked against the live API. Places and ZCTAs are never recoded by county prefix.
 - **`zcta.py`:** ZCTA relationships (2020 `rel2020/zcta520/` files) with land shares, and `assign_zips` (largest land share; for places, the part outside every place, with no `GEOID`, is never chosen).
 - **`uscensus/tiger/`:** a deprecated alias of `uscensus.geo` for 0.4.0 code: it re-exports `uscensus.geo`, registers the old module names (`uscensus.tiger.states` → `boundaries`) in `sys.modules`, and warns. Don't add to it.
+
+**Single geocoding (`uscensus/geocode/single.py`):**
+- `geocode_point` and `geocode_address` (plus their async twins) use the single-request `geographies/coordinates`, `onelineaddress` and `address` services, returning one row per geography layer.
+- They take exactly one point or address, and refuse lists, arrays and Series. That's deliberate, so the shared service can't be flooded: don't add DataFrame or concurrent fan-out versions. Volume goes through `CensusBulkGeocoder`.
 
 **Geocoder (`uscensus/geocode/bulk.py`):**
 - `CensusBulkGeocoder` chunks addresses and posts the chunks concurrently.
