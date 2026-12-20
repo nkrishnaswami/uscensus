@@ -8,6 +8,8 @@
    feature IDs with their Census codes.
  * `uscensus.geo.names`: matching names, as people write them, to
    those codes.
+ * `uscensus.geo.zcta`: how ZIP Code Tabulation Areas overlap counties,
+   county subdivisions and places, and assigning ZIP codes to them.
 """
 from uscensus.geo.codes import (
     aget_county_subdivision_codes,
@@ -28,6 +30,13 @@ from uscensus.geo.boundaries import (
     get_state_boundaries,
     get_state_codes,
 )
+from uscensus.geo.zcta import (
+    aassign_zips,
+    aget_zcta_relationships,
+    assign_zips,
+    get_zcta_relationships,
+    normalize_zip,
+)
 from uscensus.geo.tigerweb import (
     Layer,
     TigerWebError,
@@ -45,6 +54,7 @@ from uscensus.geo.tigerweb import (
 __all__ = [
     'Layer',
     'TigerWebError',
+    'aassign_zips',
     'afind_layer',
     'aget_boundaries',
     'aget_county_boundaries',
@@ -54,8 +64,10 @@ __all__ = [
     'aget_place_codes',
     'aget_state_boundaries',
     'aget_state_codes',
+    'aget_zcta_relationships',
     'alist_layers',
     'aquery_features',
+    'assign_zips',
     'find_layer',
     'find_names',
     'geoid',
@@ -67,8 +79,10 @@ __all__ = [
     'get_place_codes',
     'get_state_boundaries',
     'get_state_codes',
+    'get_zcta_relationships',
     'list_layers',
     'match_names',
     'normalize_name',
+    'normalize_zip',
     'query_features',
 ]
