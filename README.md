@@ -174,8 +174,5 @@ the offline tests.
 Build the API documentation with `uv run docs/build.py` (into `docs/_build`). It's
 published to GitHub Pages from `main` by `.github/workflows/docs.yml`.
 
-## TODOs
-* wrap the geocoder's single-address queries
-
 ## License
 Licensed under the [Apache License, Version 2.0](LICENSE.txt).
