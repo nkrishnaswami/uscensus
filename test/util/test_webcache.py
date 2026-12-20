@@ -99,6 +99,36 @@ def test_fetch_server_error_retried(sync_cache, monkeypatch):
     assert transport.calls == 2
 
 
+class KeyErrorTransport(httpx.BaseTransport):
+    """Redirects like the Census Data API without a valid key."""
+
+    def __init__(self, page):
+        self.page = page
+
+    def handle_request(self, req):
+        if req.url.path.endswith('.html'):
+            return httpx.Response(200, text='<html>Missing Key</html>',
+                                  request=req)
+        return httpx.Response(
+            302, request=req, headers={
+                'location': f'https://api.census.gov/data/{self.page}',
+                'x-datawebapi-keyerror': '1'})
+
+
+@pytest.mark.parametrize('page,message', [
+    ('missing_key.html', 'needs an API key'),
+    ('invalid_key.html', 'rejected the API key'),
+])
+def test_fetch_key_error_raises(sync_cache, page, message):
+    session = make_client(cache=sync_cache, key='SECRETKEY', sync=True,
+                          transport=KeyErrorTransport(page))
+    with pytest.raises(CensusError, match=message) as exc_info:
+        fetch('https://api.census.gov/data/2020/dec/pl', session,
+              params={'get': 'P1_001N'})
+    assert 'SECRETKEY' not in str(exc_info.value)
+    assert 'get=P1_001N' in str(exc_info.value)
+
+
 def test_fetch_key_only_sent_to_api_host(sync_cache):
     session = make_client(cache=sync_cache, key='KEY', sync=True,
                           transport=MockSyncTransport())

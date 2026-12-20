@@ -143,6 +143,11 @@ Connecticut's 2021 counties on its 2022 planning regions), splitting count
 columns by population where a county split; `county_changes` lists the
 changes since 1990.
 
+`get_crosswalk` gives the weights between 2010 and 2020 tracts, block
+groups, county subdivisions, places and ZCTAs, by land area or (for tracts
+and block groups) by population, and `apply_crosswalk` moves data with
+them.
+
 ## Development
 Run the tests with `uv run pytest`. Tests that call live Census services
 (real boundary file downloads and the geocoder) are marked `network` and skipped by

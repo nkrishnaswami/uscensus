@@ -29,6 +29,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pandas as pd
+from uscensus.geo.crosswalk import apply_crosswalk
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -284,19 +285,5 @@ def recode_counties(
                                   2021, 2022, counts=['B01003_001E'])
         ```
     """
-    crosswalk = county_crosswalk(from_year, to_year)
-    merged = df.merge(crosswalk, how='left', left_on=geoid,
-                      right_on='FROM_GEOID')
-    merged['TO_GEOID'] = merged['TO_GEOID'].fillna(merged[geoid])
-    merged['WEIGHT'] = merged['WEIGHT'].fillna(1.0)
-    for column in counts:
-        merged[column] = merged[column] * merged['WEIGHT']
-    groups = merged.groupby('TO_GEOID', sort=False)
-    result = groups[list(counts)].sum(min_count=1)
-    # A new county that's one whole old county keeps the other columns.
-    whole = (groups.size() == 1) & (groups['WEIGHT'].first() == 1.0)
-    others = [c for c in df.columns if c != geoid and c not in counts]
-    for column in others:
-        result[column] = groups[column].first().where(whole)
-    result.index.name = geoid
-    return result.reset_index()[list(df.columns)]
+    return apply_crosswalk(df, county_crosswalk(from_year, to_year),
+                           geoid=geoid, counts=counts)

@@ -31,8 +31,8 @@ uv build
 
 ## Tests
 
-- **Network marker:** mark every test that reaches a live service `@pytest.mark.network`. `--strict-markers` is on, and the offline suite has to pass with no network. Right now that's the three live tests in each of `test/geo/test_boundaries.py` and `test/geocode/test_bulk.py`, and one in `test/geo/test_codes.py`; the rest of those files use fakes.
-- **No network in unit tests:** use `httpx.MockTransport` or a fake service class, as in `FakeTigerWeb` (`test/geo/test_tigerweb.py`), `FakeBoundaryServer` (`test/geo/test_boundaries.py`, which writes a small boundary-file geodatabase at test time), `FakeReferenceServer` (`test/geo/test_codes.py`) and `MockGeocoder` (`test/geocode/test_bulk.py`). Use separate sync and async transports: one object that implements both makes the caching client treat it as async.
+- **Network marker:** mark every test that reaches a live service `@pytest.mark.network`. `--strict-markers` is on, and the offline suite has to pass with no network. Right now that's the three live tests in each of `test/geo/test_boundaries.py` and `test/geocode/test_bulk.py`, and one in each of `test/geo/test_codes.py`, `test/geo/test_zcta.py` and `test/geo/test_crosswalk.py` (which needs a key in `~/.census` and skips without one); the rest of those files use fakes.
+- **No network in unit tests:** use `httpx.MockTransport` or a fake service class, as in `FakeTigerWeb` (`test/geo/test_tigerweb.py`), `FakeBoundaryServer` (`test/geo/test_boundaries.py`, which writes a small boundary-file geodatabase at test time), `FakeReferenceServer` (`test/geo/test_codes.py`), `FakeRelationshipServer` (`test/geo/test_zcta.py`), `FakeServer` (`test/geo/test_crosswalk.py`, relationship files plus block populations from the Census Data API) and `MockGeocoder` (`test/geocode/test_bulk.py`). Use separate sync and async transports: one object that implements both makes the caching client treat it as async.
 - **Sample data:** `test/sample_data/` holds real API documents (catalog `data.json`, ACS `variables.json`/`groups.json`, geography, microdata). `test/conftest.py` serves them through mock-transport clients (e.g. `httpx_client_full_sync` and `httpx_client_full_async`).
 - **pytest-asyncio:** it runs in strict mode, so async tests need `@pytest.mark.asyncio`.
 - **No stray files:** tests mustn't write into the working tree. Use `tmp_path` or in-memory SQLite (`sqlite://`). `test_boundaries.py` caches downloads in `testing.db`, which is gitignored.
@@ -41,7 +41,7 @@ uv build
 
 **HTTP and caching (`uscensus/util/webcache.py`):**
 - `make_client(cache=..., key=..., sync=...)` builds an httpx client with httpx-caching on a datastore from `uscensus.util.datastores`: SQLAlchemy (sync or async) or a no-op store.
-- All requests go through `fetch` and `afetch`. These retry, and raise `httpx.HTTPStatusError` with the server's explanation from the response body, leaving the key out of messages and logs.
+- All requests go through `fetch` and `afetch`. These retry, and raise `httpx.HTTPStatusError` with the server's explanation from the response body, leaving the key out of messages and logs. The Census Data API answers data queries without a valid key by redirecting to `missing_key.html` or `invalid_key.html`, which raises `CensusError`.
 - The API key is sent only to `api.census.gov`; `_build_request` strips it for other hosts.
 - The sync and async paths share helpers (`_prepare`, `_attempts`, `_outcome`). Keep them paired rather than duplicating the logic.
 
@@ -67,6 +67,8 @@ uv build
 - **`codes.py`:** county subdivision and place code tables from the 2020 reference files (`codes2020/`, pipe-delimited), and GNIS Federal Codes (USGS staged downloads; national or per-state zips). The Census `*NS` codes are GNIS IDs, so `GNIS_ID` is zero-padded to 8 digits to join on.
 - **`names.py`:** `match_names` and `find_names` match names to any of those tables (or county codes) in steps: exact, normalized, compact, then fuzzy (`difflib`, `DEFAULT_CUTOFF`). The first step with a match decides, ties are left `'ambiguous'` unless the name's own descriptor or `prefer` breaks them, and a county that doesn't match falls back to the state. It never falls back from one geography (e.g. places) to another (county subdivisions).
 - **`counties.py`:** county code changes since 1990 as a hand-kept table (`_CHANGES`, each weight's source in its comment), `county_crosswalk` (chains them between years) and `recode_counties`. Years are data years: a change effective in year Y first appears in Y+1.
+- **`crosswalk.py`:** 2010↔2020 crosswalks (`get_crosswalk`) from the `rel2020/` level files (land weights) or the `t10t20/` block files plus each county's block populations (population weights; tracts and block groups only), and `apply_crosswalk`, which `recode_counties` also uses.
+  - The files are organized by 2020 state, so weights are shares of the source geography's own total. Whatever no target accounts for (outside every place or ZCTA, or in another state's file) is a row with no `TO_GEOID`, so each source's weights add up to 1.
 - **`zcta.py`:** ZCTA relationships (2020 `rel2020/zcta520/` files) with land shares, and `assign_zips` (largest land share; for places, the part outside every place, with no `GEOID`, is never chosen).
 - **`uscensus/tiger/`:** a deprecated alias of `uscensus.geo` for 0.4.0 code: it re-exports `uscensus.geo`, registers the old module names (`uscensus.tiger.states` → `boundaries`) in `sys.modules`, and warns. Don't add to it.
 
