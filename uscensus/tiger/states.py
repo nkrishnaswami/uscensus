@@ -29,7 +29,7 @@ _async_boundaries: dict[tuple, gpd.GeoDataFrame] = {}
 
 _STATE_CODE_COLUMNS = ['STATEFP', 'STATENS', 'STUSPS', 'NAME']
 _COUNTY_CODE_COLUMNS = ['GEOID', 'STATEFP', 'STUSPS', 'STATE_NAME',
-                        'COUNTYFP', 'COUNTYNS', 'NAME']
+                        'COUNTYFP', 'COUNTYNS', 'NAME', 'NAMELSAD']
 
 
 def _boundaries_url(resolution: str, vintage: str | int) -> str:
@@ -189,6 +189,10 @@ def get_county_codes(
         state: str | None = None) -> pd.DataFrame:
     """Return a DataFrame with codes and names for US counties, for
     vintage, and for one state if `state` is given.
+
+    `NAME` is the county's name without its description ("Richmond"),
+    and `NAMELSAD` with it ("Richmond city" or "Richmond County"), which
+    `uscensus.tiger.names.match_names` matches against.
     """
     boundaries = get_county_boundaries(session, vintage=vintage, state=state)
     return boundaries[_COUNTY_CODE_COLUMNS]

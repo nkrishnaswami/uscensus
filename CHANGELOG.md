@@ -3,6 +3,23 @@
 All notable changes to this project are documented here. The format is based
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- County subdivision and place codes (`get_county_subdivision_codes`,
+  `get_place_codes`), from the Census Bureau's 2020 reference files, and
+  GNIS feature IDs with their Census codes (`get_gnis_codes`), from the
+  USGS Geographic Names Information System, in `uscensus.tiger.codes`.
+- Matching names as people write them to those codes, or to county
+  codes, in `uscensus.tiger.names`: `match_names` for a DataFrame of
+  names within their states and counties, `find_names` to list the
+  candidates for one name, and `normalize_name`. It handles accents,
+  "St."/"Saint", "&"/"and", spacing ("LaSalle"), descriptors ("City
+  of", "charter township", "County") and spelling variants, and leaves
+  names that match several areas ambiguous unless told what to prefer.
+- `get_county_codes` returns `NAMELSAD` ("Richmond city", "Richmond
+  County") too.
+
 ## [0.4.0] - 2026-12-18
 
 ### Removed

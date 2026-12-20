@@ -99,6 +99,32 @@ Results are paged automatically. Pass `generalized=True` with
 and `get_county_boundaries` download the cartographic boundary files
 instead.
 
+## Geography codes and names
+
+`uscensus.tiger` also downloads code lists: states and counties
+(`get_state_codes`, `get_county_codes`), county subdivisions and places
+(`get_county_subdivision_codes`, `get_place_codes`, from the 2020
+reference files), and GNIS features with their Census codes
+(`get_gnis_codes`). `match_names` matches names as people write them
+("St. Albans", "LaSalle", "City of Caro", "Dona Ana") to those codes:
+
+```python
+import pandas as pd
+from uscensus.tiger import get_county_subdivision_codes, match_names
+
+towns = pd.DataFrame({'st': ['VT', 'MI', 'WI'],
+                      'county': ['Franklin', 'Berrien', 'Vilas'],
+                      'town': ['Enosburg', 'Coloma Township', 'Land O Lakes']})
+cousubs = get_county_subdivision_codes(client)
+matched = match_names(towns, cousubs, name='town', state='st', county='county')
+towns.join(matched[['GEOID', 'NAME', 'match', 'score']])
+```
+
+Each match says how it was made (`exact`, `normalized`, `compact` or
+`fuzzy`, with a score). A name that fits several areas equally well, such
+as a city and a township of the same name, is left `ambiguous` unless you
+pass `prefer`; `find_names` lists the candidates.
+
 ## Development
 Run the tests with `uv run pytest`. Tests that call live Census services
 (real boundary file downloads and the geocoder) are marked `network` and skipped by
