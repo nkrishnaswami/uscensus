@@ -34,7 +34,7 @@ tract-level and local maps and spatial lookups.  For national or
 state-wide maps pass `generalized=True` (cartographic boundary
 geometry, at `resolution` '500K', '5M' or '20M', clipped to the
 shoreline), or `simplify` to have the server generalize geometry.
-`get_state_boundaries` and `get_county_boundaries` (`uscensus.tiger.states`)
+`get_state_boundaries` and `get_county_boundaries` (`uscensus.geo.boundaries`)
 download the cartographic boundary files instead, with different
 column names (e.g. STATEFP rather than STATE).
 

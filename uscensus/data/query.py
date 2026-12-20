@@ -501,7 +501,7 @@ class QueryBuilderBase(ABC):
             for each combination of the column variables' values.
             Either way, the geography code columns are listed, outermost
             first, in `df.attrs['geography']`, for
-            `uscensus.tiger.geoid`.
+            `uscensus.geo.geoid`.
 
         Raises:
             ValueError: The query is incomplete or invalid for the
@@ -532,7 +532,7 @@ class QueryBuilderBase(ABC):
     def _with_geography(self, df: pd.DataFrame) -> pd.DataFrame:
         """Record the geography code columns (e.g. state, county,
         tract), in order, in `df.attrs['geography']`, for
-        `uscensus.tiger.geoid`.
+        `uscensus.geo.geoid`.
         """
         names = set(self.dataset.geography.levels)
         for levels in self.dataset.geography.levels.values():

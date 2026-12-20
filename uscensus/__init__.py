@@ -7,9 +7,10 @@
   `Dataset.search_groups` and `Dataset.search_variables` find what to
   query; and `QueryBuilder` and `TabulationQueryBuilder` build and run
   validated queries, returning pandas DataFrames.
-- `uscensus.tiger`: boundaries of Census geographies as GeoDataFrames,
+- `uscensus.geo`: boundaries of Census geographies as GeoDataFrames,
   from TIGERweb or the cartographic boundary files, with `geoid` to
-  join them to Census Data API results.
+  join them to Census Data API results; state, county, county
+  subdivision, place and GNIS codes; and matching names to those codes.
 - `uscensus.geocode`: `CensusBulkGeocoder`, for geocoding many
   addresses.
 - `uscensus.util`: `make_client`, which creates the caching HTTP
@@ -23,7 +24,7 @@ errors, `CensusBulkGeocoder`, and the state and county helpers
 `get_state_codes`, `get_county_codes`, `get_state_boundaries` and
 `get_county_boundaries`.
 """
-from uscensus.tiger import (
+from uscensus.geo import (
     get_county_boundaries,
     get_county_codes,
     get_state_boundaries,

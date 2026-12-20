@@ -7,8 +7,8 @@ Ana" for "Doña Ana County", "King & Queen" for "King and Queen
 County", "City of Caro" for "Caro city", or a variant spelling such as
 "Enosburgh" for "Enosburg".  `match_names` matches a DataFrame of
 names, within their states and (optionally) counties, to a table of
-codes such as `uscensus.tiger.codes.get_county_subdivision_codes`,
-`get_place_codes`, `get_gnis_codes` or `uscensus.tiger.get_county_codes`,
+codes such as `uscensus.geo.codes.get_county_subdivision_codes`,
+`get_place_codes`, `get_gnis_codes` or `uscensus.geo.get_county_codes`,
 trying in turn:
 
  1. `'exact'`: the same name, ignoring case.
@@ -338,7 +338,7 @@ def _state_fips(value: object) -> str | None:
     """A state's FIPS code from its code or postal abbreviation; ''
     for an invalid one.
     """
-    from uscensus.tiger.tigerweb import _STATE_FIPS
+    from uscensus.geo.tigerweb import _STATE_FIPS
 
     if _missing(value):
         return None
@@ -365,7 +365,7 @@ def match_names(
         codes: The table to match against, with `NAME` (or `NAMELSAD`)
             and `STATEFP` columns, and `COUNTYFP` and `COUNTY_NAME` to
             match within counties; e.g. from
-            `uscensus.tiger.codes.get_county_subdivision_codes`.
+            `uscensus.geo.codes.get_county_subdivision_codes`.
         name: The column of `names` with the names.
         state: The column with the states (FIPS codes or postal
             abbreviations), or None to match across all of `codes`. A

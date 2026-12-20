@@ -61,13 +61,13 @@ addresses per batch by default (`chunksize`).
 [TIGERweb](https://www.census.gov/data/developers/data-sets/TIGERweb-map-service.html)
 serves the boundaries of Census geographies (states, counties, tracts,
 block groups, places, ZCTAs, school and congressional districts, and
-more) for each vintage. `uscensus.tiger` queries its
+more) for each vintage. `uscensus.geo` queries its
 [REST services](https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb)
 directly and returns GeoDataFrames:
 
 ```python
 from uscensus.data import Catalog, QueryBuilder
-from uscensus.tiger import geoid, get_boundaries, query_features
+from uscensus.geo import geoid, get_boundaries, query_features
 from uscensus.util import make_client
 from uscensus.util.datastores import SyncSqlAlchemyDataStore
 
@@ -101,7 +101,7 @@ instead.
 
 ## Geography codes and names
 
-`uscensus.tiger` also downloads code lists: states and counties
+`uscensus.geo` also downloads code lists: states and counties
 (`get_state_codes`, `get_county_codes`), county subdivisions and places
 (`get_county_subdivision_codes`, `get_place_codes`, from the 2020
 reference files), and GNIS features with their Census codes
@@ -110,7 +110,7 @@ reference files), and GNIS features with their Census codes
 
 ```python
 import pandas as pd
-from uscensus.tiger import get_county_subdivision_codes, match_names
+from uscensus.geo import get_county_subdivision_codes, match_names
 
 towns = pd.DataFrame({'st': ['VT', 'MI', 'WI'],
                       'county': ['Franklin', 'Berrien', 'Vilas'],

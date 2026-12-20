@@ -5,7 +5,7 @@ The boundary files are generalized (at resolution '20m', '5m' or
 '500k') and clipped to the shoreline, which suits national and state
 maps, and each vintage is one download, cached.  For other geographies
 (tracts, places, ZCTAs, districts, ...), full-resolution geometry or
-only part of the country, use `uscensus.tiger` (TIGERweb).
+only part of the country, use `uscensus.geo` (TIGERweb).
 
 Each function has an `a`-prefixed async twin for async clients; the
 twins share everything but the download.
@@ -192,7 +192,7 @@ def get_county_codes(
 
     `NAME` is the county's name without its description ("Richmond"),
     and `NAMELSAD` with it ("Richmond city" or "Richmond County"), which
-    `uscensus.tiger.names.match_names` matches against.
+    `uscensus.geo.names.match_names` matches against.
     """
     boundaries = get_county_boundaries(session, vintage=vintage, state=state)
     return boundaries[_COUNTY_CODE_COLUMNS]

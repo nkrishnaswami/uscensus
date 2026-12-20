@@ -1,74 +1,24 @@
-"""Census geography boundaries and codes.
+"""Deprecated: renamed `uscensus.geo`.
 
- * `uscensus.tiger.tigerweb`: boundaries of any Census geography, for
-   any vintage, from the TIGERweb REST services.
- * `uscensus.tiger.states`: state and county codes and boundaries from
-   the cartographic boundary files.
- * `uscensus.tiger.codes`: county subdivision and place codes, and GNIS
-   feature IDs with their Census codes.
- * `uscensus.tiger.names`: matching names, as people write them, to
-   those codes.
+`uscensus.tiger` and its modules still work, as aliases of `uscensus.geo`
+and its modules (`uscensus.tiger.states` is now `uscensus.geo.boundaries`),
+but importing them warns, and they'll be removed in a future release.
 """
-from uscensus.tiger.codes import (
-    aget_county_subdivision_codes,
-    aget_gnis_codes,
-    aget_place_codes,
-    get_county_subdivision_codes,
-    get_gnis_codes,
-    get_place_codes,
-)
-from uscensus.tiger.names import find_names, match_names, normalize_name
-from uscensus.tiger.states import (
-    aget_county_boundaries,
-    aget_county_codes,
-    aget_state_boundaries,
-    aget_state_codes,
-    get_county_boundaries,
-    get_county_codes,
-    get_state_boundaries,
-    get_state_codes,
-)
-from uscensus.tiger.tigerweb import (
-    Layer,
-    TigerWebError,
-    afind_layer,
-    aget_boundaries,
-    alist_layers,
-    aquery_features,
-    find_layer,
-    geoid,
-    get_boundaries,
-    list_layers,
-    query_features,
-)
+import sys
+import warnings
 
-__all__ = [
-    'Layer',
-    'TigerWebError',
-    'afind_layer',
-    'aget_boundaries',
-    'aget_county_boundaries',
-    'aget_county_codes',
-    'aget_county_subdivision_codes',
-    'aget_gnis_codes',
-    'aget_place_codes',
-    'aget_state_boundaries',
-    'aget_state_codes',
-    'alist_layers',
-    'aquery_features',
-    'find_layer',
-    'find_names',
-    'geoid',
-    'get_boundaries',
-    'get_county_boundaries',
-    'get_county_codes',
-    'get_county_subdivision_codes',
-    'get_gnis_codes',
-    'get_place_codes',
-    'get_state_boundaries',
-    'get_state_codes',
-    'list_layers',
-    'match_names',
-    'normalize_name',
-    'query_features',
-]
+from uscensus.geo import *  # noqa: F403
+from uscensus.geo import __all__ as __all__
+from uscensus.geo import boundaries, codes, names, tigerweb
+
+warnings.warn(
+    'uscensus.tiger is deprecated; use uscensus.geo (and '
+    'uscensus.geo.boundaries for uscensus.tiger.states)',
+    DeprecationWarning, stacklevel=2)
+
+# The old module names, so that `import uscensus.tiger.states` and
+# `from uscensus.tiger.tigerweb import ...` find the new modules.
+states = boundaries
+for _name, _module in {'states': boundaries, 'tigerweb': tigerweb,
+                       'codes': codes, 'names': names}.items():
+    sys.modules[f'{__name__}.{_name}'] = _module
