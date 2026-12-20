@@ -193,7 +193,7 @@ def geocode_point(
     Raises:
         TypeError: `lon` or `lat` isn't one number.
         ValueError: `lon` or `lat` is out of range.
-        httpx.HTTPStatusError: The service rejected the request; the
+        uscensus.util.CensusHTTPError: The service rejected the request; the
             message has its explanation.
 
     Example:
@@ -262,7 +262,7 @@ def geocode_address(
     Raises:
         TypeError: An argument isn't one string.
         ValueError: Not enough of the address, or both forms, given.
-        httpx.HTTPStatusError: The service rejected the request; the
+        uscensus.util.CensusHTTPError: The service rejected the request; the
             message has its explanation.
 
     Example:

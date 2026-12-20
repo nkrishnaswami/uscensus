@@ -5,6 +5,28 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- Every error the package raises about a Census service is a
+  `CensusError` (from `uscensus.util`), so one `except CensusError`
+  catches them all:
+  - `CensusHTTPError`: an error status, after any retries, with `url`,
+    `status_code` and the raw `response`;
+  - `CensusConnectionError`: no usable answer (a connection failure,
+    timeout or unreadable response) after the retries;
+  - `CensusKeyError`: the Census Data API turned a request away for a
+    missing or invalid key;
+  - `NoMatchingGeoLevelError` is now a `CensusError` as well as a
+    `ValueError`.
+
+  The httpx error, where there was one, is the `__cause__`.
+
+### Changed
+- Requests no longer raise httpx's errors: catch `CensusHTTPError`
+  instead of `httpx.HTTPStatusError`, and `CensusConnectionError`
+  instead of `httpx.TransportError` or `httpx.HTTPError` (including
+  from `CensusBulkGeocoder`, which now also retries the other httpx
+  request errors).
+
 ### Removed
 - The top-level `uscensus` module no longer re-exports `CensusError`,
   `CensusBulkGeocoder`, `get_state_codes`, `get_county_codes`,

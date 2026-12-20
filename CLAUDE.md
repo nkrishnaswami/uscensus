@@ -41,7 +41,8 @@ uv build
 
 **HTTP and caching (`uscensus/util/webcache.py`):**
 - `make_client(cache=..., key=..., sync=...)` builds an httpx client with httpx-caching on a datastore from `uscensus.util.datastores`: SQLAlchemy (sync or async) or a no-op store.
-- All requests go through `fetch` and `afetch`. These retry, and raise `httpx.HTTPStatusError` with the server's explanation from the response body, leaving the key out of messages and logs. The Census Data API answers data queries without a valid key by redirecting to `missing_key.html` or `invalid_key.html`, which raises `CensusError`.
+- All requests go through `fetch` and `afetch`. These retry, and raise `CensusHTTPError` with the server's explanation from the response body, leaving the key out of messages and logs, or `CensusConnectionError` (from the httpx error) once the retries are used up. The Census Data API answers data queries without a valid key by redirecting to `missing_key.html` or `invalid_key.html`, which raises `CensusKeyError`.
+- **Errors (`uscensus/util/errors.py`):** everything raised about a service is a `CensusError`; argument mistakes stay `ValueError`/`TypeError`. Don't let httpx errors escape or subclass them: raise a `CensusError` `from` the httpx error, so httpx stays an implementation detail.
 - The API key is sent only to `api.census.gov`; `_build_request` strips it for other hosts.
 - The sync and async paths share helpers (`_prepare`, `_attempts`, `_outcome`). Keep them paired rather than duplicating the logic.
 

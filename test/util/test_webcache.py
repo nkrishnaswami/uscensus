@@ -5,7 +5,12 @@ import httpx
 import pytest
 from httpx_caching import CachingClient
 
-from uscensus.util.errors import CensusError
+from uscensus.util.errors import (
+    CensusConnectionError,
+    CensusError,
+    CensusHTTPError,
+    CensusKeyError,
+)
 from uscensus.util.webcache import afetch, fetch, make_client
 
 
@@ -82,7 +87,7 @@ def test_fetch_client_error_not_retried_and_redacted(sync_cache, monkeypatch):
     transport = StatusTransport(400)
     session = make_client(cache=sync_cache, key='SECRETKEY', sync=True,
                           transport=transport)
-    with pytest.raises(httpx.HTTPStatusError) as exc_info:
+    with pytest.raises(CensusHTTPError) as exc_info:
         fetch('https://api.census.gov/data', session, params={'get': 'X'})
     assert transport.calls == 1
     message = str(exc_info.value)
@@ -122,7 +127,7 @@ class KeyErrorTransport(httpx.BaseTransport):
 def test_fetch_key_error_raises(sync_cache, page, message):
     session = make_client(cache=sync_cache, key='SECRETKEY', sync=True,
                           transport=KeyErrorTransport(page))
-    with pytest.raises(CensusError, match=message) as exc_info:
+    with pytest.raises(CensusKeyError, match=message) as exc_info:
         fetch('https://api.census.gov/data/2020/dec/pl', session,
               params={'get': 'P1_001N'})
     assert 'SECRETKEY' not in str(exc_info.value)
@@ -219,17 +224,29 @@ def test_connection_error_retried(run_fetch):
 @both
 def test_connection_error_raised_after_last_attempt(run_fetch):
     call, transport, delays = run_fetch(httpx.ConnectError('down'))
-    with pytest.raises(httpx.ConnectError):
+    with pytest.raises(CensusConnectionError) as exc_info:
         call()
     assert transport.calls == 3
     assert delays == [1, 3]
+    # A CensusError, not an httpx one; the httpx error is the cause.
+    error = exc_info.value
+    assert isinstance(error, CensusError)
+    assert not isinstance(error, httpx.HTTPError)
+    assert type(error.__cause__) is httpx.ConnectError
+    assert 'ConnectError for url https://' in str(error)
+    assert 'after 3 attempts: down' in str(error)
+    assert error.url.startswith('https://')
 
 
 @both
 def test_server_error_raised_after_last_attempt(run_fetch):
     call, transport, delays = run_fetch(503)
-    with pytest.raises(httpx.HTTPStatusError, match='503'):
+    with pytest.raises(CensusHTTPError, match='503') as exc_info:
         call()
+    assert not isinstance(exc_info.value, httpx.HTTPError)
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.response.status_code == 503
+    assert exc_info.value.url.startswith('https://')
     assert transport.calls == 3
     assert delays == [1, 3]
 
@@ -244,7 +261,7 @@ def test_rate_limit_retried(run_fetch):
 @both
 def test_client_error_not_retried(run_fetch):
     call, transport, delays = run_fetch(404, 200)
-    with pytest.raises(httpx.HTTPStatusError, match='404'):
+    with pytest.raises(CensusHTTPError, match='404'):
         call()
     assert transport.calls == 1
     assert delays == []

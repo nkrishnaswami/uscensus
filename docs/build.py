@@ -30,6 +30,7 @@ MODULES = [
     'uscensus.geocode.bulk',
     'uscensus.geocode.single',
     'uscensus.util',
+    'uscensus.util.errors',
     'uscensus.util.webcache',
     'uscensus.util.datastores',
 ]

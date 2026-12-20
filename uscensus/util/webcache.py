@@ -14,7 +14,12 @@ from httpx_caching import AsyncCachingTransport, CachingClient, SyncCachingTrans
 from httpx_caching._heuristics import BaseHeuristic, ExpiresAfterHeuristic
 
 from uscensus.util.datastores.datastore import AsyncDataStore, SyncDataStore
-from uscensus.util.errors import CensusError
+from uscensus.util.errors import (
+    CensusError,
+    CensusHTTPError,
+    CensusKeyError,
+    _connection_error,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -56,11 +61,11 @@ def _is_retryable(r: httpx.Response) -> bool:
 
 
 def _check_response(r: httpx.Response) -> httpx.Response:
-    """Log cache status and raise `httpx.HTTPStatusError` for an error
+    """Log cache status and raise `CensusHTTPError` for an error
     response.  The message includes the server's error text (the
     Census API explains bad requests in the body) and omits the API key.
-    Raise `CensusError` when the Census Data API redirected the request
-    to its page about a missing or invalid key.
+    Raise `CensusKeyError` when the Census Data API redirected the
+    request to its page about a missing or invalid key.
     """
     url = _redacted_url(r.request.url)
     if r.extensions.get('from_cache'):
@@ -70,16 +75,16 @@ def _check_response(r: httpx.Response) -> httpx.Response:
     page = r.url.path.rsplit('/', 1)[-1]
     if r.url.host == API_HOST and page in _KEY_ERROR_PAGES:
         original = _redacted_url(r.history[0].request.url) if r.history else url
-        raise CensusError(
+        raise CensusKeyError(
             f'The Census Data API {_KEY_ERROR_PAGES[page]} (for url '
             f'{original}): sign up for one at '
             'https://api.census.gov/data/key_signup.html and pass it to '
             'make_client(key=...)')
     if r.is_error:
-        raise httpx.HTTPStatusError(
+        raise CensusHTTPError(
             f'{r.status_code} {r.reason_phrase} for url {url}: '
             f'{r.text.strip()[:500]}',
-            request=r.request, response=r)
+            url=str(url), response=r)
     return r
 
 
@@ -189,7 +194,7 @@ def _attempts(retries: int) -> range:
     return range(retries)
 
 
-def _outcome(result: httpx.Response | httpx.HTTPError,
+def _outcome(result: httpx.Response | httpx.RequestError,
              attempt: int, retries: int) -> httpx.Response | None:
     """Decide what to do with the result of attempt `attempt` (from 0)
     of `retries`: return the response to give the caller, raise its
@@ -199,9 +204,11 @@ def _outcome(result: httpx.Response | httpx.HTTPError,
     errors and rate limiting are retried; other client errors are not.
     """
     last = attempt == retries - 1
-    if isinstance(result, httpx.HTTPError):
+    if isinstance(result, httpx.RequestError):
         if last:
-            raise result
+            # httpx gives the errors from sending their request.
+            raise _connection_error(
+                result, _redacted_url(result.request.url), retries) from result
         # Log and drop the exception if we will retry the request.
         _logger.exception(result)
         return None
@@ -242,21 +249,22 @@ async def afetch(
         The successful response.
 
     Raises:
-        httpx.HTTPStatusError: An error response (after the last retry,
-            if it's retried).
-            The message includes the server's explanation from the
-            response body, without the API key.
-        httpx.HTTPError: A connection or other transport failure, after
-            the last retry.
+        uscensus.util.CensusHTTPError: An error response (after the last
+            retry, if it's retried).  The message includes the server's
+            explanation from the response body, without the API key.
+        uscensus.util.CensusConnectionError: A connection failure,
+            timeout or unreadable response, after the last retry.
+        uscensus.util.CensusKeyError: The Census Data API turned the
+            request away for a missing or invalid key.
     """
     req = _prepare(url, session, AsyncCachingTransport, SyncCachingTransport,
                    'Async fetch with sync httpx client', **kwargs)
     for attempt in _attempts(retries):
         _log_attempt(req, attempt, retries)
-        result: httpx.Response | httpx.HTTPError
+        result: httpx.Response | httpx.RequestError
         try:
             result = await session.send(req)
-        except httpx.HTTPError as e:
+        except httpx.RequestError as e:
             result = e
         if (response := _outcome(result, attempt, retries)) is not None:
             return response
@@ -279,10 +287,10 @@ def fetch(
                    'Sync fetch with async httpx client', **kwargs)
     for attempt in _attempts(retries):
         _log_attempt(req, attempt, retries)
-        result: httpx.Response | httpx.HTTPError
+        result: httpx.Response | httpx.RequestError
         try:
             result = session.send(req)
-        except httpx.HTTPError as e:
+        except httpx.RequestError as e:
             result = e
         if (response := _outcome(result, attempt, retries)) is not None:
             return response

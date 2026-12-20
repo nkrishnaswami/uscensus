@@ -16,6 +16,7 @@ from uscensus.geo.codes import (
 )
 from uscensus.util.datastores import AsyncNopDataStore, SyncNopDataStore
 from uscensus.util.webcache import make_client
+from uscensus.util.errors import CensusHTTPError
 
 # ---------------------------------------------------------------------------
 # A fake reference file server
@@ -219,7 +220,7 @@ def test_download_cached_per_client(client, server):
 
 
 def test_missing_file_raises(client):
-    with pytest.raises(httpx.HTTPStatusError):
+    with pytest.raises(CensusHTTPError):
         codes._get_table(client, f'{codes.REFERENCE_URL}missing.txt')
 
 

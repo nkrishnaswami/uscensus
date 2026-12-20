@@ -238,6 +238,8 @@ def test_query_builder_missing_geo_in_raises(httpx_client_full_sync):
         ).query()
     assert 'No matching geo level' in exc_info.value.message
     assert len(exc_info.value.exceptions) == 1
+    assert isinstance(exc_info.value, ValueError)
+    assert isinstance(exc_info.value, CensusError)
     assert isinstance(exc_info.value.exceptions[0], ValueError)
     assert 'Missing required' in str(exc_info.value.exceptions[0])
 

@@ -23,6 +23,7 @@ from uscensus.util.datastores import (
     SyncSqlAlchemyDataStore,
 )
 from uscensus.util.webcache import make_client
+from uscensus.util.errors import CensusHTTPError
 
 # ---------------------------------------------------------------------------
 # A fake boundary file server
@@ -336,7 +337,7 @@ async def test_async_download_cached(aclient, aserver):
 
 
 def test_missing_vintage_raises(client):
-    with pytest.raises(httpx.HTTPStatusError, match='404'):
+    with pytest.raises(CensusHTTPError, match='404'):
         get_state_boundaries(client, vintage=1999)
 
 
