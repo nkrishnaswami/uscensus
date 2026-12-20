@@ -31,8 +31,8 @@ uv build
 
 ## Tests
 
-- **Network marker:** mark every test that reaches a live service `@pytest.mark.network`. `--strict-markers` is on, and the offline suite has to pass with no network. Right now that's the three live tests in each of `test/tiger/test_states.py` and `test/geocode/test_bulk.py`; the rest of those files use fakes.
-- **No network in unit tests:** use `httpx.MockTransport` or a fake service class, as in `FakeTigerWeb` (`test/tiger/test_tigerweb.py`), `FakeBoundaryServer` (`test/tiger/test_states.py`, which writes a small boundary-file geodatabase at test time) and `MockGeocoder` (`test/geocode/test_bulk.py`). Use separate sync and async transports: one object that implements both makes the caching client treat it as async.
+- **Network marker:** mark every test that reaches a live service `@pytest.mark.network`. `--strict-markers` is on, and the offline suite has to pass with no network. Right now that's the three live tests in each of `test/tiger/test_states.py` and `test/geocode/test_bulk.py`, and one in `test/tiger/test_codes.py`; the rest of those files use fakes.
+- **No network in unit tests:** use `httpx.MockTransport` or a fake service class, as in `FakeTigerWeb` (`test/tiger/test_tigerweb.py`), `FakeBoundaryServer` (`test/tiger/test_states.py`, which writes a small boundary-file geodatabase at test time), `FakeReferenceServer` (`test/tiger/test_codes.py`) and `MockGeocoder` (`test/geocode/test_bulk.py`). Use separate sync and async transports: one object that implements both makes the caching client treat it as async.
 - **Sample data:** `test/sample_data/` holds real API documents (catalog `data.json`, ACS `variables.json`/`groups.json`, geography, microdata). `test/conftest.py` serves them through mock-transport clients (e.g. `httpx_client_full_sync` and `httpx_client_full_async`).
 - **pytest-asyncio:** it runs in strict mode, so async tests need `@pytest.mark.asyncio`.
 - **No stray files:** tests mustn't write into the working tree. Use `tmp_path` or in-memory SQLite (`sqlite://`). `test_states.py` caches downloads in `testing.db`, which is gitignored.
@@ -64,6 +64,8 @@ uv build
   - It handles paging (`resultOffset`/`exceededTransferLimit`), shrinking the page on empty or oversized responses, and ArcGIS errors returned with status 200 (`TigerWebError`).
   - `geoid()` builds GEOIDs from Census Data API geography columns, for joins.
 - **`states.py`:** downloads cartographic boundary files (GENZ geodatabases on www2.census.gov) for states and counties, with state lookup by FIPS, USPS code, name or GNIS ID.
+- **`codes.py`:** county subdivision and place code tables from the 2020 reference files (`codes2020/`, pipe-delimited), and GNIS Federal Codes (USGS staged downloads; national or per-state zips). The Census `*NS` codes are GNIS IDs, so `GNIS_ID` is zero-padded to 8 digits to join on.
+- **`names.py`:** `match_names` and `find_names` match names to any of those tables (or county codes) in steps: exact, normalized, compact, then fuzzy (`difflib`, `DEFAULT_CUTOFF`). The first step with a match decides, ties are left `'ambiguous'` unless the name's own descriptor or `prefer` breaks them, and a county that doesn't match falls back to the state. It never falls back from one geography (e.g. places) to another (county subdivisions).
 
 **Geocoder (`uscensus/geocode/bulk.py`):**
 - `CensusBulkGeocoder` chunks addresses and posts the chunks concurrently.

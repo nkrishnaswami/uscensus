@@ -54,7 +54,8 @@ def _boundary_layers() -> dict[str, gpd.GeoDataFrame]:
         crs='EPSG:4269')
     county_layer = gpd.GeoDataFrame(
         [{'STATEFP': fp, 'COUNTYFP': cfp, 'COUNTYNS': ns, 'GEOID': fp + cfp,
-          'NAME': name, 'STUSPS': state_info[fp][0],
+          'NAME': name, 'NAMELSAD': f'{name} County',
+          'STUSPS': state_info[fp][0],
           'STATE_NAME': state_info[fp][1],
           'geometry': box(i, 0, i + 0.5, 0.5)}
          for i, (fp, cfp, ns, name) in enumerate(COUNTIES)],
@@ -228,6 +229,7 @@ def test_get_county_codes_no_state(client):
     assert autauga.STATE_NAME == 'Alabama'
     assert autauga.STUSPS == 'AL'
     assert autauga.NAME == 'Autauga'
+    assert autauga.NAMELSAD == 'Autauga County'
 
 
 def test_get_county_codes_usps_state(client):

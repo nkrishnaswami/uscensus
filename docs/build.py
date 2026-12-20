@@ -20,6 +20,8 @@ MODULES = [
     'uscensus.tiger',
     'uscensus.tiger.tigerweb',
     'uscensus.tiger.states',
+    'uscensus.tiger.codes',
+    'uscensus.tiger.names',
     'uscensus.geocode',
     'uscensus.geocode.bulk',
     'uscensus.util',
