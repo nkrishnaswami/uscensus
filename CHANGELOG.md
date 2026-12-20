@@ -19,6 +19,12 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   names that match several areas ambiguous unless told what to prefer.
 - `get_county_codes` returns `NAMELSAD` ("Richmond city", "Richmond
   County") too.
+- County code changes, in `uscensus.geo.counties`: `county_changes` lists
+  the changes of county codes since 1990 (renames, merges, splits, and
+  Connecticut's 2022 planning regions) with population weights;
+  `county_crosswalk` gives the weights between two years, following
+  chains of changes; and `recode_counties` recodes county data to a
+  later year's counties, splitting and adding up count columns.
 - ZIP codes, in `uscensus.geo.zcta`: `get_zcta_relationships` lists how
   2020 ZIP Code Tabulation Areas overlap counties, county subdivisions and
   places, with land shares, from the Census Bureau's relationship files;
