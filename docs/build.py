@@ -23,6 +23,7 @@ MODULES = [
     'uscensus.geo.codes',
     'uscensus.geo.counties',
     'uscensus.geo.crosswalk',
+    'uscensus.geo.harmonization',
     'uscensus.geo.names',
     'uscensus.geo.zcta',
     'uscensus.geocode',

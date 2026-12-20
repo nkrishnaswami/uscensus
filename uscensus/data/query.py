@@ -501,7 +501,10 @@ class QueryBuilderBase(ABC):
             for each combination of the column variables' values.
             Either way, the geography code columns are listed, outermost
             first, in `df.attrs['geography']`, for
-            `uscensus.geo.geoid`.
+            `uscensus.geo.geoid`; `df.attrs['level']` is the `for`
+            level, and `df.attrs['dataset']` (e.g. `'acs/acs5'`) and
+            `df.attrs['vintage']` name the data, for
+            `uscensus.geo.harmonize`.
 
         Raises:
             ValueError: The query is incomplete or invalid for the
@@ -532,7 +535,8 @@ class QueryBuilderBase(ABC):
     def _with_geography(self, df: pd.DataFrame) -> pd.DataFrame:
         """Record the geography code columns (e.g. state, county,
         tract), in order, in `df.attrs['geography']`, for
-        `uscensus.geo.geoid`.
+        `uscensus.geo.geoid`, and the level, dataset and vintage, for
+        `uscensus.geo.harmonize`.
         """
         names = set(self.dataset.geography.levels)
         for levels in self.dataset.geography.levels.values():
@@ -540,6 +544,9 @@ class QueryBuilderBase(ABC):
                 names.update(level.requires)
         df.attrs['geography'] = [column for column in df.columns
                                  if column in names]
+        df.attrs['level'] = self.geo_for_level or None
+        df.attrs['dataset'] = '/'.join(self.dataset.c_dataset)
+        df.attrs['vintage'] = self.dataset.c_vintage
         return df
 
 

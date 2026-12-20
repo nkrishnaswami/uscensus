@@ -1,0 +1,457 @@
+"""Joining Census Data API results across years: moving one result onto
+another's geographies.
+
+Data for different years can be on different geographies:
+
+ * Tracts and block groups were redrawn for the 2020 census; the ACS
+   uses 2010 tracts through 2019 and 2020 tracts from 2020, and 2010
+   ZCTAs through 2020 and 2020 ZCTAs from 2021.
+ * County codes change (see `uscensus.geo.counties`), and tract, block
+   group and county subdivision GEOIDs start with them: Shannon County,
+   South Dakota's tracts are 46113... through 2015 and 46102... from
+   2016, and Connecticut's moved to its planning regions in 2022.
+
+`harmonize` works out from a result's `attrs` (recorded by
+`uscensus.data.QueryBuilder`) which geographies it's on, and moves it
+onto another result's, or another year's, chaining the steps needed:
+county code changes, Connecticut's planning regions, and the 2010-2020
+crosswalks (`uscensus.geo.get_crosswalk`).
+
+Places keep their codes from year to year, so their data passes through
+unchanged, though their boundaries change; so do counties' and county
+subdivisions' boundaries, except where their codes change.
+"""
+from __future__ import annotations
+
+import asyncio
+from typing import TYPE_CHECKING
+
+import pandas as pd
+from uscensus.geo.codes import _aget_table, _get_table
+from uscensus.geo.counties import county_changes, county_crosswalk
+from uscensus.geo.crosswalk import (
+    _shares,
+    aget_crosswalk,
+    apply_crosswalk,
+    get_crosswalk,
+)
+from uscensus.geo.tigerweb import geoid as _geoid
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    import httpx
+
+ZCTA = 'zip code tabulation area'
+
+# Connecticut's 2020 county subdivisions, with their GEOIDs in the old
+# counties and the planning regions.
+CT_COUSUB_URL = ('https://www2.census.gov/geo/docs/reference/ct_change/'
+                 'ct_cou_to_cousub_crosswalk.txt')
+# The pieces of Connecticut's 2020 block groups in its 2022 county
+# subdivisions, which carry the planning regions; tract and block group
+# codes are unchanged.
+CT_BLKGRP_URL = ('https://www2.census.gov/geo/docs/maps-data/data/rel2022/'
+                 'acs22_cousub22_blkgrp20_st09.txt')
+# Connecticut's 2022 tracts.  A 2020 block group with a sliver in
+# another region's county subdivision would otherwise seem to make a
+# tract that doesn't exist.
+CT_TRACT_URL = ('https://www2.census.gov/geo/docs/maps-data/data/rel2022/'
+                'acs22_cousub22_tract22_st09.txt')
+
+# The first year of data on Connecticut's planning regions.
+CT_REGIONS_YEAR = 2022
+
+# The geographies harmonize handles, with their GEOID's parts.
+_LEVELS = {
+    'county': ['state', 'county'],
+    'tract': ['state', 'county', 'tract'],
+    'block group': ['state', 'county', 'tract', 'block group'],
+    'county subdivision': ['state', 'county', 'county subdivision'],
+    'place': ['state', 'place'],
+    ZCTA: [ZCTA],
+}
+# The lengths of those parts.
+_WIDTHS = {'state': 2, 'county': 3, 'tract': 6, 'block group': 1,
+           'county subdivision': 5, 'place': 5, ZCTA: 5}
+
+# Above this many states, the national relationship file is fewer
+# downloads than the states' files.
+_MAX_STATE_FILES = 10
+
+
+# ---------------------------------------------------------------------------
+# Which geographies a result is on
+# ---------------------------------------------------------------------------
+
+def census_geography(dataset: str, vintage: int, level: str) -> int | None:
+    """Return which census's tracts, block groups or ZCTAs a dataset's
+    vintage uses: 2010 or 2020.
+
+    Args:
+        dataset: The dataset's path, e.g. `'acs/acs5'` or `'dec/pl'`.
+        vintage: Its year.
+        level: The geography level.
+
+    Returns:
+        2010 or 2020, or None for other geographies, which aren't tied
+        to a census.
+
+    Raises:
+        ValueError: The dataset or vintage isn't one whose geography is
+            known, e.g. the ACS before 2010 (on 2000 tracts).
+
+    Example:
+        ```python
+        census_geography('acs/acs5', 2019, 'tract')                    # 2010
+        census_geography('acs/acs5', 2020, 'tract')                    # 2020
+        census_geography('acs/acs5', 2020, 'zip code tabulation area') # 2010
+        ```
+    """
+    if level not in ('tract', 'block group', ZCTA):
+        return None
+    if dataset.startswith('dec/') and vintage in (2010, 2020):
+        return vintage
+    if dataset.startswith('acs/'):
+        # The 2020 ACS 5-year estimates are on 2020 tracts and 2010 ZCTAs.
+        first_2020 = 2021 if level == ZCTA else 2020
+        if vintage >= first_2020:
+            return 2020
+        if vintage >= 2010:
+            return 2010
+    raise ValueError(f"Don't know which census's {level} geographies "
+                     f'{dataset!r} {vintage} uses')
+
+
+class _Side:
+    """The level, dataset and vintage of a result."""
+
+    def __init__(self, level: str, dataset: str, vintage: int) -> None:
+        if level not in _LEVELS:
+            raise ValueError(f'Harmonizing {level!r} geographies is not '
+                             'supported: expected one of '
+                             f'{", ".join(map(repr, _LEVELS))}')
+        self.level = level
+        self.dataset = dataset
+        self.vintage = vintage
+        self.census = census_geography(dataset, vintage, level)
+
+    @classmethod
+    def of(cls, df: pd.DataFrame, level: str | None, dataset: str | None,
+           vintage: int | None) -> _Side:
+        level = level or df.attrs.get('level')
+        dataset = dataset or df.attrs.get('dataset')
+        vintage = vintage or df.attrs.get('vintage')
+        if not (level and dataset and vintage):
+            raise ValueError(
+                'The level, dataset and vintage are not recorded in the '
+                "DataFrame's attrs (QueryBuilder.query records them); pass "
+                'level, dataset and vintage')
+        return cls(level, dataset, int(vintage))
+
+
+# ---------------------------------------------------------------------------
+# Steps
+# ---------------------------------------------------------------------------
+
+class _Plan:
+    """The steps from one side to the other, and what they download."""
+
+    def __init__(self, src: _Side, dst: _Side, weight: str | None,
+                 states: list[str]) -> None:
+        self.src, self.dst, self.level = src, dst, src.level
+        self.weight = weight or ('population' if self.level in
+                                 ('tract', 'block group') else 'land')
+        self.states = states
+        crosses_ct = (min(src.vintage, dst.vintage) < CT_REGIONS_YEAR
+                      <= max(src.vintage, dst.vintage))
+        self.ct = crosses_ct and '09' in states and self.level in (
+            'tract', 'block group', 'county subdivision')
+        self.census = (src.census is not None and src.census != dst.census)
+        if self.level == 'county' and dst.vintage < src.vintage:
+            raise ValueError('Moving county data to earlier counties is '
+                             'not supported')
+
+    def downloads(self) -> list[tuple]:
+        """What the steps need: census crosswalks (by state, or
+        national) and Connecticut's tables."""
+        needs: list[tuple] = []
+        if self.census:
+            if self.level == ZCTA or len(self.states) > _MAX_STATE_FILES \
+                    and self.weight == 'land':
+                needs.append(('crosswalk', None))
+            else:
+                needs.extend(('crosswalk', s) for s in self.states)
+        if self.ct and self.level == 'county subdivision':
+            needs.append(('table', CT_COUSUB_URL))
+        elif self.ct:
+            needs += [('table', CT_BLKGRP_URL), ('table', CT_TRACT_URL)]
+        return needs
+
+    def crosswalk_args(self, state: str | None) -> dict:
+        return {'level': self.level, 'from_year': self.src.census,
+                'to_year': self.dst.census, 'weight': self.weight,
+                'state': state}
+
+    def steps(self, data: dict) -> list[pd.DataFrame | _Rules]:
+        """The crosswalks to apply in order, from the downloads."""
+        src, dst = self.src, self.dst
+        if self.level == 'county':
+            return [county_crosswalk(src.vintage, dst.vintage)]
+        # Place codes don't change; and a place's or ZCTA's GEOID doesn't
+        # start with a county's.
+        if self.level == 'place' or (self.level == ZCTA and not self.census):
+            return []
+        if self.level == ZCTA:
+            return [self._census(data)]
+        # Tracts, block groups and county subdivisions: their GEOIDs
+        # start with their county's.  Onto the codes of the source's
+        # census, through it, and onto the target year's codes.
+        steps: list[pd.DataFrame | _Rules] = []
+        census = self._census(data) if self.census else None
+        base = src.census or src.vintage
+        target = dst.census or base
+        if self.ct and src.vintage >= CT_REGIONS_YEAR:
+            steps.append(self._ct(data, forward=False))
+        valid = None if census is None else set(census['FROM_GEOID'])
+        steps.append(_recode(src.vintage, base, valid))
+        if census is not None:
+            steps.append(census)
+        steps.append(_recode(target, dst.vintage, None))
+        if self.ct and dst.vintage >= CT_REGIONS_YEAR:
+            steps.append(self._ct(data, forward=True))
+        return [s for s in steps if not s.empty]
+
+    def _census(self, data: dict) -> pd.DataFrame:
+        return pd.concat([data[n] for n in self.downloads()
+                          if n[0] == 'crosswalk'], ignore_index=True)
+
+    def _ct(self, data: dict, forward: bool) -> pd.DataFrame:
+        if self.level == 'county subdivision':
+            raw = data['table', CT_COUSUB_URL]
+            raw = raw[raw['NEW_COUSUB_GEOID'] != '']
+            old, new = raw['OLD_COUSUB_GEOID'], raw['NEW_COUSUB_GEOID']
+            return pd.DataFrame({'FROM_GEOID': old if forward else new,
+                                 'TO_GEOID': new if forward else old,
+                                 'WEIGHT': 1.0})
+        return _ct_blocks(data['table', CT_BLKGRP_URL],
+                          set(data['table', CT_TRACT_URL]['GEOID_TRACT_22']),
+                          self.level, forward)
+
+
+def _ct_blocks(
+        raw: pd.DataFrame,
+        tracts: set[str],
+        level: str,
+        forward: bool,
+) -> pd.DataFrame:
+    """Connecticut's tracts or block groups from the old counties to the
+    planning regions (or back), by land, onto the 2022 `tracts`."""
+    width = 11 if level == 'tract' else 12
+    old = raw['GEOID_BLKGRP_20']
+    new = '09' + raw['GEOID_COUSUB_22'].str[2:5] + old.str[5:]
+    real = new.str[:11].isin(tracts)
+    old, new, raw = old[real], new[real], raw[real]
+    df = pd.DataFrame({
+        'FROM_GEOID': (old if forward else new).str[:width],
+        'TO_GEOID': (new if forward else old).str[:width],
+        'LAND': pd.to_numeric(raw['AREALAND_PART']),
+        'WATER': pd.to_numeric(raw['AREAWATER_PART']),
+    }).groupby(['FROM_GEOID', 'TO_GEOID'], as_index=False).sum()
+    df['WEIGHT'] = _shares(df, 'FROM_GEOID', ['LAND', 'WATER'], [None, None])
+    return df[['FROM_GEOID', 'TO_GEOID', 'WEIGHT']]
+
+
+class _Rules:
+    """County code changes for GEOIDs that start with a county's: each
+    GEOID starting with an old county's code gets the new county's.
+    With `valid`, only GEOIDs not in it whose recoded GEOIDs are.
+    """
+
+    def __init__(self, pairs: list[tuple[str, str]],
+                 valid: set[str] | None) -> None:
+        self.pairs = pairs
+        self.valid = valid
+        self.empty = not pairs
+
+    def crosswalk(self, geoids: pd.Series) -> pd.DataFrame:
+        frames = [pd.DataFrame(columns=['FROM_GEOID', 'TO_GEOID', 'WEIGHT'])]
+        for old, new in self.pairs:
+            matching = geoids[geoids.str[:5] == old].drop_duplicates()
+            recoded = new + matching.str[5:]
+            if self.valid is not None:
+                # A merged county's GEOIDs recoded back: only those that
+                # were the merged county's.
+                keep = recoded.isin(self.valid) & ~matching.isin(self.valid)
+                matching, recoded = matching[keep], recoded[keep]
+            frames.append(pd.DataFrame({'FROM_GEOID': matching,
+                                        'TO_GEOID': recoded, 'WEIGHT': 1.0}))
+        return pd.concat(frames, ignore_index=True)
+
+
+def _recode(from_year: int, to_year: int, valid: set[str] | None) -> _Rules:
+    """The county code changes between two years: forward, the counties
+    renamed or merged whole; backward, the renamed ones, and with
+    `valid` (the GEOIDs the next step knows) the merged ones too.
+    """
+    changes = county_changes()
+    lo, hi = sorted((from_year, to_year))
+    kinds = (['renamed', 'merged'] if from_year <= to_year or valid
+             is not None else ['renamed'])
+    changes = changes[(changes['FIRST_YEAR'] > lo)
+                      & (changes['FIRST_YEAR'] <= hi)
+                      & changes['KIND'].isin(kinds)]
+    pairs = list(zip(changes['FROM_GEOID'], changes['TO_GEOID']))
+    if from_year > to_year:
+        pairs = [(new, old) for old, new in pairs]
+    return _Rules(pairs, valid if from_year > to_year else None)
+
+
+def _expand(step: pd.DataFrame | _Rules, geoids: pd.Series) -> pd.DataFrame:
+    """A crosswalk for `geoids`."""
+    return step.crosswalk(geoids) if isinstance(step, _Rules) else step
+
+
+# ---------------------------------------------------------------------------
+# Applying the steps
+# ---------------------------------------------------------------------------
+
+def _prepare(
+        df: pd.DataFrame,
+        to: pd.DataFrame | int,
+        level: str | None,
+        dataset: str | None,
+        vintage: int | None,
+        weight: str | None,
+) -> tuple[_Plan, pd.DataFrame]:
+    src = _Side.of(df, level, dataset, vintage)
+    if isinstance(to, pd.DataFrame):
+        dst = _Side.of(to, to.attrs.get('level') or src.level, None, None)
+    else:
+        dst = _Side(src.level, src.dataset, int(to))
+    if src.level != dst.level:
+        raise ValueError(f'Cannot move {src.level} data onto {dst.level} '
+                         'geographies')
+    if src.level == ZCTA:
+        ids = df[ZCTA].astype(str).rename('GEOID')
+    elif df.empty:
+        ids = pd.Series(dtype=str, name='GEOID')
+    else:
+        ids = _geoid(df, _LEVELS[src.level])
+    geography = {*df.attrs.get('geography', []), *_LEVELS[src.level]}
+    data = df.drop(columns=[c for c in df.columns
+                            if c in geography]).assign(GEOID=ids)
+    # Before 2020, the ACS lists ZCTAs within states, so a ZCTA in two
+    # states is listed twice.
+    data = data.drop_duplicates('GEOID')
+    states = [] if src.level == ZCTA else sorted(ids.str[:2].unique())
+    return _Plan(src, dst, weight, states), data
+
+
+def _finish(plan: _Plan, data: pd.DataFrame, data_downloads: dict,
+            counts: Sequence[str]) -> pd.DataFrame:
+    columns = ['GEOID', *[c for c in data.columns if c != 'GEOID']]
+    data = data[columns]
+    for step in plan.steps(data_downloads):
+        data = apply_crosswalk(data, _expand(step, data['GEOID']),
+                               counts=counts)
+    parts = _LEVELS[plan.level]
+    start = 0
+    for part in parts:
+        width = _WIDTHS[part]
+        data.insert(parts.index(part), part,
+                    data['GEOID'].str[start:start + width])
+        start += width
+    data = data.drop(columns='GEOID')
+    data.attrs.update({'geography': parts, 'level': plan.level,
+                       'dataset': plan.dst.dataset,
+                       'vintage': plan.dst.vintage})
+    return data.sort_values(parts).reset_index(drop=True)
+
+
+def harmonize(
+        session: httpx.Client,
+        df: pd.DataFrame,
+        to: pd.DataFrame | int,
+        *,
+        counts: Sequence[str] = (),
+        weight: str | None = None,
+        level: str | None = None,
+        dataset: str | None = None,
+        vintage: int | None = None,
+) -> pd.DataFrame:
+    """Move Census Data API results onto another result's geographies,
+    or another year's, to join them.
+
+    The steps are worked out from the results' `attrs`, which
+    `uscensus.data.QueryBuilder.query` records: county code changes in
+    GEOIDs (`uscensus.geo.county_changes`), Connecticut's planning
+    regions, and the 2010-2020 census crosswalks
+    (`uscensus.geo.get_crosswalk`), by population for tracts and block
+    groups.  Only counts can be moved: split and added up, as
+    `uscensus.geo.apply_crosswalk` does.  Other columns are kept only
+    where a geography is one whole source geography.
+
+    Args:
+        session: The client to download crosswalks with; population
+            weights query the Census Data API, so give it an API key.
+        df: The results to move: counties, tracts, block groups, county
+            subdivisions, places or ZCTAs.
+        to: The results to join to, or a year of the same dataset.
+        counts: The columns of counts to split and add up.
+        weight: `'population'` (the default for tracts and block groups)
+            or `'land'` (the default, and only choice, for others).
+        level: `df`'s geography level, if its attrs don't say.
+        dataset: `df`'s dataset (e.g. `'acs/acs5'`), if its attrs don't
+            say.
+        vintage: `df`'s year, if its attrs don't say.
+
+    Returns:
+        A DataFrame on the target's geographies, with the geography code
+        columns (e.g. state, county, tract) first, then `df`'s other
+        columns, and the target's level, dataset and vintage in its
+        attrs.  Parts of geographies with no target (e.g. outside every
+        2020 ZCTA) are dropped.
+
+    Raises:
+        ValueError: The level, dataset or vintage is unknown or
+            unsupported, or the levels differ.
+
+    Example:
+        ```python
+        # 2019 ACS tract populations (2010 tracts) on 2022's tracts
+        moved = harmonize(client, tracts_2019, tracts_2022,
+                          counts=['B01003_001E'])
+        joined = moved.merge(tracts_2022, on=['state', 'county', 'tract'])
+        ```
+    """
+    plan, data = _prepare(df, to, level, dataset, vintage, weight)
+    downloads = {}
+    for need in plan.downloads():
+        if need[0] == 'crosswalk':
+            downloads[need] = get_crosswalk(session,
+                                            **plan.crosswalk_args(need[1]))
+        else:
+            downloads[need] = _get_table(session, need[1])
+    return _finish(plan, data, downloads, counts)
+
+
+async def aharmonize(
+        session: httpx.AsyncClient,
+        df: pd.DataFrame,
+        to: pd.DataFrame | int,
+        *,
+        counts: Sequence[str] = (),
+        weight: str | None = None,
+        level: str | None = None,
+        dataset: str | None = None,
+        vintage: int | None = None,
+) -> pd.DataFrame:
+    """See `harmonize`."""
+    plan, data = _prepare(df, to, level, dataset, vintage, weight)
+    needs = plan.downloads()
+    results = await asyncio.gather(*(
+        aget_crosswalk(session, **plan.crosswalk_args(n[1]))
+        if n[0] == 'crosswalk' else _aget_table(session, n[1])
+        for n in needs))
+    return _finish(plan, data, dict(zip(needs, results)), counts)

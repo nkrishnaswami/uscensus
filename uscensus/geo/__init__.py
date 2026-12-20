@@ -10,6 +10,8 @@
    recoding county data to a later year's counties.
  * `uscensus.geo.crosswalk`: crosswalks between 2010 and 2020 census
    geographies, by land or population, and moving data with them.
+ * `uscensus.geo.harmonization`: moving Census Data API results onto another
+   year's geographies, to join them.
  * `uscensus.geo.names`: matching names, as people write them, to
    those codes.
  * `uscensus.geo.zcta`: how ZIP Code Tabulation Areas overlap counties,
@@ -28,6 +30,11 @@ from uscensus.geo.crosswalk import (
     aget_crosswalk,
     apply_crosswalk,
     get_crosswalk,
+)
+from uscensus.geo.harmonization import (
+    aharmonize,
+    census_geography,
+    harmonize,
 )
 from uscensus.geo.counties import (
     county_changes,
@@ -80,10 +87,12 @@ __all__ = [
     'aget_state_boundaries',
     'aget_state_codes',
     'aget_zcta_relationships',
+    'aharmonize',
     'alist_layers',
     'apply_crosswalk',
     'aquery_features',
     'assign_zips',
+    'census_geography',
     'county_changes',
     'county_crosswalk',
     'find_layer',
@@ -99,6 +108,7 @@ __all__ = [
     'get_state_boundaries',
     'get_state_codes',
     'get_zcta_relationships',
+    'harmonize',
     'list_layers',
     'match_names',
     'normalize_name',
