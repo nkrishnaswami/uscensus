@@ -1,9 +1,9 @@
 import pandas as pd
 import pytest
 
-from uscensus.tiger.names import find_names, match_names, normalize_name
+from uscensus.geo.names import find_names, match_names, normalize_name
 
-# Small codes tables shaped like uscensus.tiger.codes's, with real names
+# Small codes tables shaped like uscensus.geo.codes's, with real names
 # that needed hand fixes before.
 COUSUBS = pd.DataFrame([
     # STATEFP, STUSPS, COUNTYFP, COUNTY_NAME, COUSUBFP, NAME

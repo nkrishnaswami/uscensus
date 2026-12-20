@@ -9,9 +9,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - County subdivision and place codes (`get_county_subdivision_codes`,
   `get_place_codes`), from the Census Bureau's 2020 reference files, and
   GNIS feature IDs with their Census codes (`get_gnis_codes`), from the
-  USGS Geographic Names Information System, in `uscensus.tiger.codes`.
+  USGS Geographic Names Information System, in `uscensus.geo.codes`.
 - Matching names as people write them to those codes, or to county
-  codes, in `uscensus.tiger.names`: `match_names` for a DataFrame of
+  codes, in `uscensus.geo.names`: `match_names` for a DataFrame of
   names within their states and counties, `find_names` to list the
   candidates for one name, and `normalize_name`. It handles accents,
   "St."/"Saint", "&"/"and", spacing ("LaSalle"), descriptors ("City
@@ -19,6 +19,16 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   names that match several areas ambiguous unless told what to prefer.
 - `get_county_codes` returns `NAMELSAD` ("Richmond city", "Richmond
   County") too.
+
+### Changed
+- `uscensus.tiger` is renamed `uscensus.geo`, since it covers more than
+  TIGERweb, and `uscensus.tiger.states` is renamed
+  `uscensus.geo.boundaries`.
+
+### Deprecated
+- `uscensus.tiger` and its modules (`uscensus.tiger.tigerweb`,
+  `uscensus.tiger.states`) still work, as aliases of the new names, but
+  warn when imported.
 
 ## [0.4.0] - 2026-12-18
 

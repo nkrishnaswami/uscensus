@@ -1,4 +1,4 @@
-"""Tests for uscensus.tiger.tigerweb against a fake TIGERweb server."""
+"""Tests for uscensus.geo.tigerweb against a fake TIGERweb server."""
 import json
 from urllib.parse import parse_qs
 
@@ -7,8 +7,8 @@ import pandas as pd
 import pytest
 from shapely.geometry import Point, box
 
-from uscensus.tiger import tigerweb
-from uscensus.tiger.tigerweb import (
+from uscensus.geo import tigerweb
+from uscensus.geo.tigerweb import (
     Layer,
     TigerWebError,
     afind_layer,

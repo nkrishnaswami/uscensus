@@ -5,8 +5,8 @@ import httpx
 import pandas as pd
 import pytest
 
-from uscensus.tiger import codes
-from uscensus.tiger.codes import (
+from uscensus.geo import codes
+from uscensus.geo.codes import (
     aget_county_subdivision_codes,
     aget_gnis_codes,
     aget_place_codes,

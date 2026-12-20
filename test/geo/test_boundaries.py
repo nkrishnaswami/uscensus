@@ -5,8 +5,8 @@ import httpx
 import pytest
 from shapely.geometry import box
 
-from uscensus.tiger import states
-from uscensus.tiger.states import (
+from uscensus.geo import boundaries
+from uscensus.geo.boundaries import (
     aget_county_boundaries,
     aget_county_codes,
     aget_state_boundaries,
@@ -69,7 +69,7 @@ def _boundary_zip(tmp_path, resolution: str, vintage: str | int) -> bytes:
     """
     gdb = tmp_path / f'cb_{vintage}_us_all_{resolution}.gdb'
     for kind, layer in _boundary_layers().items():
-        layer.to_file(gdb, layer=states._layer_name(kind, resolution, vintage),
+        layer.to_file(gdb, layer=boundaries._layer_name(kind, resolution, vintage),
                       driver='OpenFileGDB')
     path = tmp_path / f'{gdb.name}.zip'
     with zipfile.ZipFile(path, 'w') as zf:
@@ -112,7 +112,7 @@ def boundary_files(tmp_path_factory) -> dict[str, bytes]:
     files = {}
     for resolution, vintage in (('20m', 2021), ('20m', 2023), ('5m', 2021)):
         tmp_path = tmp_path_factory.mktemp(f'gdb{vintage}{resolution}')
-        files[states._boundaries_url(resolution, vintage)] = _boundary_zip(
+        files[boundaries._boundaries_url(resolution, vintage)] = _boundary_zip(
             tmp_path, resolution, vintage)
     return files
 
@@ -293,11 +293,11 @@ def test_get_state_boundaries_by_name_and_gnis(client):
 
 
 def test_boundary_url_and_layer():
-    assert states._boundaries_url('5m', 2023) == (
+    assert boundaries._boundaries_url('5m', 2023) == (
         'https://www2.census.gov/geo/tiger/GENZ2023/gdb/cb_2023_us_all_5m.zip')
-    assert states._layer_name('county', '5m', 2023) == 'cb_2023_us_county_5m'
+    assert boundaries._layer_name('county', '5m', 2023) == 'cb_2023_us_county_5m'
     with pytest.raises(ValueError, match='Invalid resolution'):
-        states._boundaries_url('1m', 2023)
+        boundaries._boundaries_url('1m', 2023)
 
 
 @pytest.mark.asyncio
@@ -322,17 +322,17 @@ def test_download_cached_per_client(client, server):
     get_county_codes(client)
     # Downloads are cached per client, vintage, resolution and layer
     # kind: once for the state layer and once for the county layer.
-    url = states._boundaries_url('20m', 2021)
+    url = boundaries._boundaries_url('20m', 2021)
     assert server.requests == {url: 2}
     get_state_boundaries(client, resolution='5m')
-    assert server.requests[states._boundaries_url('5m', 2021)] == 1
+    assert server.requests[boundaries._boundaries_url('5m', 2021)] == 1
 
 
 @pytest.mark.asyncio
 async def test_async_download_cached(aclient, aserver):
     await aget_state_boundaries(aclient)
     await aget_state_boundaries(aclient, state='RI')
-    assert aserver.requests == {states._boundaries_url('20m', 2021): 1}
+    assert aserver.requests == {boundaries._boundaries_url('20m', 2021): 1}
 
 
 def test_missing_vintage_raises(client):
@@ -346,7 +346,7 @@ def test_zip_without_geodatabase():
     with zipfile.ZipFile(buf, 'w') as zf:
         zf.writestr('README.txt', 'no geodatabase here')
     with pytest.raises(ValueError, match='Geodatabase not found'):
-        states._read_layer(buf.getvalue(), 'cb_2021_us_state_20m')
+        boundaries._read_layer(buf.getvalue(), 'cb_2021_us_state_20m')
 
 
 def test_shapes_are_read(client):
@@ -374,7 +374,7 @@ def test_live_county_boundaries(live_client):
         'Alabama', 'AL', 'Autauga')
     assert len(get_county_boundaries(live_client, state='Alabama')) == 67
     assert set(get_state_codes(live_client).columns) == set(
-        states._STATE_CODE_COLUMNS)
+        boundaries._STATE_CODE_COLUMNS)
 
 
 @pytest.mark.network

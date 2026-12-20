@@ -12,7 +12,7 @@ USGS Geographic Names Information System.
 
 The Census Bureau's `*NS` codes (e.g. `PLACENS`, `COUSUBNS`) are GNIS
 feature IDs, so the tables join on `GNIS_ID`.  Match names to codes
-with `uscensus.tiger.names`.
+with `uscensus.geo.names`.
 
 Each download is cached for the client; each function has an
 `a`-prefixed async twin for async clients.
@@ -25,8 +25,8 @@ from functools import cache
 
 import httpx
 import pandas as pd
-from uscensus.tiger.names import normalize_name
-from uscensus.tiger.tigerweb import _STATE_FIPS, _state_code
+from uscensus.geo.names import normalize_name
+from uscensus.geo.tigerweb import _STATE_FIPS, _state_code
 from uscensus.util.webcache import afetch, fetch
 
 # The 2020 reference files.  They're the only vintage in this format:
