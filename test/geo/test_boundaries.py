@@ -7,6 +7,7 @@ from shapely.geometry import box
 
 from uscensus.geo import boundaries
 from uscensus.geo.boundaries import (
+    DEFAULT_VINTAGE as DEFAULT,
     aget_county_boundaries,
     aget_county_codes,
     aget_state_boundaries,
@@ -111,7 +112,7 @@ class FakeBoundaryServerAsync(FakeBoundaryServer, httpx.AsyncBaseTransport):
 @pytest.fixture(scope='module')
 def boundary_files(tmp_path_factory) -> dict[str, bytes]:
     files = {}
-    for resolution, vintage in (('20m', 2021), ('20m', 2023), ('5m', 2021)):
+    for resolution, vintage in (('20m', DEFAULT), ('20m', 2023), ('5m', DEFAULT)):
         tmp_path = tmp_path_factory.mktemp(f'gdb{vintage}{resolution}')
         files[boundaries._boundaries_url(resolution, vintage)] = _boundary_zip(
             tmp_path, resolution, vintage)
@@ -323,17 +324,17 @@ def test_download_cached_per_client(client, server):
     get_county_codes(client)
     # Downloads are cached per client, vintage, resolution and layer
     # kind: once for the state layer and once for the county layer.
-    url = boundaries._boundaries_url('20m', 2021)
+    url = boundaries._boundaries_url('20m', DEFAULT)
     assert server.requests == {url: 2}
     get_state_boundaries(client, resolution='5m')
-    assert server.requests[boundaries._boundaries_url('5m', 2021)] == 1
+    assert server.requests[boundaries._boundaries_url('5m', DEFAULT)] == 1
 
 
 @pytest.mark.asyncio
 async def test_async_download_cached(aclient, aserver):
     await aget_state_boundaries(aclient)
     await aget_state_boundaries(aclient, state='RI')
-    assert aserver.requests == {boundaries._boundaries_url('20m', 2021): 1}
+    assert aserver.requests == {boundaries._boundaries_url('20m', DEFAULT): 1}
 
 
 def test_missing_vintage_raises(client):

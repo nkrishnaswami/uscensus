@@ -209,12 +209,12 @@ async def test_weight_and_required_avariables(
 ):
     _add_special_variables(variables)
     ds = (await wrappers.Catalog.aget_catalog(httpx_client_single_async)).dataset[0]
-    assert await ds.weight_avariables is None
-    assert list(await ds.required_avariables) == ['PERIOD']
+    assert await ds.aweight_variables is None
+    assert list(await ds.arequired_variables) == ['PERIOD']
     catalog['dataset'][0]['c_isMicrodata'] = True
     microdata = (await wrappers.Catalog.aget_catalog(
         httpx_client_single_async)).dataset[0]
-    assert list(await microdata.weight_avariables) == ['PWGTP']
+    assert list(await microdata.aweight_variables) == ['PWGTP']
 
 
 def test_api_url_and_repr(catalog, httpx_client_single_sync):

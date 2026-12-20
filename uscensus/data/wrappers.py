@@ -66,7 +66,7 @@ class _LinkedDocuments(_ModelDelegate):
                 f'"a{name}" (or "aload()" on a Dataset).')
         url = link.replace('http:', 'https:')
         _logger.debug('Fetching %s: %s', name, url)
-        return fetch(url, self.client).content
+        return fetch(self.client, url).content
 
     async def _fetch_async(self, name: str, link: str | None) -> bytes | None:
         if not link:
@@ -89,8 +89,8 @@ async def _fetch_bytes(url: str, client: httpx.AsyncClient | httpx.Client) -> by
     actually suspends (and so blocks the event loop while fetching).
     """
     if isinstance(client, httpx.AsyncClient):
-        return (await afetch(url, client)).content
-    return fetch(url, cast(httpx.Client, client)).content
+        return (await afetch(client, url)).content
+    return fetch(cast(httpx.Client, client), url).content
 
 
 # `required` values meaning the server supplies a default if omitted.
@@ -425,13 +425,13 @@ class Dataset(_LinkedDocuments):
         return _filter_variables(self.variables, _is_required)
 
     @async_cached_property
-    async def weight_avariables(self) -> dict[str, model.Variable] | None:
+    async def aweight_variables(self) -> dict[str, model.Variable] | None:
         if not self._model.c_isMicrodata:
             return None
         return _filter_variables(await self.avariables, lambda v: bool(v.isWeight))
 
     @async_cached_property
-    async def required_avariables(self) -> dict[str, model.Variable]:
+    async def arequired_variables(self) -> dict[str, model.Variable]:
         return _filter_variables(await self.avariables, _is_required)
 
 
@@ -480,7 +480,7 @@ class Catalog(_ModelDelegate):
         """
         url = cls._catalog_url(catalog_subpath)
         _logger.debug('Fetching catalog: %s', url)
-        content = fetch(url, client).content
+        content = fetch(client, url).content
         return cls(model=model.Catalog.model_validate_json(content), client=client)
 
     @classmethod
@@ -495,7 +495,7 @@ class Catalog(_ModelDelegate):
         """
         url = cls._catalog_url(catalog_subpath)
         _logger.debug('Fetching catalog: %s', url)
-        content = (await afetch(url, client)).content
+        content = (await afetch(client, url)).content
         return cls(model=model.Catalog.model_validate_json(content), client=client)
 
     def __init__(self, model: model.Catalog, client: httpx.AsyncClient | httpx.Client) -> None:

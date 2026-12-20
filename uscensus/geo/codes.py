@@ -108,14 +108,14 @@ def _gnis(raw: pd.DataFrame) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 
 @cache
-def _get_table(session: httpx.Client, url: str) -> pd.DataFrame:
-    return _read_table(fetch(url, session).content)
+def _get_table(client: httpx.Client, url: str) -> pd.DataFrame:
+    return _read_table(fetch(client, url).content)
 
 
-async def _aget_table(session: httpx.AsyncClient, url: str) -> pd.DataFrame:
-    key = (session, url)
+async def _aget_table(client: httpx.AsyncClient, url: str) -> pd.DataFrame:
+    key = (client, url)
     if key not in _async_tables:
-        response = await afetch(url, session)
+        response = await afetch(client, url)
         _async_tables[key] = _read_table(response.content)
     return _async_tables[key]
 
@@ -166,7 +166,7 @@ def _filter_class(df: pd.DataFrame,
 # ---------------------------------------------------------------------------
 
 def get_county_subdivision_codes(
-        session: httpx.Client,
+        client: httpx.Client,
         *,
         state: str | None = None,
         county: str | None = None,
@@ -175,7 +175,7 @@ def get_county_subdivision_codes(
     reference file.
 
     Args:
-        session: The client to download with.
+        client: The client to download with.
         state: Only this state's (FIPS code or postal abbreviation).
         county: Only this county's (FIPS code or name), in `state`.
 
@@ -189,24 +189,24 @@ def get_county_subdivision_codes(
     Raises:
         ValueError: For an invalid state, or `county` without `state`.
     """
-    raw = _get_table(session, f'{REFERENCE_URL}national_cousub2020.txt')
+    raw = _get_table(client, f'{REFERENCE_URL}national_cousub2020.txt')
     return _filter(_cousubs(raw), state, county)
 
 
 async def aget_county_subdivision_codes(
-        session: httpx.AsyncClient,
+        client: httpx.AsyncClient,
         *,
         state: str | None = None,
         county: str | None = None,
 ) -> pd.DataFrame:
     """See `get_county_subdivision_codes`."""
-    raw = await _aget_table(session,
+    raw = await _aget_table(client,
                             f'{REFERENCE_URL}national_cousub2020.txt')
     return _filter(_cousubs(raw), state, county)
 
 
 def get_place_codes(
-        session: httpx.Client,
+        client: httpx.Client,
         *,
         state: str | None = None,
         county: str | None = None,
@@ -219,7 +219,7 @@ def get_place_codes(
     row per place.
 
     Args:
-        session: The client to download with.
+        client: The client to download with.
         state: Only this state's (FIPS code or postal abbreviation).
         county: Only places (partly) in this county (FIPS code or
             name), in `state`.
@@ -233,25 +233,25 @@ def get_place_codes(
     Raises:
         ValueError: For an invalid state, or `county` without `state`.
     """
-    raw = _get_table(session,
+    raw = _get_table(client,
                      f'{REFERENCE_URL}national_place_by_county2020.txt')
     return _filter(_places(raw), state, county)
 
 
 async def aget_place_codes(
-        session: httpx.AsyncClient,
+        client: httpx.AsyncClient,
         *,
         state: str | None = None,
         county: str | None = None,
 ) -> pd.DataFrame:
     """See `get_place_codes`."""
     raw = await _aget_table(
-        session, f'{REFERENCE_URL}national_place_by_county2020.txt')
+        client, f'{REFERENCE_URL}national_place_by_county2020.txt')
     return _filter(_places(raw), state, county)
 
 
 def get_gnis_codes(
-        session: httpx.Client,
+        client: httpx.Client,
         *,
         state: str | None = None,
         county: str | None = None,
@@ -270,7 +270,7 @@ def get_gnis_codes(
     With `state`, only that state's file is downloaded.
 
     Args:
-        session: The client to download with.
+        client: The client to download with.
         state: Only this state's (FIPS code or postal abbreviation).
         county: Only this county's (FIPS code or name), in `state`.
         feature_class: Only this class: `'Civil'`, `'Census'`,
@@ -286,17 +286,17 @@ def get_gnis_codes(
     Raises:
         ValueError: For an invalid state, or `county` without `state`.
     """
-    raw = _get_table(session, _gnis_url(state))
+    raw = _get_table(client, _gnis_url(state))
     return _filter_class(_filter(_gnis(raw), state, county), feature_class)
 
 
 async def aget_gnis_codes(
-        session: httpx.AsyncClient,
+        client: httpx.AsyncClient,
         *,
         state: str | None = None,
         county: str | None = None,
         feature_class: str | None = None,
 ) -> pd.DataFrame:
     """See `get_gnis_codes`."""
-    raw = await _aget_table(session, _gnis_url(state))
+    raw = await _aget_table(client, _gnis_url(state))
     return _filter_class(_filter(_gnis(raw), state, county), feature_class)

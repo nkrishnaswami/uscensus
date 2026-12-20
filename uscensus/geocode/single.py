@@ -158,7 +158,7 @@ def _address_result(response: httpx.Response) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 
 def geocode_point(
-        session: httpx.Client,
+        client: httpx.Client,
         lon: float,
         lat: float,
         *,
@@ -169,7 +169,7 @@ def geocode_point(
     """Return the Census geographies containing one point.
 
     Args:
-        session: The client to request with.
+        client: The client to request with.
         lon: The point's longitude, in degrees (NAD83, which is within a
             meter or so of the WGS84 of GPS).
         lat: Its latitude.
@@ -204,11 +204,11 @@ def geocode_point(
         ```
     """
     url, params = _point_request(lon, lat, benchmark, vintage, layers)
-    return _point_result(fetch(url, session, params=params))
+    return _point_result(fetch(client, url, params=params))
 
 
 async def ageocode_point(
-        session: httpx.AsyncClient,
+        client: httpx.AsyncClient,
         lon: float,
         lat: float,
         *,
@@ -218,11 +218,11 @@ async def ageocode_point(
 ) -> pd.DataFrame:
     """See `geocode_point`."""
     url, params = _point_request(lon, lat, benchmark, vintage, layers)
-    return _point_result(await afetch(url, session, params=params))
+    return _point_result(await afetch(client, url, params=params))
 
 
 def geocode_address(
-        session: httpx.Client,
+        client: httpx.Client,
         address: str | None = None,
         *,
         street: str | None = None,
@@ -239,7 +239,7 @@ def geocode_address(
     with `city` and `state`, or with `zip_code`.
 
     Args:
-        session: The client to request with.
+        client: The client to request with.
         address: The whole address, e.g. "101 Independence Ave SE,
             Washington, DC 20540".
         street: The street address, e.g. "101 Independence Ave SE".
@@ -275,11 +275,11 @@ def geocode_address(
     """
     url, params = _address_request(address, street, city, state, zip_code,
                                    benchmark, vintage, layers)
-    return _address_result(fetch(url, session, params=params))
+    return _address_result(fetch(client, url, params=params))
 
 
 async def ageocode_address(
-        session: httpx.AsyncClient,
+        client: httpx.AsyncClient,
         address: str | None = None,
         *,
         street: str | None = None,
@@ -293,4 +293,4 @@ async def ageocode_address(
     """See `geocode_address`."""
     url, params = _address_request(address, street, city, state, zip_code,
                                    benchmark, vintage, layers)
-    return _address_result(await afetch(url, session, params=params))
+    return _address_result(await afetch(client, url, params=params))

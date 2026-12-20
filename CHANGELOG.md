@@ -6,6 +6,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- `uscensus.util` exports the sync datastores (`SyncSqlAlchemyDataStore`,
+  `SyncNopDataStore`) as well as the async ones.
 - Every error the package raises about a Census service is a
   `CensusError` (from `uscensus.util`), so one `except CensusError`
   catches them all:
@@ -21,6 +23,36 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The httpx error, where there was one, is the `__cause__`.
 
 ### Changed
+- API names and signatures are made uniform before 1.0:
+
+  | Before | Now |
+  |---|---|
+  | `make_client(cache=..., sync=True)` | `make_client(cache=...)`: the client is sync or async to match the datastore; `cache` is optional (no caching), and `sync` is only needed without one (sync by default) |
+  | `make_client(heuristic=ExpiresAfterHeuristic(days=30))` | `make_client(cache_days=30)` |
+  | `fetch(url, session)`, `afetch(url, session)` | `fetch(client, url)`, `afetch(client, url)` |
+  | `session=` (boundaries, codes, ZCTA, crosswalk, `harmonize`, single geocoding) | `client=`, as in the rest of the package |
+  | `CensusBulkGeocoder.async_geocode_rows`, `async_geocode_cols`, `async_geocode_df` | `ageocode_rows`, `ageocode_cols`, `ageocode_df` |
+  | `geocode_cols(..., zip5)` | `geocode_cols(..., zip_code)` |
+  | `Persister.persistTemp`, `persistFinal` | `save_chunk`, `finish` |
+  | `FilePersister(tempOut, finalOut)` | `FilePersister(chunk_template, path)` |
+  | `Dataset.weight_avariables`, `required_avariables` | `aweight_variables`, `arequired_variables` |
+
+- The bulk geocoder's result columns are renamed to match the single
+  geocoder's.  To get the old names back:
+
+  ```python
+  results.rename(columns={
+      'KEY': 'Key', 'INPUT_ADDRESS': 'In.Address', 'MATCH_STATUS': 'Match',
+      'MATCH_TYPE': 'Exact', 'MATCHED_ADDRESS': 'Geo.Address',
+      'LON_LAT': 'Geo.Lon.Lat', 'TIGER_LINE_ID': 'Geo.TIGER.LineID',
+      'SIDE': 'Geo.TIGER.Side', 'STATE': 'Geo.FIPS.State',
+      'COUNTY': 'Geo.FIPS.County', 'TRACT': 'Geo.Tract', 'BLOCK': 'Geo.Block',
+  })
+  ```
+
+- State and county boundaries and codes default to the newest boundary
+  files (2025, `uscensus.geo.boundaries.DEFAULT_VINTAGE`) rather than
+  2021.  Pass `vintage=` to keep another.
 - Requests no longer raise httpx's errors: catch `CensusHTTPError`
   instead of `httpx.HTTPStatusError`, and `CensusConnectionError`
   instead of `httpx.TransportError` or `httpx.HTTPError` (including

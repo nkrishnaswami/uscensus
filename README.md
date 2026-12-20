@@ -83,11 +83,10 @@ directly and returns GeoDataFrames:
 ```python
 from uscensus.data import Catalog, QueryBuilder
 from uscensus.geo import geoid, get_boundaries, query_features
-from uscensus.util import make_client
-from uscensus.util.datastores import SyncSqlAlchemyDataStore
+from uscensus.util import SyncSqlAlchemyDataStore, make_client
 
 client = make_client(cache=SyncSqlAlchemyDataStore('sqlite:///census-cache.db'),
-                     key=api_key, sync=True)
+                     key=api_key)
 
 # Median gross rent for each tract in Manhattan (New York County)
 catalog = Catalog.get_catalog(client, catalog_subpath='2023/acs/acs5')

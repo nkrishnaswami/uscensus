@@ -138,7 +138,7 @@ def _run(requests: _Requests, client: httpx.Client) -> Any:
         url, params = next(requests)
         while True:
             url, params = requests.send(
-                _parse(fetch(url, client, params=params)))
+                _parse(fetch(client, url, params=params)))
     except StopIteration as stop:
         return stop.value
 
@@ -148,7 +148,7 @@ async def _arun(requests: _Requests, client: httpx.AsyncClient) -> Any:
         url, params = next(requests)
         while True:
             url, params = requests.send(
-                _parse(await afetch(url, client, params=params)))
+                _parse(await afetch(client, url, params=params)))
     except StopIteration as stop:
         return stop.value
 
