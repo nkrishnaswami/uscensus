@@ -8,12 +8,13 @@ return a pandas DataFrame.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Self, cast
 
 import pandas as pd
 
@@ -551,6 +552,18 @@ class QueryBuilderBase(ABC):
         return df
 
 
+class _Within:
+    """The arguments of `QueryBuilder.set_geo_within`."""
+
+    def __init__(self, level: str, within: str, geoids: tuple[str, ...],
+                 threshold: float, vintage: int | str) -> None:
+        self.level = level
+        self.within = within
+        self.geoids = geoids
+        self.threshold = threshold
+        self.vintage = vintage
+
+
 class QueryBuilder(QueryBuilderBase):
     """A Census Data API query for fields (variables) or a group
     (table), for some geographies.
@@ -593,6 +606,7 @@ class QueryBuilder(QueryBuilderBase):
         self.group: str | None = None
         self.descriptive = False
         self.special_values_as_na = special_values_as_na
+        self.within: _Within | None = None
 
     def set_fields(self, *fields: str, annotations: bool = False) -> Self:
         """Set the data fields (variables) to request from the API.
@@ -659,6 +673,129 @@ class QueryBuilder(QueryBuilderBase):
         """
         self.descriptive = descriptive
         return self
+
+    def set_geo_within(self,
+                       level: str,
+                       within: str,
+                       *geoids: str,
+                       threshold: float = 0.5,
+                       vintage: int | str | None = None,
+                       ) -> Self:
+        """Get data for the geographies of a level inside others, by
+        area, e.g. the tracts in a city, which don't nest in it.
+
+        Instead of `set_geo_for` and `add_geo_in`: when the query is
+        run, `uscensus.geo.contained_within` finds the geographies from
+        TIGERweb boundaries, and the data is queried for them.  The
+        result has its usual columns plus `WITHIN` (the containing
+        geography's GEOID) and `SHARE` (the share of the geography's
+        area inside it); a geography inside more than one containing
+        geography (with a low threshold) has a row for each.
+
+        Args:
+            level: The geographies to get data for, e.g. `'tract'`.
+            within: The level of the containing geographies, e.g.
+                `'place'`.
+            *geoids: The containing geographies' GEOIDs, e.g.
+                `'4459000'` (Providence, RI).
+            threshold: As for `uscensus.geo.contained_within`.
+            vintage: Whose boundaries (as for `uscensus.geo.list_layers`);
+                by default the dataset's vintage.
+
+        Returns:
+            The builder, for chaining.
+
+        Raises:
+            ValueError: The dataset doesn't offer `level`, or the
+                arguments are invalid for `contained_within`.
+
+        Example:
+            ```python
+            tracts = (QueryBuilder(acs)
+                      .set_fields('B01003_001E')
+                      .set_geo_within('tract', 'place', '4459000')
+                      .query())
+            ```
+        """
+        # Imported here: uscensus.data doesn't otherwise need geopandas.
+        from uscensus.geo.containment import _Request
+
+        if level not in self.dataset.geography.levels:
+            raise ValueError(f'Invalid geography "{level}" for this dataset')
+        if vintage is None:
+            vintage = self.dataset.c_vintage
+            if vintage is None:
+                raise ValueError('The dataset has no vintage; pass vintage')
+        # Check the arguments now rather than when the query is run.
+        _Request(level, within, geoids, threshold)
+        self.within = _Within(level, within, geoids, threshold, vintage)
+        return self
+
+    def _within_builders(self, inside: pd.DataFrame) -> list[QueryBuilder]:
+        """A copy of the builder for each request `set_geo_within`'s
+        geographies need.
+        """
+        from uscensus.geo.containment import _data_requests
+
+        if self.geo_for_level or self.geo_in or 'ucgid' in self.predicates:
+            raise ValueError('set_geo_within replaces set_geo_for, '
+                             'add_geo_in and set_ucgid; use one or the other')
+        assert self.within is not None
+        builders = []
+        for geo_in, codes in _data_requests(inside, self.within.level):
+            builder = copy.copy(self)
+            builder.within = None
+            builder.geo_in = {}
+            builder.set_geo_for(self.within.level, *codes)
+            for name, code in geo_in.items():
+                builder.add_geo_in(name, code)
+            builders.append(builder)
+        return builders
+
+    def _within_result(self, inside: pd.DataFrame,
+                       frames: list[pd.DataFrame]) -> pd.DataFrame:
+        from uscensus.geo.containment import GEOID_PARTS, _join_data
+
+        assert self.within is not None
+        if frames:
+            data = pd.concat(frames, ignore_index=True)
+            data.attrs = dict(frames[0].attrs)
+        else:
+            # Nothing inside: an empty result with the usual columns.
+            builder = copy.copy(self)
+            builder.within = None
+            parts = [name for name, _ in GEOID_PARTS[self.within.level]]
+            builder.geo_in = {name: [] for name in parts[:-1]}
+            builder.geo_for_level = self.within.level
+            data = builder._with_geography(builder._empty_dataframe(
+                {'get': ','.join(self.fields)}))
+        return _join_data(data, inside, self.within.level)
+
+    def query(self) -> pd.DataFrame:
+        if self.within is None:
+            return super().query()
+        from uscensus.geo.containment import contained_within
+
+        inside = contained_within(
+            cast('httpx.Client', self.dataset.client), self.within.level, self.within.within,
+            *self.within.geoids, vintage=self.within.vintage,
+            threshold=self.within.threshold)
+        return self._within_result(
+            inside, [b.query() for b in self._within_builders(inside)])
+
+    async def aquery(self) -> pd.DataFrame:
+        """See `query`."""
+        if self.within is None:
+            return await super().aquery()
+        from uscensus.geo.containment import acontained_within
+
+        inside = await acontained_within(
+            cast('httpx.AsyncClient', self.dataset.client), self.within.level, self.within.within,
+            *self.within.geoids, vintage=self.within.vintage,
+            threshold=self.within.threshold)
+        frames = await asyncio.gather(
+            *(b.aquery() for b in self._within_builders(inside)))
+        return self._within_result(inside, list(frames))
 
     async def _aprepare(self) -> None:
         if self.group:

@@ -1,0 +1,296 @@
+"""Tests for uscensus.geo.containment against a fake TIGERweb server."""
+import re
+from urllib.parse import parse_qs
+
+import httpx
+import pandas as pd
+import pytest
+from shapely.geometry import box, shape
+
+from uscensus.geo import acontained_within, contained_within
+from uscensus.geo.containment import MAX_CODES, _data_requests, _join_data
+from uscensus.util.webcache import make_client
+
+ROOT = '/arcgis/rest/services'
+ACS2023 = f'{ROOT}/TIGERweb/tigerWMS_ACS2023/MapServer'
+
+# A strip of Rhode Island, one degree of longitude to a unit.
+X0, Y0, UNIT = -71.6, 41.7, 0.05
+
+
+def _box(xmin, xmax, ymin=0, ymax=2):
+    return box(X0 + xmin * UNIT, Y0 + ymin * UNIT,
+               X0 + xmax * UNIT, Y0 + ymax * UNIT)
+
+
+def _feature(geoid, name, geometry, state=None):
+    properties = {'GEOID': geoid, 'NAME': name}
+    if state:
+        properties['STATE'] = state
+    return {'type': 'Feature', 'geometry': geometry.__geo_interface__,
+            'properties': properties}
+
+
+# Layer number -> (name, features).
+LAYERS = {
+    28: ('Incorporated Places', [
+        _feature('4400100', 'Town city', _box(0, 4), '44')]),
+    30: ('Census Designated Places', [
+        _feature('4400200', 'Village CDP', _box(0, 2), '44')]),
+    8: ('Census Tracts', [
+        # Wholly inside the city.
+        _feature('44007000100', 'Census Tract 1', _box(0, 2), '44'),
+        # Two thirds inside.
+        _feature('44007000200', 'Census Tract 2', _box(3, 4.5), '44'),
+        # An eighth inside.
+        _feature('44009000300', 'Census Tract 3', _box(3.5, 7.5), '44'),
+        # Touching only.
+        _feature('44007000400', 'Census Tract 4', _box(4, 6), '44'),
+        # Overlapping, but in another state's layer rows.
+        _feature('36001000100', 'Census Tract 1', _box(1, 2, 0, 1), '36'),
+    ]),
+    2: ('2020 Census ZIP Code Tabulation Areas', [
+        _feature('02901', 'ZCTA5 02901', _box(-1, 1)),
+        _feature('02902', 'ZCTA5 02902', _box(1, 9))]),
+}
+
+
+class FakeTigerWeb:
+    """Serves the layers above, filtering queries by GEOID, state and
+    bounding box.
+    """
+
+    def __init__(self):
+        self.queries = []
+
+    def layer_meta(self, number):
+        name, features = LAYERS[number]
+        fields = ['GEOID', 'NAME'] + (
+            ['STATE'] if 'STATE' in features[0]['properties'] else [])
+        return {'name': name, 'maxRecordCount': 1000,
+                'objectIdField': 'OBJECTID',
+                'fields': [{'name': f, 'type': 'esriFieldTypeString'}
+                           for f in fields]}
+
+    def query(self, number, params):
+        self.queries.append((number, params))
+        features = LAYERS[number][1]
+        where = params['where']
+        if m := re.search(r'GEOID IN \(([^)]*)\)', where):
+            wanted = set(re.findall(r"'([^']*)'", m.group(1)))
+            features = [f for f in features
+                        if f['properties']['GEOID'] in wanted]
+        if m := re.search(r"STATE='(\d\d)'", where):
+            features = [f for f in features
+                        if f['properties'].get('STATE') == m.group(1)]
+        if 'geometry' in params:
+            search = box(*(float(v) for v in params['geometry'].split(',')))
+            features = [f for f in features
+                        if shape(f['geometry']).intersects(search)]
+        return {'type': 'FeatureCollection', 'features': features}
+
+    def __call__(self, request):
+        path = request.url.path
+        params = {k: v[0]
+                  for k, v in parse_qs(request.url.query.decode()).items()}
+        if path == f'{ROOT}/TIGERweb':
+            doc = {'services': [
+                {'name': 'TIGERweb/tigerWMS_ACS2023', 'type': 'MapServer'}]}
+        elif path == ROOT:
+            doc = {'folders': ['TIGERweb'], 'services': []}
+        elif path == ACS2023:
+            doc = {'layers': [{'id': n, 'name': name}
+                              for n, (name, _) in LAYERS.items()]}
+        elif m := re.fullmatch(rf'{ACS2023}/(\d+)(/query)?', path):
+            number = int(m.group(1))
+            doc = (self.query(number, params) if m.group(2)
+                   else self.layer_meta(number))
+        else:
+            return httpx.Response(404, text='not found')
+        return httpx.Response(200, json=doc)
+
+
+class SyncTransport(httpx.BaseTransport):
+    def __init__(self, handler):
+        self.handler = handler
+
+    def handle_request(self, request):
+        return self.handler(request)
+
+
+class AsyncTransport(httpx.AsyncBaseTransport):
+    def __init__(self, handler):
+        self.handler = handler
+
+    async def handle_async_request(self, request):
+        return self.handler(request)
+
+
+@pytest.fixture
+def server():
+    return FakeTigerWeb()
+
+
+@pytest.fixture
+def client(server):
+    return make_client(transport=SyncTransport(server))
+
+
+@pytest.fixture
+def aclient(server):
+    return make_client(sync=False, transport=AsyncTransport(server))
+
+
+# ---------------------------------------------------------------------------
+# contained_within
+# ---------------------------------------------------------------------------
+
+def test_contained_within_shares_and_threshold(client):
+    inside = contained_within(client, 'tract', 'place', '4400100',
+                              vintage=2023)
+    assert list(inside.columns) == ['GEOID', 'NAME', 'WITHIN', 'SHARE']
+    assert inside['GEOID'].tolist() == ['44007000100', '44007000200']
+    assert (inside['WITHIN'] == '4400100').all()
+    assert inside['SHARE'].tolist() == pytest.approx([1, 2 / 3], abs=0.01)
+
+
+def test_contained_within_threshold_zero_keeps_overlaps_only(client):
+    inside = contained_within(client, 'tract', 'place', '4400100',
+                              vintage=2023, threshold=0)
+    # Not the tract that only touches, nor the other state's.
+    assert inside['GEOID'].tolist() == [
+        '44007000100', '44007000200', '44009000300']
+    assert inside['SHARE'].iloc[2] == pytest.approx(1 / 8, abs=0.01)
+
+
+def test_contained_within_wholly(client):
+    inside = contained_within(client, 'tract', 'place', '4400100',
+                              vintage=2023, threshold=0.99)
+    assert inside['GEOID'].tolist() == ['44007000100']
+    # Not exactly 1: these boxes' edges don't share vertices, so they
+    # bend apart when projected (TIGER boundaries share vertices).
+    assert inside['SHARE'].iloc[0] == pytest.approx(1, abs=0.001)
+
+
+def test_contained_within_limits_to_the_state(client, server):
+    contained_within(client, 'tract', 'place', '4400100', vintage=2023)
+    tract_queries = [p for n, p in server.queries if n == 8]
+    assert tract_queries and all("STATE='44'" in p['where']
+                                 for p in tract_queries)
+
+
+def test_contained_within_several_parents_and_layers(client):
+    # Places span two layers: an incorporated place and a CDP.
+    inside = contained_within(client, 'tract', 'place', '4400200',
+                              '4400100', vintage=2023)
+    assert inside[['WITHIN', 'GEOID']].values.tolist() == [
+        ['4400100', '44007000100'], ['4400100', '44007000200'],
+        ['4400200', '44007000100']]
+
+
+def test_contained_within_children_not_in_states(client, server):
+    inside = contained_within(client, 'zip code tabulation area', 'place',
+                              '4400100', vintage=2023, threshold=0)
+    assert inside['GEOID'].tolist() == ['02901', '02902']
+    assert inside['SHARE'].tolist() == pytest.approx([0.5, 3 / 8], abs=0.01)
+    zcta_queries = [p for n, p in server.queries if n == 2]
+    assert all('STATE' not in p['where'] for p in zcta_queries)
+
+
+def test_contained_within_nothing_inside(client):
+    inside = contained_within(client, 'zip code tabulation area', 'place',
+                              '4400200', vintage=2023, threshold=1)
+    assert inside.empty
+    assert list(inside.columns) == ['GEOID', 'NAME', 'WITHIN', 'SHARE']
+
+
+def test_contained_within_unknown_geoid(client):
+    with pytest.raises(ValueError, match=r"No place with GEOID \['4499999'\]"):
+        contained_within(client, 'tract', 'place', '4400100', '4499999',
+                         vintage=2023)
+
+
+@pytest.mark.parametrize('args, kwargs, message', [
+    (('census block', 'place', '4400100'), {}, 'Unsupported geography'),
+    (('tract', 'city', '4400100'), {}, 'Unsupported geography'),
+    (('tract', 'place'), {}, 'No place GEOIDs'),
+    (('tract', 'place', "44' OR '1'='1"), {}, 'Invalid GEOID'),
+    (('tract', 'place', '4400100'), {'threshold': 1.5}, 'threshold'),
+])
+def test_contained_within_invalid_arguments(client, args, kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        contained_within(client, *args, vintage=2023, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_acontained_within_matches_sync(client, aclient):
+    expected = contained_within(client, 'tract', 'place', '4400200',
+                                '4400100', vintage=2023, threshold=0)
+    got = await acontained_within(aclient, 'tract', 'place', '4400200',
+                                  '4400100', vintage=2023, threshold=0)
+    pd.testing.assert_frame_equal(got, expected)
+
+
+# ---------------------------------------------------------------------------
+# Census Data API requests and joins
+# ---------------------------------------------------------------------------
+
+def _inside(*geoids):
+    return pd.DataFrame({'GEOID': list(geoids), 'NAME': '',
+                         'WITHIN': '4400100', 'SHARE': 1.0})
+
+
+def test_data_requests_group_by_enclosing_geographies():
+    requests = _data_requests(
+        _inside('44007000100', '44007000200', '44009000300'), 'tract')
+    assert requests == [
+        ({'state': '44', 'county': '007'}, ['000100', '000200']),
+        ({'state': '44', 'county': '009'}, ['000300'])]
+    assert _data_requests(_inside('02901', '02902'),
+                          'zip code tabulation area') == [
+        ({}, ['02901', '02902'])]
+
+
+def test_data_requests_use_a_wildcard_for_many_codes():
+    many = _inside(*(f'44007{i:06d}' for i in range(MAX_CODES + 1)))
+    assert _data_requests(many, 'tract') == [
+        ({'state': '44', 'county': '007'}, ['*'])]
+
+
+def test_data_requests_check_geoids():
+    with pytest.raises(ValueError, match='not a tract GEOID'):
+        _data_requests(_inside('4400100'), 'tract')
+
+
+def test_join_data_filters_and_adds_shares():
+    data = pd.DataFrame({'B01003_001E': [10, 20, 30],
+                         'state': '44', 'county': '007',
+                         'tract': ['000100', '000200', '000900']})
+    data.attrs = {'geography': ['state', 'county', 'tract'],
+                  'level': 'tract'}
+    inside = _inside('44007000100', '44007000200')
+    inside.loc[1, 'SHARE'] = 0.6
+    joined = _join_data(data, inside, 'tract')
+    assert joined.to_dict('list') == {
+        'B01003_001E': [10, 20], 'state': ['44', '44'],
+        'county': ['007', '007'], 'tract': ['000100', '000200'],
+        'WITHIN': ['4400100', '4400100'], 'SHARE': [1.0, 0.6]}
+    assert joined.attrs == data.attrs
+
+
+def test_join_data_needs_the_geography_columns():
+    with pytest.raises(ValueError, match="not in data: \\['tract'\\]"):
+        _join_data(pd.DataFrame({'state': ['44'], 'county': ['007']}),
+                   _inside('44007000100'), 'tract')
+
+
+@pytest.mark.network
+def test_contained_within_live():
+    # Ann Arbor, MI: its tracts don't all follow the city line.
+    client = make_client()
+    inside = contained_within(client, 'tract', 'place', '2603000',
+                              vintage=2023, threshold=0)
+    assert inside['GEOID'].str.startswith('26161').all()
+    assert (inside['SHARE'] < 0.5).any() and (inside['SHARE'] > 0.99).any()
+    most = inside[inside['SHARE'] >= 0.5]
+    assert 25 <= len(most) <= 45

@@ -1105,3 +1105,164 @@ def test_query_records_geography_columns(httpx_client_full_sync, monkeypatch):
     assert df.attrs['level'] == 'state'
     assert df.attrs['dataset'] == '/'.join(ds.c_dataset)
     assert df.attrs['vintage'] == ds.c_vintage
+
+
+# ---------------------------------------------------------------------------
+# set_geo_within
+# ---------------------------------------------------------------------------
+
+class _GeoFilteringTransport(httpx.BaseTransport):
+    """Answers data queries with the sample tracts the query's `for`
+    and `in` clauses select, as the API would.
+    """
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def handle_request(self, request):
+        response = self.inner.handle_request(request)
+        params = request.url.params
+        if 'for' not in params:
+            return response
+        rows = json.loads(response.content)
+        header = rows[0]
+        wanted = dict(clause.split(':') for clause in
+                      params.get('in', '').split(' ') if clause)
+        level, codes = params['for'].split(':')
+        wanted[level] = codes
+        keep = [row for row in rows[1:]
+                if all(codes == '*' or row[header.index(name)]
+                       in codes.split(',')
+                       for name, codes in wanted.items())]
+        return httpx.Response(200, json=[header, *keep])
+
+
+class _AsyncGeoFilteringTransport(httpx.AsyncBaseTransport):
+    def __init__(self, inner):
+        self.sync = _GeoFilteringTransport(inner)
+
+    async def handle_async_request(self, request):
+        return self.sync.handle_request(request)
+
+
+@pytest.fixture
+def geo_filtering_client(httpx_transport_full_sync):
+    from uscensus.util.webcache import make_client
+
+    return make_client(
+        transport=_GeoFilteringTransport(httpx_transport_full_sync))
+
+
+@pytest.fixture
+def ageo_filtering_client(httpx_transport_full_sync):
+    from uscensus.util.webcache import make_client
+
+    return make_client(
+        sync=False,
+        transport=_AsyncGeoFilteringTransport(httpx_transport_full_sync))
+
+
+@pytest.fixture
+def fake_contained_within(monkeypatch):
+    """Stub out uscensus.geo.contained_within, recording its calls."""
+    from uscensus.geo import containment
+
+    calls = []
+    inside = pd.DataFrame({
+        'GEOID': ['36001000100', '36005000200', '36005000100'],
+        'NAME': '', 'WITHIN': '3651000', 'SHARE': [1.0, 0.75, 0.5]})
+
+    def fake(client, level, within, *geoids, vintage, threshold):
+        calls.append((level, within, geoids, vintage, threshold))
+        return inside
+
+    async def afake(client, *args, **kwargs):
+        return fake(client, *args, **kwargs)
+
+    monkeypatch.setattr(containment, 'contained_within', fake)
+    monkeypatch.setattr(containment, 'acontained_within', afake)
+    return calls
+
+
+def test_set_geo_within(geo_filtering_client, fake_contained_within):
+    ds = _planning_dataset(geo_filtering_client)
+    df = (query.QueryBuilder(ds)
+          .set_fields('pct_US_Cit_Nat_ACSMOE_16_20')
+          .set_geo_within('tract', 'place', '3651000', threshold=0.4)
+          .query())
+    assert fake_contained_within == [
+        ('tract', 'place', ('3651000',), 2022, 0.4)]
+    assert df[['county', 'tract', 'SHARE']].values.tolist() == [
+        ['001', '000100', 1.0], ['005', '000100', 0.5],
+        ['005', '000200', 0.75]]
+    assert list(df.columns) == ['pct_US_Cit_Nat_ACSMOE_16_20', 'state',
+                                'county', 'tract', 'WITHIN', 'SHARE']
+    assert df.attrs['geography'] == ['state', 'county', 'tract']
+    assert df.attrs['level'] == 'tract'
+
+
+def test_set_geo_within_requests(httpx_client_full_sync,
+                                 fake_contained_within):
+    from uscensus.geo import containment
+
+    ds = _planning_dataset(httpx_client_full_sync)
+    builder = (query.QueryBuilder(ds)
+               .set_fields('pct_US_Cit_Nat_ACSMOE_16_20')
+               .set_geo_within('tract', 'place', '3651000'))
+    inside = containment.contained_within(None, 'tract', 'place', '3651000',
+                                          vintage=2022, threshold=0.5)
+    params = [b._prepare_fetch_args()[0]['params']
+              for b in builder._within_builders(inside)]
+    assert [(p['for'], p['in']) for p in params] == [
+        ('tract:000100', 'state:36 county:001'),
+        ('tract:000200,000100', 'state:36 county:005')]
+    # The original builder is unchanged.
+    assert builder.geo_for_level == '' and builder.geo_in == {}
+
+
+@pytest.mark.asyncio
+async def test_set_geo_within_async(ageo_filtering_client,
+                                    fake_contained_within):
+    catalog = await wrappers.Catalog.aget_catalog(ageo_filtering_client)
+    ds = filters.filter_datasets(
+        catalog.dataset, vintages=[2022], title='Planning')[1]
+    await ds.aload()
+    df = await (query.QueryBuilder(ds)
+                .set_fields('pct_US_Cit_Nat_ACSMOE_16_20')
+                .set_geo_within('tract', 'place', '3651000')
+                .aquery())
+    assert (df['county'] + df['tract']).tolist() == [
+        '001000100', '005000100', '005000200']
+    assert df.attrs['level'] == 'tract'
+
+
+def test_set_geo_within_nothing_inside(httpx_client_full_sync, monkeypatch):
+    from uscensus.geo import containment
+
+    monkeypatch.setattr(
+        containment, 'contained_within', lambda *args, **kwargs:
+        pd.DataFrame(columns=['GEOID', 'NAME', 'WITHIN', 'SHARE']))
+    ds = _planning_dataset(httpx_client_full_sync)
+    df = (query.QueryBuilder(ds)
+          .set_fields('pct_US_Cit_Nat_ACSMOE_16_20')
+          .set_geo_within('tract', 'place', '3651000')
+          .query())
+    assert df.empty
+    assert list(df.columns) == ['pct_US_Cit_Nat_ACSMOE_16_20', 'state',
+                                'county', 'tract', 'WITHIN', 'SHARE']
+
+
+def test_set_geo_within_invalid(httpx_client_full_sync,
+                                fake_contained_within):
+    ds = _planning_dataset(httpx_client_full_sync)
+    builder = query.QueryBuilder(ds).set_fields('pct_US_Cit_Nat_ACSMOE_16_20')
+    with pytest.raises(ValueError, match='Invalid geography "place"'):
+        builder.set_geo_within('place', 'county', '36061')
+    with pytest.raises(ValueError, match='Unsupported geography'):
+        builder.set_geo_within('tract', 'city', '3651000')
+    with pytest.raises(ValueError, match='threshold'):
+        builder.set_geo_within('tract', 'place', '3651000', threshold=2)
+    builder.set_geo_within('tract', 'place', '3651000').set_geo_for(
+        'tract', '*')
+    with pytest.raises(ValueError, match='replaces set_geo_for'):
+        builder.query()
