@@ -291,10 +291,10 @@ async def test_geocode_retries_failed_chunk(no_sleep):
 async def test_geocode_raises_after_retries(no_sleep):
     service = MockGeocoder(failures=10)
     async with httpx.AsyncClient(transport=httpx.MockTransport(service)) as client:
-        with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
-            with pytest.raises(CensusHTTPError) as exc_info:
-                await CensusBulkGeocoder(pers).ageocode_rows(
-                    ADDRESSES, client=client, retries=2)
+        with (SqlAlchemyPersister('sqlite://', 'geocoded') as pers,
+              pytest.raises(CensusHTTPError) as exc_info):
+            await CensusBulkGeocoder(pers).ageocode_rows(
+                ADDRESSES, client=client, retries=2)
     assert service.failures == 7  # the first try plus two retries
     assert exc_info.value.status_code >= 500
     assert 'after 3 attempts' in str(exc_info.value)
@@ -317,10 +317,10 @@ async def test_geocode_retries_transport_errors(no_sleep, error):
 async def test_geocode_raises_transport_error_after_retries(no_sleep):
     service = MockGeocoder(failures=10, error=httpx.ConnectTimeout)
     async with httpx.AsyncClient(transport=httpx.MockTransport(service)) as client:
-        with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
-            with pytest.raises(CensusConnectionError) as exc_info:
-                await CensusBulkGeocoder(pers).ageocode_rows(
-                    ADDRESSES, client=client, retries=2)
+        with (SqlAlchemyPersister('sqlite://', 'geocoded') as pers,
+              pytest.raises(CensusConnectionError) as exc_info):
+            await CensusBulkGeocoder(pers).ageocode_rows(
+                ADDRESSES, client=client, retries=2)
     assert service.failures == 7
     assert type(exc_info.value.__cause__) is httpx.ConnectTimeout
 

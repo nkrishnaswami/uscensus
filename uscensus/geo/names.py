@@ -121,7 +121,7 @@ class _Name:
         self.base = base
         self.compact = base.replace(' ', '')
 
-    def keys(self) -> set[str]:
+    def normalized_keys(self) -> set[str]:
         return {self.full, self.base}
 
     def compact_keys(self) -> set[str]:
@@ -176,7 +176,7 @@ class _Index:
                 zip(codes[name_column], self.names, self.states)):
             for st in (state, None):
                 self.exact[st, str(raw).casefold().strip()].append(i)
-                for key in name.keys():
+                for key in name.normalized_keys():
                     self.normalized[st, key].append(i)
                 for key in name.compact_keys():
                     self.compact[st, key].append(i)
@@ -205,7 +205,7 @@ class _Index:
         exact = keep(self.exact.get((state, str(name).casefold().strip()), []))
         if exact:
             return _Candidates(exact, 'exact', 1.0)
-        rows = keep(r for key in query.keys()
+        rows = keep(r for key in query.normalized_keys()
                     for r in self.normalized.get((state, key), []))
         if rows:
             return _Candidates(rows, 'normalized', 1.0)

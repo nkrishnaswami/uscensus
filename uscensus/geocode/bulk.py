@@ -22,16 +22,17 @@ import logging
 import os
 import os.path
 from abc import ABC, abstractmethod
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Coroutine, Iterable, Mapping
 from io import BytesIO, StringIO
 from itertools import islice
-from typing import Any, Callable, Concatenate, Coroutine, ParamSpec, TypeVar
+from typing import Any, Concatenate, ParamSpec, TypeVar
 
 import geopandas as gpd
 import httpx
 import pandas as pd
 import shapely
 import sqlalchemy
+
 from uscensus.util.errors import CensusHTTPError, _connection_error
 
 _logger = logging.getLogger(__name__)
@@ -195,8 +196,8 @@ class FilePersister(Persister):
         self.temp = chunk_template
         self.final = path
         self.idx = 0
-        for path in (self.temp, self.final):
-            if directory := os.path.dirname(path):
+        for filename in (self.temp, self.final):
+            if directory := os.path.dirname(filename):
                 os.makedirs(directory, exist_ok=True)
 
     def prepare(self, cols: list[str], dtypes: Mapping[str, type[str]]) -> None:

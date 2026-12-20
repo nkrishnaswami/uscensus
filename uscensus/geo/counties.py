@@ -29,6 +29,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pandas as pd
+
 from uscensus.geo.crosswalk import apply_crosswalk
 
 if TYPE_CHECKING:

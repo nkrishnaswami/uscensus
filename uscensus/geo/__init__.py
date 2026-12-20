@@ -17,30 +17,6 @@
  * `uscensus.geo.zcta`: how ZIP Code Tabulation Areas overlap counties,
    county subdivisions and places, and assigning ZIP codes to them.
 """
-from uscensus.geo.codes import (
-    aget_county_subdivision_codes,
-    aget_gnis_codes,
-    aget_place_codes,
-    get_county_subdivision_codes,
-    get_gnis_codes,
-    get_place_codes,
-)
-from uscensus.geo.names import find_names, match_names, normalize_name
-from uscensus.geo.crosswalk import (
-    aget_crosswalk,
-    apply_crosswalk,
-    get_crosswalk,
-)
-from uscensus.geo.harmonization import (
-    aharmonize,
-    census_geography,
-    harmonize,
-)
-from uscensus.geo.counties import (
-    county_changes,
-    county_crosswalk,
-    recode_counties,
-)
 from uscensus.geo.boundaries import (
     aget_county_boundaries,
     aget_county_codes,
@@ -51,13 +27,30 @@ from uscensus.geo.boundaries import (
     get_state_boundaries,
     get_state_codes,
 )
-from uscensus.geo.zcta import (
-    aassign_zips,
-    aget_zcta_relationships,
-    assign_zips,
-    get_zcta_relationships,
-    normalize_zip,
+from uscensus.geo.codes import (
+    aget_county_subdivision_codes,
+    aget_gnis_codes,
+    aget_place_codes,
+    get_county_subdivision_codes,
+    get_gnis_codes,
+    get_place_codes,
 )
+from uscensus.geo.counties import (
+    county_changes,
+    county_crosswalk,
+    recode_counties,
+)
+from uscensus.geo.crosswalk import (
+    aget_crosswalk,
+    apply_crosswalk,
+    get_crosswalk,
+)
+from uscensus.geo.harmonization import (
+    aharmonize,
+    census_geography,
+    harmonize,
+)
+from uscensus.geo.names import find_names, match_names, normalize_name
 from uscensus.geo.tigerweb import (
     Layer,
     TigerWebError,
@@ -70,6 +63,13 @@ from uscensus.geo.tigerweb import (
     get_boundaries,
     list_layers,
     query_features,
+)
+from uscensus.geo.zcta import (
+    aassign_zips,
+    aget_zcta_relationships,
+    assign_zips,
+    get_zcta_relationships,
+    normalize_zip,
 )
 
 __all__ = [

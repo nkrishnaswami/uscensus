@@ -26,7 +26,7 @@ To install a [GitHub release](https://github.com/nkrishnaswami/uscensus/releases
 (which may be newer than PyPI's), or the latest development version from the
 `main` branch, install from GitHub:
 ```bash
-pip install git+https://github.com/nkrishnaswami/uscensus@v0.5.0   # a release
+pip install git+https://github.com/nkrishnaswami/uscensus@v0.6.0   # a release
 pip install git+https://github.com/nkrishnaswami/uscensus           # main
 ```
 

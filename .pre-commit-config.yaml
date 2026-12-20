@@ -1,11 +1,14 @@
+# Both hooks run the project's locked tools (uv.lock), so they agree with
+# CI and with `uv run ruff check .` / `uv run mypy uscensus`.
 repos:
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.8.3
-    hooks:
-      - id: ruff
-
   - repo: local
     hooks:
+      - id: ruff
+        name: ruff
+        entry: uv run ruff check --force-exclude
+        language: system
+        types_or: [python, pyi, jupyter]
+
       - id: mypy
         name: mypy
         entry: uv run mypy uscensus

@@ -127,11 +127,10 @@ class AsyncSqlAlchemyDataStore(AsyncDataStore):
         _logger.debug(f'adelete: key={key}')
         async with self._serialized():
             await self._finish_async_init()
-            async with self.aengine.connect() as conn:
-                async with conn.begin():
-                    await conn.execute(
-                        sqlalchemy.delete(self.table).where(
-                            self.table.c.key == key))
+            async with self.aengine.connect() as conn, conn.begin():
+                await conn.execute(
+                    sqlalchemy.delete(self.table).where(
+                        self.table.c.key == key))
 
     async def aset(self, key: str, response: Response,
                    vary_header_data: dict,
@@ -139,20 +138,19 @@ class AsyncSqlAlchemyDataStore(AsyncDataStore):
         _logger.debug(f'aset: key={key}')
         async with self._serialized():
             await self._finish_async_init()
-            async with self.aengine.connect() as conn:
-                async with conn.begin():
-                    await conn.execute(
-                        sqlalchemy.delete(self.table).where(
-                            self.table.c.key == key))
-                    await conn.execute(
-                        sqlalchemy.insert(self.table).values({
-                            self.table.c.key: key,
-                            self.table.c.data: zlib.compress(
-                                ResponseSerializer().dumps(
-                                    response,
-                                    vary_header_data,
-                                    response_body)),
-                        }))
+            async with self.aengine.connect() as conn, conn.begin():
+                await conn.execute(
+                    sqlalchemy.delete(self.table).where(
+                        self.table.c.key == key))
+                await conn.execute(
+                    sqlalchemy.insert(self.table).values({
+                        self.table.c.key: key,
+                        self.table.c.data: zlib.compress(
+                            ResponseSerializer().dumps(
+                                response,
+                                vary_header_data,
+                                response_body)),
+                    }))
 
     async def aclose(self):
         """Do nothing: connections are opened and closed per request."""
@@ -211,31 +209,29 @@ class SyncSqlAlchemyDataStore(SyncDataStore):
 
     def delete(self, key: str) -> None:
         _logger.debug(f'adelete: key={key}')
-        with self.engine.connect() as conn:
-            with conn.begin():
-                conn.execute(
-                    sqlalchemy.delete(self.table).where(
-                        self.table.c.key == key))
+        with self.engine.connect() as conn, conn.begin():
+            conn.execute(
+                sqlalchemy.delete(self.table).where(
+                    self.table.c.key == key))
 
     def set(self, key: str, response: Response,
             vary_header_data: dict,
             response_body: bytes) -> None:
         _logger.debug(f'aset: key={key}')
-        with self.engine.connect() as conn:
-            with conn.begin():
-                conn.execute(
-                    sqlalchemy.delete(self.table).where(
-                        self.table.c.key == key))
-                conn.execute(
-                    sqlalchemy.insert(self.table).values(
-                        {
-                            self.table.c.key: key,
-                            self.table.c.data: zlib.compress(
-                                ResponseSerializer().dumps(
-                                    response,
-                                    vary_header_data,
-                                    response_body)),
-                        }))
+        with self.engine.connect() as conn, conn.begin():
+            conn.execute(
+                sqlalchemy.delete(self.table).where(
+                    self.table.c.key == key))
+            conn.execute(
+                sqlalchemy.insert(self.table).values(
+                    {
+                        self.table.c.key: key,
+                        self.table.c.data: zlib.compress(
+                            ResponseSerializer().dumps(
+                                response,
+                                vary_header_data,
+                                response_body)),
+                    }))
 
     def close(self):
         """Do nothing: connections are opened and closed per request."""

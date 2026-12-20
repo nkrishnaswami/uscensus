@@ -25,6 +25,7 @@ from functools import cache
 
 import httpx
 import pandas as pd
+
 from uscensus.geo.names import normalize_name
 from uscensus.geo.tigerweb import _STATE_FIPS, _state_code
 from uscensus.util.webcache import afetch, fetch

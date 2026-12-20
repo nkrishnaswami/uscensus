@@ -7,6 +7,8 @@ import pytest
 from uscensus.data import model, wrappers
 from uscensus.util.errors import CensusError
 
+_logger = logging.getLogger(__name__)
+
 
 def test_catalog(catalog, groups, one_group, variables, httpx_client_single_sync):
     cat = wrappers.Catalog.get_catalog(httpx_client_single_sync)
@@ -22,7 +24,7 @@ def test_catalog(catalog, groups, one_group, variables, httpx_client_single_sync
         assert key1 == key2
         assert var.label == rawvar['label']
     assert len(ds.groups) == len(groups['groups'])
-    logging.info(ds.groups)
+    _logger.info(ds.groups)
     raw_group = groups['groups'][0]
     group = ds.groups[raw_group['name']]
     assert group.name == raw_group['name']
@@ -47,7 +49,7 @@ async def test_catalog_async(catalog, groups, one_group, variables, httpx_client
         assert var.label == rawvar['label']
     wrapped_groups = await ds.agroups
     assert len(wrapped_groups) == len(groups['groups'])
-    logging.info(wrapped_groups)
+    _logger.info(wrapped_groups)
     raw_group = groups['groups'][0]
     group = wrapped_groups[raw_group['name']]
     assert group.name == raw_group['name']
