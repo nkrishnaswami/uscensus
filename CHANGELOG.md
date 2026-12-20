@@ -3,6 +3,16 @@
 All notable changes to this project are documented here. The format is based
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Removed
+- The top-level `uscensus` module no longer re-exports `CensusError`,
+  `CensusBulkGeocoder`, `get_state_codes`, `get_county_codes`,
+  `get_state_boundaries` and `get_county_boundaries`.  Import them from
+  their modules: `from uscensus.util import CensusError`,
+  `from uscensus.geocode import CensusBulkGeocoder`, and
+  `from uscensus.geo import get_state_codes` (and the rest).
+
 ## [0.5.0] - 2026-12-20
 
 ### Added
