@@ -73,7 +73,6 @@ uv build
 - **`harmonization.py`:** `harmonize` (named so the module isn't shadowed by the function `uscensus.geo` exports) chains steps worked out from results' `attrs`: Connecticut regions back, county codes back to the source census's (merges checked against the census crosswalk's GEOIDs), the census crosswalk, county codes forward, Connecticut regions forward.
   - `census_geography` encodes which census's tracts and ZCTAs a vintage uses (ACS: tracts 2010 for 2010–2019, 2020 from 2020; ZCTAs 2010 through 2020, 2020 from 2021), checked against the live API. Places and ZCTAs are never recoded by county prefix.
 - **`zcta.py`:** ZCTA relationships (2020 `rel2020/zcta520/` files) with land shares, and `assign_zips` (largest land share; for places, the part outside every place, with no `GEOID`, is never chosen).
-- **`uscensus/tiger/`:** a deprecated alias of `uscensus.geo` for 0.4.0 code: it re-exports `uscensus.geo`, registers the old module names (`uscensus.tiger.states` → `boundaries`) in `sys.modules`, and warns. Don't add to it.
 
 **Single geocoding (`uscensus/geocode/single.py`):**
 - `geocode_point` and `geocode_address` (plus their async twins) use the single-request `geographies/coordinates`, `onelineaddress` and `address` services, returning one row per geography layer.
