@@ -52,7 +52,7 @@ uv build
 
 **Census Data API (`uscensus/data/`):**
 - **`model.py`:** pydantic v2 models of the API's JSON documents (`USCensusBaseModel`).
-- **`wrappers.py`:** wraps the models (`_ModelDelegate`) and fetches linked documents lazily. `Catalog` → `Dataset` → variables, groups, geography, tags, examples. Each linked document is a pair: a `cached_property` (e.g. `variables`) and an `async_cached_property` (`avariables`).
+- **`wrappers.py`:** wraps the models (`_ModelDelegate`) and fetches linked documents lazily. `Catalog` → `Dataset` → variables, groups, geography, tags, examples. Each linked document is a pair: a `cached_property` (e.g. `variables`) and an `_async_cached_property` (`avariables`), the package's own descriptor.
   - With an `AsyncClient`, call `await dataset.aload()` first. That fills the sync caches, so the sync-only consumers (query builders, filters, search) then work. Without it they raise a `CensusError` saying the document hasn't been loaded.
 - **`query.py`:** builds and checks queries.
   - `QueryBuilder` (aggregate data) and `TabulationQueryBuilder` (microdata tabulation and recodes) check fields, groups and `for`/`in` geographies against the dataset's metadata before fetching. `query()` and `aquery()` share `_prepare_fetch_args`.

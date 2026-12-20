@@ -1,3 +1,4 @@
+import asyncio
 import copy
 import logging
 from importlib.resources import files
@@ -227,3 +228,67 @@ def test_api_url_and_repr(catalog, httpx_client_single_sync):
     catalog['dataset'][0]['distribution'][0]['format'] = 'CSV'
     ds = wrappers.Catalog.get_catalog(httpx_client_single_sync).dataset[0]
     assert ds.api_url == ''
+
+
+# ---- The async cached property behind the a-prefixed properties
+
+
+class _Counter:
+    def __init__(self):
+        self.runs = 0
+
+    @wrappers._async_cached_property
+    async def value(self) -> int:
+        """The value."""
+        self.runs += 1
+        await asyncio.sleep(0)
+        return 42
+
+
+@pytest.mark.asyncio
+async def test_async_cached_property_runs_once():
+    obj = _Counter()
+    assert await obj.value == 42
+    assert await obj.value == 42  # The cached value doesn't hide the property.
+    assert obj.runs == 1
+
+
+@pytest.mark.asyncio
+async def test_async_cached_property_concurrent_awaits_share_one_run():
+    obj = _Counter()
+    assert await asyncio.gather(obj.value, obj.value, obj.value) == [42] * 3
+    assert obj.runs == 1
+
+
+@pytest.mark.asyncio
+async def test_async_cached_property_per_instance():
+    first, second = _Counter(), _Counter()
+    await first.value
+    await second.value
+    assert (first.runs, second.runs) == (1, 1)
+
+
+def test_async_cached_property_on_class():
+    prop = _Counter.value
+    assert isinstance(prop, wrappers._AsyncCachedProperty)
+    assert prop.__doc__ == 'The value.'
+    assert wrappers.Dataset.avariables.__doc__
+
+
+@pytest.mark.asyncio
+async def test_async_cached_property_runs_in_separate_event_loops():
+    # A value computed under one event loop is reused under another.
+    obj = _Counter()
+    await obj.value
+
+    def other_loop():
+        return asyncio.run(obj.value)
+
+    assert await asyncio.to_thread(other_loop) == 42
+    assert obj.runs == 1
+
+
+def test_async_cached_property_read_only():
+    obj = _Counter()
+    with pytest.raises(AttributeError, match="'value' is read-only"):
+        obj.value = 1

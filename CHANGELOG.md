@@ -35,6 +35,10 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `SyncNopDataStore`, `AsyncNopDataStore`), and the dependencies on
   httpx-caching and aiosqlite (SQLAlchemy no longer needs its `asyncio`
   extra).
+- The dependency on async-property, which looks unmaintained: the
+  `a`-prefixed properties (`await dataset.avariables`, ...) use a small
+  descriptor of the package's own, and type checkers now see the
+  awaited value's type.
 
 ### Security
 - The cache no longer stores the Census Data API key.  httpx-caching
