@@ -15,19 +15,82 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Coroutine, Iterable
 from functools import cached_property
-from typing import Self, TypeVar, cast
+from typing import Any, Generic, Self, TypeVar, cast, overload
 
 import httpx
 import pandas as pd
-from async_property import async_cached_property
 
 from uscensus.data import model, search
 from uscensus.util.errors import CensusError
 from uscensus.util.webcache import afetch, fetch
 
 _logger = logging.getLogger(__name__)
+
+_T = TypeVar('_T')
+
+
+# ---------------------------------------------------------------------------
+# Async cached properties
+# ---------------------------------------------------------------------------
+
+class _AsyncCachedProperty(Generic[_T]):
+    """A property whose value an async method computes once: each
+    access gives an awaitable of the value, which runs the method on the
+    first await and caches the result on the instance.  Concurrent first
+    awaits share one run.
+
+    The values and locks are kept in the instance's `__dict__`, under
+    `_async_values` and `_async_locks` rather than the property's name,
+    which would shadow the property.
+    """
+
+    def __init__(self, func: Callable[[Any], Coroutine[Any, Any, _T]]) -> None:
+        self.func = func
+        self.name = func.__name__
+        # For help() and doc generators.
+        self.__doc__ = func.__doc__
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        self.name = name
+
+    @overload
+    def __get__(self, instance: None, owner: type | None = None) -> Self: ...
+
+    @overload
+    def __get__(self, instance: object,
+                owner: type | None = None) -> Coroutine[Any, Any, _T]: ...
+
+    def __get__(self, instance: object | None,
+                owner: type | None = None) -> Self | Coroutine[Any, Any, _T]:
+        if instance is None:
+            return self
+        return self._value(instance)
+
+    def __set__(self, instance: object, value: object) -> None:
+        # Read-only, like a property without a setter.  Defining it also
+        # makes this a data descriptor, which doc generators show as a
+        # property rather than a method.
+        raise AttributeError(f'property {self.name!r} is read-only')
+
+    async def _value(self, instance: Any) -> _T:
+        values = instance.__dict__.setdefault('_async_values', {})
+        if self.name not in values:
+            locks = instance.__dict__.setdefault('_async_locks', {})
+            async with locks.setdefault(self.name, asyncio.Lock()):
+                if self.name not in values:
+                    values[self.name] = await self.func(instance)
+        return values[self.name]
+
+
+def _async_cached_property(
+        func: Callable[[Any], Coroutine[Any, Any, _T]],
+) -> _AsyncCachedProperty[_T]:
+    """Make an async method an async cached property (see
+    `_AsyncCachedProperty`): `await obj.name` gives its value.
+    """
+    return _AsyncCachedProperty(func)
 
 
 # ---------------------------------------------------------------------------
@@ -174,7 +237,7 @@ class Group(_LinkedDocuments):
         return _parse_variables(
             self._fetch_sync('variables', self._model.variables))
 
-    @async_cached_property
+    @_async_cached_property
     async def avariables(self) -> dict[str, model.Variable]:
         if 'variables' in self.__dict__:
             return self.variables
@@ -232,7 +295,7 @@ class Dataset(_LinkedDocuments):
         return _parse_geography(
             self._fetch_sync('geography', self._model.c_geographyLink))
 
-    @async_cached_property
+    @_async_cached_property
     async def ageography(self) -> Geography:
         """Retrieve and process the geography link, if any."""
         if 'geography' in self.__dict__:
@@ -247,7 +310,7 @@ class Dataset(_LinkedDocuments):
         """Retrieve and process the tags link, if any."""
         return _parse_tags(self._fetch_sync('tags', self._model.c_tagsLink))
 
-    @async_cached_property
+    @_async_cached_property
     async def atags(self) -> list[str]:
         """Retrieve and process the tags link, if any."""
         if 'tags' in self.__dict__:
@@ -263,7 +326,7 @@ class Dataset(_LinkedDocuments):
         return _parse_examples(
             self._fetch_sync('examples', self._model.c_examplesLink))
 
-    @async_cached_property
+    @_async_cached_property
     async def aexamples(self) -> model.Examples:
         """Retrieve the example query parts, if any."""
         if 'examples' in self.__dict__:
@@ -276,7 +339,7 @@ class Dataset(_LinkedDocuments):
         """Retrieve the sorts document's entries, if any."""
         return _parse_sorts(self._fetch_sync('sorts', self._model.c_sorts_url))
 
-    @async_cached_property
+    @_async_cached_property
     async def asorts(self) -> list[dict]:
         """Retrieve the sorts document's entries, if any."""
         if 'sorts' in self.__dict__:
@@ -306,7 +369,7 @@ class Dataset(_LinkedDocuments):
         return self._parse_groups(
             self._fetch_sync('groups', self._model.c_groupsLink))
 
-    @async_cached_property
+    @_async_cached_property
     async def agroups(self) -> dict[str, Group]:
         """Retrieve and process the variable groups link, if any."""
         if 'groups' in self.__dict__:
@@ -322,7 +385,7 @@ class Dataset(_LinkedDocuments):
         return _parse_variables(
             self._fetch_sync('variables', self._model.c_variablesLink))
 
-    @async_cached_property
+    @_async_cached_property
     async def avariables(self) -> dict[str, model.Variable]:
         """Retrieve and process the variables link, if any."""
         if 'variables' in self.__dict__:
@@ -424,13 +487,13 @@ class Dataset(_LinkedDocuments):
     def required_variables(self) -> dict[str, model.Variable]:
         return _filter_variables(self.variables, _is_required)
 
-    @async_cached_property
+    @_async_cached_property
     async def aweight_variables(self) -> dict[str, model.Variable] | None:
         if not self._model.c_isMicrodata:
             return None
         return _filter_variables(await self.avariables, lambda v: bool(v.isWeight))
 
-    @async_cached_property
+    @_async_cached_property
     async def arequired_variables(self) -> dict[str, model.Variable]:
         return _filter_variables(await self.avariables, _is_required)
 
