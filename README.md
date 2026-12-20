@@ -3,8 +3,17 @@
 
 This package fetches metadata for the Census Data API to make it easier to find relevant data sets and variables to query, and returns data as a Pandas dataframe. It also wraps the Census geocoder and the TIGERweb boundary services.
 
-See the example notebook, [Data API example.ipynb](Data%20API%20example.ipynb), for usage,
-and the [API documentation](https://nkrishnaswami.github.io/uscensus/).
+The example notebooks show every part of the package:
+
+* [Data API example.ipynb](Data%20API%20example.ipynb): finding, exploring and querying
+  datasets with `uscensus.data`, mapping the results, and tabulating microdata.
+* [Geography example.ipynb](Geography%20example.ipynb): boundaries from TIGERweb and the
+  cartographic boundary files, code lists, GNIS, and matching names to codes with
+  `uscensus.geo`.
+* [Geocoder example.ipynb](Geocoder%20example.ipynb): batch geocoding with
+  `uscensus.geocode`.
+
+See also the [API documentation](https://nkrishnaswami.github.io/uscensus/).
 
 # Installation
 The package is available on PyPi, so you can install the latest version using `pip`:
@@ -25,7 +34,7 @@ pip install git+https://github.com/nkrishnaswami/uscensus           # main
 You will need an API key to invoke the census APIs.  You can request one here:  
   http://api.census.gov/data/key_signup.html
 
-The example notebook reads an API key from a config file, `~/.census`, using `ConfigParser`.
+The example notebooks read an API key from a config file, `~/.census`, using `ConfigParser`.
 
 # Census APIs
 The official Census API documention is at

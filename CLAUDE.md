@@ -86,5 +86,5 @@ These match the existing code:
 - **Internal helpers:** plain classes (e.g. `_ValueDomain`), not dataclasses. Reuse shared constants (e.g. `query._GEOGRAPHY_VARIABLES`) rather than redefining them.
 - **Sync and async APIs:** every public operation has both forms (`foo`/`afoo`, `query`/`aquery`, `variables`/`avariables`), sharing one implementation.
 - **Changelog:** record user-visible changes in `CHANGELOG.md` under the unreleased version.
-- **Example notebook:** `Data API example.ipynb` is executed against the live API before committing. Make sure no API key ends up in its outputs.
+- **Example notebooks:** `Data API example.ipynb`, `Geography example.ipynb` and `Geocoder example.ipynb` demonstrate every public API; demonstrate new ones there. They're executed against the live services before committing (with matplotlib and mapclassify for the maps). Make sure no API key ends up in their outputs.
 - **Default branch:** `main`.

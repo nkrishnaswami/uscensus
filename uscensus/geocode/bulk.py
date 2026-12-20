@@ -523,7 +523,10 @@ def _to_point(x: Any) -> Any:
     # pandas-stubs' `Series.apply` overloads don't cover custom return
     # types like `shapely.Point`, so this is annotated `Any` rather
     # than the more precise `list[str] | float`/`Point` it actually is.
-    return x and shapely.geometry.Point(float(x[0]), float(x[1]))
+    # An unmatched address has NaN (truthy) or '' rather than a pair.
+    if isinstance(x, list) and len(x) == 2 and all(x):
+        return shapely.geometry.Point(float(x[0]), float(x[1]))
+    return None
 
 
 def parse_lonlat(series: pd.Series) -> pd.Series:
@@ -533,8 +536,8 @@ def parse_lonlat(series: pd.Series) -> pd.Series:
         series: A `Geo.Lon.Lat` column.
 
     Returns:
-        A shapely `Point` for each matched address, and an empty value
-        for each unmatched one.
+        A shapely `Point` for each matched address, and None for each
+        unmatched one.
     """
     return series.str.split(',').apply(_to_point)
 

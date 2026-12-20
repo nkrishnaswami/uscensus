@@ -14,6 +14,7 @@ from uscensus.geocode.bulk import (
     CensusBulkGeocoder,
     FilePersister,
     SqlAlchemyPersister,
+    parse_lonlat,
     to_geodataframe,
 )
 
@@ -370,3 +371,18 @@ def test_FilePersister_paths_without_directory(tmp_path, monkeypatch):
     pers.prepare(['a'], {'a': str})
     pers.persistTemp([{'a': 'x'}])
     assert pers.persistFinal()['a'].tolist() == ['x']
+
+
+def test_parse_lonlat_skips_unmatched_addresses():
+    """Unmatched addresses have NaN or '' for their coordinates."""
+    points = parse_lonlat(pd.Series(['-77.035,38.899', float('nan'), '']))
+    assert (points[0].x, points[0].y) == (-77.035, 38.899)
+    assert points[1] is None and points[2] is None
+
+
+def test_to_geodataframe_with_unmatched_addresses():
+    results = pd.DataFrame({'Key': ['a', 'b'], 'Match': ['Match', 'No_Match'],
+                            'Geo.Lon.Lat': ['-77.035,38.899', float('nan')]})
+    gdf = to_geodataframe(results)
+    assert gdf.geometry[0].x == -77.035
+    assert gdf.geometry.isna()[1]
