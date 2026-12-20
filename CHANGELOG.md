@@ -34,6 +34,10 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   their modules: `from uscensus.util import CensusError`,
   `from uscensus.geocode import CensusBulkGeocoder`, and
   `from uscensus.geo import get_state_codes` (and the rest).
+- The `uscensus.tiger` alias of `uscensus.geo`, deprecated in 0.5.0, and
+  its old module names (`uscensus.tiger.states` and the rest).  Import
+  from `uscensus.geo` instead (`uscensus.geo.boundaries` for
+  `uscensus.tiger.states`).
 
 ## [0.5.0] - 2026-12-20
 
