@@ -19,7 +19,6 @@ from uscensus.geo.tigerweb import (
     list_layers,
     query_features,
 )
-from uscensus.util.datastores import AsyncNopDataStore, SyncNopDataStore
 from uscensus.util.webcache import make_client
 
 ROOT = '/arcgis/rest/services'
@@ -153,13 +152,13 @@ class AsyncTransport(httpx.AsyncBaseTransport):
 
 @pytest.fixture
 def client(server):
-    return make_client(cache=SyncNopDataStore(), key='KEY', sync=True,
+    return make_client(key='KEY', sync=True,
                        transport=SyncTransport(server))
 
 
 @pytest.fixture
 def aclient(server):
-    return make_client(cache=AsyncNopDataStore(), sync=False,
+    return make_client(sync=False,
                        transport=AsyncTransport(server))
 
 

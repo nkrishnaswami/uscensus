@@ -17,12 +17,6 @@ from uscensus.geo.boundaries import (
     get_state_boundaries,
     get_state_codes,
 )
-from uscensus.util.datastores import (
-    AsyncNopDataStore,
-    AsyncSqlAlchemyDataStore,
-    SyncNopDataStore,
-    SyncSqlAlchemyDataStore,
-)
 from uscensus.util.errors import CensusHTTPError
 from uscensus.util.webcache import make_client
 
@@ -126,7 +120,7 @@ def server(boundary_files) -> FakeBoundaryServerSync:
 
 @pytest.fixture
 def client(server) -> httpx.Client:
-    return make_client(cache=SyncNopDataStore(), transport=server, sync=True)
+    return make_client(transport=server, sync=True)
 
 
 @pytest.fixture
@@ -136,7 +130,7 @@ def aserver(boundary_files) -> FakeBoundaryServerAsync:
 
 @pytest.fixture
 def aclient(aserver) -> httpx.AsyncClient:
-    return make_client(cache=AsyncNopDataStore(), transport=aserver, sync=False)
+    return make_client(transport=aserver, sync=False)
 
 
 # ---------------------------------------------------------------------------
@@ -363,8 +357,7 @@ def test_shapes_are_read(client):
 
 @pytest.fixture
 def live_client():
-    return make_client(cache=SyncSqlAlchemyDataStore(
-        'sqlite:///testing.db'), sync=True)
+    return make_client(cache='testing.db')
 
 
 @pytest.mark.network
@@ -389,7 +382,6 @@ def test_live_other_vintage(live_client):
 @pytest.mark.network
 @pytest.mark.asyncio
 async def test_live_async(live_client):
-    async with make_client(cache=AsyncSqlAlchemyDataStore(
-            'sqlite+aiosqlite:///testing.db'), sync=False) as aclient:
+    async with make_client(cache='testing.db', sync=False) as aclient:
         df = await aget_county_codes(aclient, state='RI')
     assert df.equals(get_county_codes(live_client, state='RI'))

@@ -3,6 +3,45 @@
 All notable changes to this project are documented here. The format is based
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+- Clients from `make_client` use the package's own cache, replacing
+  httpx-caching (an unmaintained alpha):
+  - Successful (200) responses to GETs are kept for `cache_days` days,
+    except those marked `no-store` (the geocoder's).
+  - The servers' other caching headers are ignored, so TIGERweb
+    responses, which say `max-age=0`, are now cached too.
+  - Error responses and redirects are never cached.
+
+  `make_client`'s `cache` is now the path of an SQLite file (or
+  `':memory:'`), a `Cache` (`SqliteCache`, or your own subclass), or None
+  (the default) for no cache. `sync=True` (the default) makes an
+  `httpx.Client` and `sync=False` an `httpx.AsyncClient`, whatever the
+  cache.
+
+  | Before | Now |
+  |---|---|
+  | `make_client(cache=SyncSqlAlchemyDataStore('sqlite:///census-cache.db'))` | `make_client(cache='census-cache.db')` |
+  | `make_client(cache=AsyncSqlAlchemyDataStore('sqlite+aiosqlite://'))` | `make_client(cache=':memory:', sync=False)` |
+  | `make_client(cache=SyncNopDataStore())` | `make_client()` |
+
+- `fetch` and `afetch` work with any `httpx.Client` or `httpx.AsyncClient`,
+  not only ones from `make_client`.
+
+### Removed
+- `uscensus.util.datastores` and its datastores
+  (`SyncSqlAlchemyDataStore`, `AsyncSqlAlchemyDataStore`,
+  `SyncNopDataStore`, `AsyncNopDataStore`), and the dependencies on
+  httpx-caching and aiosqlite (SQLAlchemy no longer needs its `asyncio`
+  extra).
+
+### Security
+- The cache no longer stores the Census Data API key.  httpx-caching
+  keyed responses by their whole URL, so cache files from earlier
+  versions contain the key in plain text: delete them (the new cache
+  doesn't read them anyway).
+
 ## [0.6.0] - 2026-12-20
 
 ### Added

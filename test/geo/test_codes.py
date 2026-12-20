@@ -14,7 +14,6 @@ from uscensus.geo.codes import (
     get_gnis_codes,
     get_place_codes,
 )
-from uscensus.util.datastores import AsyncNopDataStore, SyncNopDataStore
 from uscensus.util.errors import CensusHTTPError
 from uscensus.util.webcache import make_client
 
@@ -109,7 +108,7 @@ def server() -> FakeReferenceServerSync:
 
 @pytest.fixture
 def client(server) -> httpx.Client:
-    return make_client(cache=SyncNopDataStore(), transport=server, sync=True)
+    return make_client(transport=server, sync=True)
 
 
 @pytest.fixture
@@ -119,7 +118,7 @@ def aserver() -> FakeReferenceServerAsync:
 
 @pytest.fixture
 def aclient(aserver) -> httpx.AsyncClient:
-    return make_client(cache=AsyncNopDataStore(), transport=aserver, sync=False)
+    return make_client(transport=aserver, sync=False)
 
 
 # ---------------------------------------------------------------------------
@@ -245,7 +244,7 @@ async def test_async_twins_match_sync(client, aclient, aserver):
 
 @pytest.mark.network
 def test_live_codes():
-    client = make_client(cache=SyncNopDataStore(), sync=True)
+    client = make_client(sync=True)
     caro = get_county_subdivision_codes(client, state='MI', county='Tuscola')
     assert 'Caro city' in set(caro.NAME)
     nyc = get_place_codes(client, state='NY')

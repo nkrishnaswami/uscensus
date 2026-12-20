@@ -1,0 +1,246 @@
+"""The cache behind the clients `make_client` creates.
+
+Census data and metadata change rarely, and boundary files and TIGERweb
+layers about once a year, so a client from `make_client` keeps each
+successful response for `cache_days` days and answers repeats from the
+cache.  A response is kept when:
+
+ * the request is a GET and the response's status is 200 (so errors,
+   and the Census Data API's redirects for a missing or invalid key, are
+   never kept); and
+ * the response doesn't say `Cache-Control: no-store` (the geocoder's
+   do).
+
+The servers' other caching headers are ignored, on purpose: the Census
+Data API sends no lifetime, and TIGERweb says `max-age=0` for data that
+changes yearly.  Responses aren't revalidated either; the Census Data
+API and TIGERweb don't support conditional requests.
+
+The API key is left out of the cache key, so it's never stored, and one
+cache can serve clients with different keys.
+
+Responses are stored in a `Cache`: `SqliteCache` keeps them in an SQLite
+database, in a file or in memory.  To store them elsewhere, subclass
+`Cache`.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import sqlite3
+import threading
+import time
+from abc import ABC, abstractmethod
+
+import httpx
+
+# Response headers not stored with a cached response's body, which is
+# stored decoded: they describe the body as it was sent.
+_TRANSFER_HEADERS = frozenset({'content-encoding', 'content-length',
+                               'transfer-encoding'})
+
+
+# ---- Storage
+
+
+class Cache(ABC):
+    """Storage for the responses a client caches: values (bytes) under
+    keys (strings), with when each was stored.
+
+    The methods are plain functions; clients from `make_client` with
+    `sync=False` call them in worker threads, so an implementation has
+    to be safe to call from several threads.
+    """
+
+    @abstractmethod
+    def get(self, key: str) -> tuple[bytes, float] | None:
+        """Look up a value.
+
+        Args:
+            key: The key.
+
+        Returns:
+            The value stored under `key` and when it was stored (as
+            `time.time()`), or None if there is none.
+        """
+
+    @abstractmethod
+    def set(self, key: str, value: bytes) -> None:
+        """Store a value, replacing any stored under the same key.
+
+        Args:
+            key: The key.
+            value: The value.
+        """
+
+    @abstractmethod
+    def clear(self) -> None:
+        """Remove every stored value."""
+
+    def close(self) -> None:
+        """Release any resources the cache holds."""
+
+
+class SqliteCache(Cache):
+    """A cache in an SQLite database.
+
+    Args:
+        path: The database file, created (with any missing directories)
+            if it doesn't exist; or `':memory:'` to keep the cache in
+            memory, for as long as the cache object lasts.
+
+    Example:
+        ```python
+        from uscensus.util import SqliteCache, make_client
+
+        cache = SqliteCache('census-cache.db')
+        client = make_client(cache=cache, key=api_key)
+        ...
+        cache.clear()  # e.g. to fetch new boundary files
+        ```
+    """
+
+    def __init__(self, path: str | os.PathLike[str] = ':memory:') -> None:
+        self.path = os.fspath(path)
+        if self.path != ':memory:' and (directory := os.path.dirname(self.path)):
+            os.makedirs(directory, exist_ok=True)
+        # One connection, shared by the threads async clients use, with
+        # a lock so only one uses it at a time.
+        self._lock = threading.Lock()
+        self._db = sqlite3.connect(self.path, check_same_thread=False)
+        with self._lock, self._db:
+            self._db.execute(
+                'CREATE TABLE IF NOT EXISTS responses ('
+                'key TEXT PRIMARY KEY, stored REAL NOT NULL, value BLOB NOT NULL)')
+
+    def get(self, key: str) -> tuple[bytes, float] | None:
+        with self._lock:
+            row = self._db.execute(
+                'SELECT value, stored FROM responses WHERE key = ?', (key,)).fetchone()
+        return None if row is None else (bytes(row[0]), row[1])
+
+    def set(self, key: str, value: bytes) -> None:
+        with self._lock, self._db:
+            self._db.execute(
+                'INSERT OR REPLACE INTO responses (key, stored, value) VALUES (?, ?, ?)',
+                (key, time.time(), value))
+
+    def clear(self) -> None:
+        with self._lock, self._db:
+            self._db.execute('DELETE FROM responses')
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+
+# ---- What to cache, shared by the sync and async transports
+
+
+class _Policy:
+    """Which requests are answered from `cache`, and which responses are
+    stored in it, for at most `max_age` seconds.  `owned` says whether
+    the cache was made for the client, to be closed with it.
+    """
+
+    def __init__(self, cache: Cache, max_age: float, owned: bool) -> None:
+        self.cache = cache
+        self.max_age = max_age
+        self.owned = owned
+
+    @staticmethod
+    def key(request: httpx.Request) -> str | None:
+        """The cache key for `request` (its URL, without the API key), or
+        None if it isn't cached.
+        """
+        if request.method != 'GET':
+            return None
+        url = request.url
+        if 'key' in url.params:
+            url = url.copy_remove_param('key')
+        return f'GET {url}'
+
+    def lookup(self, key: str, request: httpx.Request) -> httpx.Response | None:
+        """The cached response for `request`, if there's one fresh enough."""
+        found = self.cache.get(key)
+        if found is None or time.time() - found[1] > self.max_age:
+            return None
+        return _decode(found[0], request)
+
+    @staticmethod
+    def storable(response: httpx.Response) -> bool:
+        cache_control = response.headers.get('cache-control', '').lower()
+        return response.status_code == 200 and 'no-store' not in cache_control
+
+
+def _encode(response: httpx.Response) -> bytes:
+    """A read response's status, headers and (decoded) body, as bytes."""
+    headers = [(k, v) for k, v in response.headers.multi_items()
+               if k.lower() not in _TRANSFER_HEADERS]
+    meta = json.dumps({'status': response.status_code,
+                       'headers': headers}).encode()
+    return len(meta).to_bytes(4, 'big') + meta + response.content
+
+
+def _decode(value: bytes, request: httpx.Request) -> httpx.Response:
+    size = int.from_bytes(value[:4], 'big')
+    meta = json.loads(value[4:4 + size])
+    headers = [(name, value) for name, value in meta['headers']]
+    return httpx.Response(meta['status'], headers=headers,
+                          content=value[4 + size:], request=request,
+                          extensions={'from_cache': True})
+
+
+# ---- Transports
+
+
+class _CachingTransport(httpx.BaseTransport):
+    """Answers requests from the cache, and sends the rest through
+    `transport`, caching what `policy` allows.
+    """
+
+    def __init__(self, transport: httpx.BaseTransport, policy: _Policy) -> None:
+        self.transport = transport
+        self.policy = policy
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        key = self.policy.key(request)
+        if key is not None and (hit := self.policy.lookup(key, request)):
+            return hit
+        response = self.transport.handle_request(request)
+        if key is not None and self.policy.storable(response):
+            response.read()
+            self.policy.cache.set(key, _encode(response))
+        return response
+
+    def close(self) -> None:
+        self.transport.close()
+        if self.policy.owned:
+            self.policy.cache.close()
+
+
+class _AsyncCachingTransport(httpx.AsyncBaseTransport):
+    """See `_CachingTransport`.  The cache is used in worker threads, so
+    it doesn't block the event loop.
+    """
+
+    def __init__(self, transport: httpx.AsyncBaseTransport, policy: _Policy) -> None:
+        self.transport = transport
+        self.policy = policy
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        key = self.policy.key(request)
+        if key is not None and (
+                hit := await asyncio.to_thread(self.policy.lookup, key, request)):
+            return hit
+        response = await self.transport.handle_async_request(request)
+        if key is not None and self.policy.storable(response):
+            await response.aread()
+            await asyncio.to_thread(self.policy.cache.set, key, _encode(response))
+        return response
+
+    async def aclose(self) -> None:
+        await self.transport.aclose()
+        if self.policy.owned:
+            self.policy.cache.close()

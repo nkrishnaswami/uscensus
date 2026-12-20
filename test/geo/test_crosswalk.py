@@ -16,7 +16,6 @@ from uscensus.geo.crosswalk import (
     get_crosswalk,
 )
 from uscensus.geo.tigerweb import _STATE_FIPS
-from uscensus.util.datastores import AsyncNopDataStore, SyncNopDataStore
 from uscensus.util.webcache import make_client
 
 REL = 'https://www2.census.gov/geo/docs/maps-data/data/rel2020/'
@@ -184,12 +183,12 @@ def server() -> FakeServerSync:
 
 @pytest.fixture
 def client(server) -> httpx.Client:
-    return make_client(cache=SyncNopDataStore(), transport=server, sync=True)
+    return make_client(transport=server, sync=True)
 
 
 @pytest.fixture
 def aclient() -> httpx.AsyncClient:
-    return make_client(cache=AsyncNopDataStore(), transport=FakeServerAsync(),
+    return make_client(transport=FakeServerAsync(),
                        sync=False)
 
 
@@ -380,7 +379,7 @@ def _api_key() -> str:
 
 @pytest.mark.network
 def test_live_population_crosswalk():
-    client = make_client(cache=SyncNopDataStore(), key=_api_key(), sync=True)
+    client = make_client(key=_api_key(), sync=True)
     crosswalk = get_crosswalk(client, 'tract', weight='population',
                               state='RI')
     assert crosswalk['FROM_GEOID'].nunique() == 244

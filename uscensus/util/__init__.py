@@ -1,14 +1,9 @@
-"""HTTP clients with caching (`make_client`) and the stores they cache
-in (see `uscensus.util.datastores`), the requests made with them
-(`fetch`, `afetch`), and the package's errors (`CensusError` and its
-subclasses; see `uscensus.util.errors`).
+"""HTTP clients for Census services (`make_client`) and the cache they
+keep responses in (`SqliteCache`; see `uscensus.util.cache`), the
+requests made with them (`fetch`, `afetch`), and the package's errors
+(`CensusError` and its subclasses; see `uscensus.util.errors`).
 """
-from .datastores import (
-    AsyncNopDataStore,
-    AsyncSqlAlchemyDataStore,
-    SyncNopDataStore,
-    SyncSqlAlchemyDataStore,
-)
+from .cache import Cache, SqliteCache
 from .errors import (
     CensusConnectionError,
     CensusError,
@@ -18,14 +13,12 @@ from .errors import (
 from .webcache import afetch, fetch, make_client
 
 __all__ = [
-    'AsyncNopDataStore',
-    'AsyncSqlAlchemyDataStore',
+    'Cache',
     'CensusConnectionError',
     'CensusError',
     'CensusHTTPError',
     'CensusKeyError',
-    'SyncNopDataStore',
-    'SyncSqlAlchemyDataStore',
+    'SqliteCache',
     'afetch',
     'fetch',
     'make_client',

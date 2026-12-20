@@ -336,10 +336,9 @@ def test_empty_result(downloads):
 def test_live_harmonize_tracts():
     from test.geo.test_crosswalk import _api_key
     from uscensus.data import Catalog, QueryBuilder
-    from uscensus.util.datastores import SyncNopDataStore
     from uscensus.util.webcache import make_client
 
-    client = make_client(cache=SyncNopDataStore(), key=_api_key(), sync=True)
+    client = make_client(key=_api_key(), sync=True)
 
     def tracts(year):
         catalog = Catalog.get_catalog(client,

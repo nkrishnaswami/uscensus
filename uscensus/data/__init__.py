@@ -9,7 +9,7 @@
    `TabulationQueryBuilder` for microdata tabulations).
 
 ```python
-client = make_client(cache=SyncSqlAlchemyDataStore('sqlite://'), key=api_key)
+client = make_client(cache='census-cache.db', key=api_key)
 catalog = Catalog.get_catalog(client)
 acs = catalog.search('acs 5-year detailed tables', vintage=2023).dataset.iloc[0]
 acs.search_variables('median household income')

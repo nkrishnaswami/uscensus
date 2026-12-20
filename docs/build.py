@@ -32,7 +32,7 @@ MODULES = [
     'uscensus.util',
     'uscensus.util.errors',
     'uscensus.util.webcache',
-    'uscensus.util.datastores',
+    'uscensus.util.cache',
 ]
 
 # "View source" links point at the code on GitHub's main branch.
