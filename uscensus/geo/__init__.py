@@ -6,6 +6,8 @@
    the cartographic boundary files.
  * `uscensus.geo.codes`: county subdivision and place codes, and GNIS
    feature IDs with their Census codes.
+ * `uscensus.geo.containment`: geographies inside others by area, e.g.
+   the tracts in a city.
  * `uscensus.geo.counties`: county code changes since 1990, and
    recoding county data to a later year's counties.
  * `uscensus.geo.crosswalk`: crosswalks between 2010 and 2020 census
@@ -35,6 +37,7 @@ from uscensus.geo.codes import (
     get_gnis_codes,
     get_place_codes,
 )
+from uscensus.geo.containment import acontained_within, contained_within
 from uscensus.geo.counties import (
     county_changes,
     county_crosswalk,
@@ -76,6 +79,7 @@ __all__ = [
     'Layer',
     'TigerWebError',
     'aassign_zips',
+    'acontained_within',
     'afind_layer',
     'aget_boundaries',
     'aget_county_boundaries',
@@ -93,6 +97,7 @@ __all__ = [
     'aquery_features',
     'assign_zips',
     'census_geography',
+    'contained_within',
     'county_changes',
     'county_crosswalk',
     'find_layer',

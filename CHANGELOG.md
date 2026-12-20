@@ -5,6 +5,16 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- `uscensus.geo.contained_within` (and `acontained_within`): the
+  geographies of one level inside others by area, for those that don't
+  nest, e.g. the tracts or ZCTAs in a city.  Each gets its share of area
+  inside, from TIGERweb's full-resolution boundaries for the vintage, and
+  those at or above `threshold` (by default 0.5) are kept.
+- `QueryBuilder.set_geo_within`: query data for those geographies
+  directly, e.g. `.set_geo_within('tract', 'place', '4459000')`, adding
+  `WITHIN` and `SHARE` columns.
+
 ### Changed
 - Clients from `make_client` use the package's own cache, replacing
   httpx-caching (an unmaintained alpha):
