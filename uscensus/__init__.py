@@ -2,7 +2,7 @@
 
 - `uscensus.data`: the Census Data API.  `Catalog` reads the API's
   dataset catalog (https://api.census.gov/data.json, in the
-  [DCAT-US schema](https://resources.data.gov/resources/dcat-us/)) and
+  [DCAT-US schema](https://project-open-data.cio.gov/v1.1/schema)) and
   fetches each dataset's metadata on demand; `Catalog.search`,
   `Dataset.search_groups` and `Dataset.search_variables` find what to
   query; and `QueryBuilder` and `TabulationQueryBuilder` build and run
