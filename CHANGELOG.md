@@ -3,7 +3,7 @@
 All notable changes to this project are documented here. The format is based
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.6.0] - 2026-12-20
 
 ### Added
 - `uscensus.util` exports the sync datastores (`SyncSqlAlchemyDataStore`,
@@ -53,6 +53,12 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - State and county boundaries and codes default to the newest boundary
   files (2025, `uscensus.geo.boundaries.DEFAULT_VINTAGE`) rather than
   2021.  Pass `vintage=` to keep another.
+- `TabulationQueryBuilder.add_recode` raises `TypeError`, not
+  `ValueError`, for a value that isn't a string, an integer or a
+  `RecodeRange`.
+- Dependencies are refreshed (pandas 3.1, geopandas 1.2, SQLAlchemy 2.1,
+  httpx 0.29, aiosqlite 0.22), and `numpy`, which the package imports, is
+  declared.
 - Requests no longer raise httpx's errors: catch `CensusHTTPError`
   instead of `httpx.HTTPStatusError`, and `CensusConnectionError`
   instead of `httpx.TransportError` or `httpx.HTTPError` (including

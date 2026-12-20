@@ -48,8 +48,7 @@ def _base_field(field_name: str) -> str:
     """
     if not field_name:
         raise ValueError('Empty field name')
-    if field_name.endswith('A'):
-        field_name = field_name[:-1]
+    field_name = field_name.removesuffix('A')
     if field_name.endswith('M'):
         field_name = field_name[:-1] + 'E'
     if match := re.fullmatch(r'(.*?)_\d{4}to(\d{4})_(\d+)SS', field_name):
@@ -311,7 +310,7 @@ class QueryBuilderBase(ABC):
 
     def add_predicate(self,
                       field: str,
-                      *values: str | int | float | tuple[int, int]) -> Self:
+                      *values: str | float | tuple[int, int]) -> Self:
         """Set a desired predicate to qualify the query.
 
         The values may be scalar to set discrete predicate values or,
@@ -817,7 +816,7 @@ class _ValueDomain:
                 merged.append([start, end])
         self.intervals = merged
 
-    def _covers(self, lo: int | float, hi: int | float) -> bool:
+    def _covers(self, lo: float, hi: float) -> bool:
         return any(start <= lo and hi <= end for start, end in self.intervals)
 
     def __contains__(self, value: object) -> bool:
@@ -843,7 +842,7 @@ def _check_valid_recode_values(
     for category_def in category_defs:
         for value in category_def:
             if not isinstance(value, (str, int, RecodeRange)):
-                raise ValueError(
+                raise TypeError(
                     f'Unexpected recode value type: {type(value).__name__}')
             if value not in domain:
                 raise ValueError(
@@ -975,6 +974,8 @@ class TabulationQueryBuilder(QueryBuilderBase):
         Raises:
             ValueError: The base variable is unknown, or a value isn't
                 valid for it.
+            TypeError: A value isn't a string, an integer or a
+                `RecodeRange`.
         """
         variable = self.dataset.variables.get(base_var)
         if not variable:

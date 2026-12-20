@@ -6,13 +6,13 @@ import httpx
 import pytest
 from httpx_caching import CachingClient
 
+from uscensus.util.datastores import AsyncNopDataStore, SyncNopDataStore
 from uscensus.util.errors import (
     CensusConnectionError,
     CensusError,
     CensusHTTPError,
     CensusKeyError,
 )
-from uscensus.util.datastores import AsyncNopDataStore, SyncNopDataStore
 from uscensus.util.webcache import afetch, fetch, make_client
 
 
@@ -202,11 +202,11 @@ def run_fetch(sync_cache, async_cache, monkeypatch, request):
         if request.param == 'sync':
             transport = SyncScripted(*script)
             session = make_client(cache=sync_cache, sync=True, transport=transport)
-            call = lambda: fetch(session, 'https://api.census.gov/data', retries=retries)  # noqa: E731
+            call = lambda: fetch(session, 'https://api.census.gov/data', retries=retries)
         else:
             transport = AsyncScripted(*script)
             session = make_client(cache=async_cache, sync=False, transport=transport)
-            call = lambda: asyncio.run(afetch(  # noqa: E731
+            call = lambda: asyncio.run(afetch(
                 session, 'https://api.census.gov/data', retries=retries))
         return call, transport.inner, delays
     return run
@@ -308,10 +308,10 @@ def test_make_client_kind_follows_cache(sync_cache, async_cache):
 def test_make_client_without_cache():
     client = make_client()
     assert isinstance(client, httpx.Client)
-    assert isinstance(client._transport.cache, SyncNopDataStore)  # noqa: SLF001
+    assert isinstance(client._transport.cache, SyncNopDataStore)
     aclient = make_client(sync=False)
     assert isinstance(aclient, httpx.AsyncClient)
-    assert isinstance(aclient._transport.cache, AsyncNopDataStore)  # noqa: SLF001
+    assert isinstance(aclient._transport.cache, AsyncNopDataStore)
 
 
 @pytest.mark.parametrize('sync,cache_fixture', [(False, 'sync_cache'), (True, 'async_cache')])
@@ -327,5 +327,5 @@ def test_make_client_cache_days_positive(days):
 
 
 def test_make_client_cache_days():
-    heuristic = make_client(cache_days=2)._transport.heuristic  # noqa: SLF001
+    heuristic = make_client(cache_days=2)._transport.heuristic
     assert heuristic.delta == datetime.timedelta(days=2)

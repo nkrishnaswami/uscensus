@@ -11,8 +11,8 @@ from uscensus.geocode.single import (
     geocode_point,
 )
 from uscensus.util.datastores import AsyncNopDataStore, SyncNopDataStore
-from uscensus.util.webcache import make_client
 from uscensus.util.errors import CensusHTTPError
+from uscensus.util.webcache import make_client
 
 # ---------------------------------------------------------------------------
 # A fake geocoder, answering like the real one (trimmed)

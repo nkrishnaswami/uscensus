@@ -15,9 +15,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from functools import cached_property
-from typing import Callable, TypeVar, cast
+from typing import Self, TypeVar, cast
 
 import httpx
 import pandas as pd
@@ -460,11 +460,11 @@ class Catalog(_ModelDelegate):
 
     @classmethod
     def get_catalog(
-        cls: type[CAT],
+        cls,
         client: httpx.Client,
         *,
         catalog_subpath: str = '',
-    ) -> CAT:
+    ) -> Self:
         """Fetch the catalog of every dataset, or of some.
 
         Args:
@@ -485,11 +485,11 @@ class Catalog(_ModelDelegate):
 
     @classmethod
     async def aget_catalog(
-        cls: type[CAT],
+        cls,
         client: httpx.AsyncClient,
         *,
         catalog_subpath: str = '',
-    ) -> CAT:
+    ) -> Self:
         """Fetch the catalog with an async client.  The arguments are as
         for `get_catalog`.
         """

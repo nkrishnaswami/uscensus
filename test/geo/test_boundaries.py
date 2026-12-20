@@ -6,8 +6,8 @@ import pytest
 from shapely.geometry import box
 
 from uscensus.geo import boundaries
+from uscensus.geo.boundaries import DEFAULT_VINTAGE as DEFAULT
 from uscensus.geo.boundaries import (
-    DEFAULT_VINTAGE as DEFAULT,
     aget_county_boundaries,
     aget_county_codes,
     aget_state_boundaries,
@@ -23,8 +23,8 @@ from uscensus.util.datastores import (
     SyncNopDataStore,
     SyncSqlAlchemyDataStore,
 )
-from uscensus.util.webcache import make_client
 from uscensus.util.errors import CensusHTTPError
+from uscensus.util.webcache import make_client
 
 # ---------------------------------------------------------------------------
 # A fake boundary file server

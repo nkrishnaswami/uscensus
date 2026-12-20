@@ -15,8 +15,8 @@ from uscensus.geo.codes import (
     get_place_codes,
 )
 from uscensus.util.datastores import AsyncNopDataStore, SyncNopDataStore
-from uscensus.util.webcache import make_client
 from uscensus.util.errors import CensusHTTPError
+from uscensus.util.webcache import make_client
 
 # ---------------------------------------------------------------------------
 # A fake reference file server
@@ -44,14 +44,14 @@ GNIS_HEADER = ('feature_id|feature_name|feature_class|census_code|'
                'date_edited|bgn_type|bgn_authority|bgn_date|prim_lat_dms|'
                'prim_long_dms|prim_lat_dec|prim_long_dec')
 GNIS_MI = [
-    '622746|Caro|Populated Place|13420|P1|||Michigan|26|1|Tuscola|157|'
-    '|||||432928N|0832348W|43.4911|-83.3966',
-    '1626124|Charter Township of Coloma|Civil|17340|T1|||Michigan|26|1|'
-    'Berrien|021||||||||',
+    ('622746|Caro|Populated Place|13420|P1|||Michigan|26|1|Tuscola|157|'
+     '|||||432928N|0832348W|43.4911|-83.3966'),
+    ('1626124|Charter Township of Coloma|Civil|17340|T1|||Michigan|26|1|'
+     'Berrien|021||||||||'),
 ]
 GNIS_RI = [
-    '1217464|Galilee|Populated Place|28540|U6|||Rhode Island|44|1|'
-    'Washington|009||||||412238N|0713037W|41.377195|-71.5102673',
+    ('1217464|Galilee|Populated Place|28540|U6|||Rhode Island|44|1|'
+     'Washington|009||||||412238N|0713037W|41.377195|-71.5102673'),
 ]
 
 

@@ -27,6 +27,7 @@ import re
 from typing import TYPE_CHECKING
 
 import pandas as pd
+
 from uscensus.geo.codes import _aget_table, _get_table
 from uscensus.geo.tigerweb import _state_code
 

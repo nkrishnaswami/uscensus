@@ -218,17 +218,15 @@ def make_client(
     if sync:
         if not isinstance(cache, SyncDataStore):
             raise TypeError('cache is not a SyncDataStore')
-        if transport:
-            if not isinstance(transport, httpx.BaseTransport):
-                raise TypeError('transport is not a BaseTransport')
+        if transport and not isinstance(transport, httpx.BaseTransport):
+            raise TypeError('transport is not a BaseTransport')
         return CachingClient(
             httpx.Client(**client_args, transport=cast(httpx.BaseTransport, transport)),
             **caching_client_args)
     if not isinstance(cache, AsyncDataStore):
         raise TypeError('cache is not an AsyncDataStore')
-    if transport:
-        if not isinstance(transport, httpx.AsyncBaseTransport):
-            raise TypeError('transport is not an AsyncBaseTransport')
+    if transport and not isinstance(transport, httpx.AsyncBaseTransport):
+        raise TypeError('transport is not an AsyncBaseTransport')
     return CachingClient(
         httpx.AsyncClient(**client_args, transport=cast(httpx.AsyncBaseTransport, transport)),
         **caching_client_args)
@@ -242,7 +240,7 @@ def _prepare(url: str, client: httpx.Client | httpx.AsyncClient,
     build the request.
     """
     _logger.debug(f'Fetching: {url}')
-    transport = client._transport  # noqa: SLF001
+    transport = client._transport
     if isinstance(transport, other):
         raise CensusError(mismatch)
     if not isinstance(transport, expected):

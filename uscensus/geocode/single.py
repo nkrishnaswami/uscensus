@@ -22,6 +22,7 @@ from numbers import Real
 from typing import TYPE_CHECKING
 
 import pandas as pd
+
 from uscensus.util.webcache import afetch, fetch
 
 if TYPE_CHECKING:

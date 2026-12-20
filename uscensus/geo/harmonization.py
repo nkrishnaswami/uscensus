@@ -27,6 +27,7 @@ import asyncio
 from typing import TYPE_CHECKING
 
 import pandas as pd
+
 from uscensus.geo.codes import _aget_table, _get_table
 from uscensus.geo.counties import county_changes, county_crosswalk
 from uscensus.geo.crosswalk import (

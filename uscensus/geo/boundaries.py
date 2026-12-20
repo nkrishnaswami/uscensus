@@ -19,6 +19,7 @@ from tempfile import NamedTemporaryFile
 import geopandas as gpd
 import httpx
 import pandas as pd
+
 from uscensus.util.webcache import afetch, fetch
 
 BOUNDARY_RESOLUTIONS = ('20m', '5m', '500k')

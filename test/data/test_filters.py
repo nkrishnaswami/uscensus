@@ -13,7 +13,7 @@ def test_filter_title_description(httpx_client_full_sync):
     assert datasets
     by_title = filters.filter_datasets(datasets, title='Planning')
     assert by_title and all('Planning' in d.title for d in by_title)
-    by_regex = filters.filter_datasets(datasets, title=re.compile('planning', re.I))
+    by_regex = filters.filter_datasets(datasets, title=re.compile('planning', re.IGNORECASE))
     assert by_regex == by_title
     by_desc = filters.filter_datasets(datasets, description=lambda s: False)
     assert by_desc == []
