@@ -32,6 +32,15 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   by population (each block's census population split by land among the
   blocks it became); `apply_crosswalk` moves data with them, splitting
   and adding up count columns.
+- Joining results across years, in `uscensus.geo.harmonization`:
+  `harmonize` moves Census Data API results onto another result's (or
+  year's) geographies, working out the steps from the results' `attrs`:
+  county code changes in GEOIDs, Connecticut's planning regions, and the
+  2010-2020 crosswalks.  `census_geography` says which census's tracts,
+  block groups or ZCTAs a dataset's vintage uses (the ACS switched tracts
+  in 2020 and ZCTAs in 2021).
+- `QueryBuilder` results record their level, dataset and vintage in
+  `df.attrs['level']`, `df.attrs['dataset']` and `df.attrs['vintage']`.
 - ZIP codes, in `uscensus.geo.zcta`: `get_zcta_relationships` lists how
   2020 ZIP Code Tabulation Areas overlap counties, county subdivisions and
   places, with land shares, from the Census Bureau's relationship files;

@@ -31,7 +31,7 @@ uv build
 
 ## Tests
 
-- **Network marker:** mark every test that reaches a live service `@pytest.mark.network`. `--strict-markers` is on, and the offline suite has to pass with no network. Right now that's the three live tests in each of `test/geo/test_boundaries.py` and `test/geocode/test_bulk.py`, and one in each of `test/geo/test_codes.py`, `test/geo/test_zcta.py` and `test/geo/test_crosswalk.py` (which needs a key in `~/.census` and skips without one); the rest of those files use fakes.
+- **Network marker:** mark every test that reaches a live service `@pytest.mark.network`. `--strict-markers` is on, and the offline suite has to pass with no network. Right now that's the three live tests in each of `test/geo/test_boundaries.py` and `test/geocode/test_bulk.py`, and one in each of `test/geo/test_codes.py`, `test/geo/test_zcta.py`, `test/geo/test_crosswalk.py` and `test/geo/test_harmonization.py` (the last two need a key in `~/.census` and skip without one); the rest of those files use fakes.
 - **No network in unit tests:** use `httpx.MockTransport` or a fake service class, as in `FakeTigerWeb` (`test/geo/test_tigerweb.py`), `FakeBoundaryServer` (`test/geo/test_boundaries.py`, which writes a small boundary-file geodatabase at test time), `FakeReferenceServer` (`test/geo/test_codes.py`), `FakeRelationshipServer` (`test/geo/test_zcta.py`), `FakeServer` (`test/geo/test_crosswalk.py`, relationship files plus block populations from the Census Data API) and `MockGeocoder` (`test/geocode/test_bulk.py`). Use separate sync and async transports: one object that implements both makes the caching client treat it as async.
 - **Sample data:** `test/sample_data/` holds real API documents (catalog `data.json`, ACS `variables.json`/`groups.json`, geography, microdata). `test/conftest.py` serves them through mock-transport clients (e.g. `httpx_client_full_sync` and `httpx_client_full_async`).
 - **pytest-asyncio:** it runs in strict mode, so async tests need `@pytest.mark.asyncio`.
@@ -51,7 +51,7 @@ uv build
   - With an `AsyncClient`, call `await dataset.aload()` first. That fills the sync caches, so the sync-only consumers (query builders, filters, search) then work. Without it they raise a `CensusError` saying the document hasn't been loaded.
 - **`query.py`:** builds and checks queries.
   - `QueryBuilder` (aggregate data) and `TabulationQueryBuilder` (microdata tabulation and recodes) check fields, groups and `for`/`in` geographies against the dataset's metadata before fetching. `query()` and `aquery()` share `_prepare_fetch_args`.
-  - The geography columns are recorded in `df.attrs['geography']`.
+  - The geography columns are recorded in `df.attrs['geography']`, and the level, dataset and vintage in `attrs['level']`, `attrs['dataset']` and `attrs['vintage']` (for `harmonize`).
 - **`specialvalues.py`:** special values that differ by program (ACS and decennial; e.g. ACS `-666666666`). They become NaN unless `special_values_as_na=False`.
 - **`search.py`:** ranked full-text search: `Catalog.search`, `Dataset.search_groups`, `Dataset.search_variables`, `search_variables_across`.
   - It builds in-memory SQLite FTS5 indexes (porter stemming, BM25) lazily, the first time each is searched.
@@ -69,6 +69,8 @@ uv build
 - **`counties.py`:** county code changes since 1990 as a hand-kept table (`_CHANGES`, each weight's source in its comment), `county_crosswalk` (chains them between years) and `recode_counties`. Years are data years: a change effective in year Y first appears in Y+1.
 - **`crosswalk.py`:** 2010↔2020 crosswalks (`get_crosswalk`) from the `rel2020/` level files (land weights) or the `t10t20/` block files plus each county's block populations (population weights; tracts and block groups only), and `apply_crosswalk`, which `recode_counties` also uses.
   - The files are organized by 2020 state, so weights are shares of the source geography's own total. Whatever no target accounts for (outside every place or ZCTA, or in another state's file) is a row with no `TO_GEOID`, so each source's weights add up to 1.
+- **`harmonization.py`:** `harmonize` (named so the module isn't shadowed by the function `uscensus.geo` exports) chains steps worked out from results' `attrs`: Connecticut regions back, county codes back to the source census's (merges checked against the census crosswalk's GEOIDs), the census crosswalk, county codes forward, Connecticut regions forward.
+  - `census_geography` encodes which census's tracts and ZCTAs a vintage uses (ACS: tracts 2010 for 2010–2019, 2020 from 2020; ZCTAs 2010 through 2020, 2020 from 2021), checked against the live API. Places and ZCTAs are never recoded by county prefix.
 - **`zcta.py`:** ZCTA relationships (2020 `rel2020/zcta520/` files) with land shares, and `assign_zips` (largest land share; for places, the part outside every place, with no `GEOID`, is never chosen).
 - **`uscensus/tiger/`:** a deprecated alias of `uscensus.geo` for 0.4.0 code: it re-exports `uscensus.geo`, registers the old module names (`uscensus.tiger.states` → `boundaries`) in `sys.modules`, and warns. Don't add to it.
 

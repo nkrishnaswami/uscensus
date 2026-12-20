@@ -1100,3 +1100,6 @@ def test_query_records_geography_columns(httpx_client_full_sync, monkeypatch):
     monkeypatch.setattr(query, 'fetch', _fake_fetch({'36': {'V000': '1'}}, []))
     df = query.QueryBuilder(ds).set_fields('V000').set_geo_for('state', '*').query()
     assert df.attrs['geography'] == ['state']
+    assert df.attrs['level'] == 'state'
+    assert df.attrs['dataset'] == '/'.join(ds.c_dataset)
+    assert df.attrs['vintage'] == ds.c_vintage
