@@ -25,6 +25,13 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `county_crosswalk` gives the weights between two years, following
   chains of changes; and `recode_counties` recodes county data to a
   later year's counties, splitting and adding up count columns.
+- Crosswalks between 2010 and 2020 census geographies, in
+  `uscensus.geo.crosswalk`: `get_crosswalk` gives the weights for tracts,
+  block groups, county subdivisions, places and ZCTAs, by land area from
+  the Census Bureau's relationship files or, for tracts and block groups,
+  by population (each block's census population split by land among the
+  blocks it became); `apply_crosswalk` moves data with them, splitting
+  and adding up count columns.
 - ZIP codes, in `uscensus.geo.zcta`: `get_zcta_relationships` lists how
   2020 ZIP Code Tabulation Areas overlap counties, county subdivisions and
   places, with land shares, from the Census Bureau's relationship files;
@@ -47,6 +54,10 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   warn when imported.
 
 ### Fixed
+- A request the Census Data API turns away for a missing or invalid key
+  raises `CensusError` saying so, rather than failing to parse the page
+  it redirects to.  Data queries need a key now; `make_client`'s
+  documentation no longer says light use works without one.
 - An async client with an in-memory SQLite cache (`sqlite+aiosqlite://`)
   failed with "no such table" when requests ran concurrently: each
   connection had its own empty database. The datastore now keeps one

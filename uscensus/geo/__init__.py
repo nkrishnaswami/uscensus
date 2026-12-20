@@ -8,6 +8,8 @@
    feature IDs with their Census codes.
  * `uscensus.geo.counties`: county code changes since 1990, and
    recoding county data to a later year's counties.
+ * `uscensus.geo.crosswalk`: crosswalks between 2010 and 2020 census
+   geographies, by land or population, and moving data with them.
  * `uscensus.geo.names`: matching names, as people write them, to
    those codes.
  * `uscensus.geo.zcta`: how ZIP Code Tabulation Areas overlap counties,
@@ -22,6 +24,11 @@ from uscensus.geo.codes import (
     get_place_codes,
 )
 from uscensus.geo.names import find_names, match_names, normalize_name
+from uscensus.geo.crosswalk import (
+    aget_crosswalk,
+    apply_crosswalk,
+    get_crosswalk,
+)
 from uscensus.geo.counties import (
     county_changes,
     county_crosswalk,
@@ -67,12 +74,14 @@ __all__ = [
     'aget_county_boundaries',
     'aget_county_codes',
     'aget_county_subdivision_codes',
+    'aget_crosswalk',
     'aget_gnis_codes',
     'aget_place_codes',
     'aget_state_boundaries',
     'aget_state_codes',
     'aget_zcta_relationships',
     'alist_layers',
+    'apply_crosswalk',
     'aquery_features',
     'assign_zips',
     'county_changes',
@@ -84,6 +93,7 @@ __all__ = [
     'get_county_boundaries',
     'get_county_codes',
     'get_county_subdivision_codes',
+    'get_crosswalk',
     'get_gnis_codes',
     'get_place_codes',
     'get_state_boundaries',

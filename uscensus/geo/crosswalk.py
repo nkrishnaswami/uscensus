@@ -1,0 +1,417 @@
+"""Crosswalks between 2010 and 2020 census geographies, and moving data
+from one census's geographies to the other's.
+
+Tracts, block groups, county subdivisions, places and ZCTAs were
+redrawn for the 2020 census, so data on 2010 geographies (e.g. the ACS
+through 2019) doesn't join to data on 2020 geographies.  A crosswalk
+says how much of each source geography is in each target geography:
+
+ * `get_crosswalk`: the weights, by land area from the Census Bureau's
+   relationship files, or (for tracts and block groups) by population,
+   splitting each block's census population by land among the blocks
+   it became.
+ * `apply_crosswalk`: move data with a crosswalk, splitting count
+   columns by the weights and adding them up.
+
+Population weights are better where people are unevenly spread (a tract
+that's half town and half farmland), and need a block-level Census Data
+API query for each county; land weights need only the relationship
+file.  Check which census's geographies your data uses: the ACS changed
+from 2010 to 2020 geographies around 2020, at different times for
+different products.
+
+Each download is cached for the client; `get_crosswalk` has an async
+twin, `aget_crosswalk`, which queries the counties concurrently.
+"""
+from __future__ import annotations
+
+import asyncio
+from typing import TYPE_CHECKING
+
+import numpy as np
+import pandas as pd
+from uscensus.geo.codes import _aget_table, _get_table
+from uscensus.geo.tigerweb import _STATE_FIPS, _state_code
+from uscensus.util.webcache import afetch, fetch
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    import httpx
+
+RELATIONSHIP_URL = 'https://www2.census.gov/geo/docs/maps-data/data/rel2020/'
+
+# Each geography's relationship-file folder and name in the files; the
+# Census Data API's names, and 'zcta' for short.
+_LEVELS = {
+    'tract': ('tract', 'TRACT'),
+    'block group': ('blkgrp', 'BLKGRP'),
+    'county subdivision': ('cousub', 'COUSUB'),
+    'place': ('place', 'PLACE'),
+    'zip code tabulation area': ('zcta520', 'ZCTA5'),
+    'zcta': ('zcta520', 'ZCTA5'),
+}
+
+# The geographies made of whole blocks, with the length of their GEOIDs
+# (state, county, tract and the block's first digit for block groups),
+# which population weights need.
+_BLOCK_PREFIX = {'tract': 11, 'block group': 12}
+
+# The block populations: each census's redistricting data.
+_POPULATION = {
+    2010: ('https://api.census.gov/data/2010/dec/pl', 'P001001'),
+    2020: ('https://api.census.gov/data/2020/dec/pl', 'P1_001N'),
+}
+
+# Weights below this are rounding, not territory.
+_TOLERANCE = 1e-9
+
+_COLUMNS = ['FROM_GEOID', 'TO_GEOID', 'AREALAND_PART', 'WEIGHT']
+
+
+# ---------------------------------------------------------------------------
+# Arguments
+# ---------------------------------------------------------------------------
+
+class _Request:
+    """The checked arguments of `get_crosswalk`."""
+
+    def __init__(
+            self,
+            level: str,
+            from_year: int,
+            to_year: int,
+            weight: str,
+            state: str | None,
+    ) -> None:
+        if level not in _LEVELS:
+            raise ValueError(f'Invalid geography {level!r}: expected one of '
+                             f'{", ".join(map(repr, _LEVELS))}')
+        if {from_year, to_year} != {2010, 2020}:
+            raise ValueError('Crosswalks are between 2010 and 2020 '
+                             f'geographies, not {from_year} and {to_year}')
+        if weight not in ('land', 'population'):
+            raise ValueError(f"Invalid weight {weight!r}: expected 'land' or "
+                             "'population'")
+        if weight == 'population' and level not in _BLOCK_PREFIX:
+            raise ValueError('Population weights are only for tracts and '
+                             'block groups, which are made of whole blocks')
+        self.folder, self.name = _LEVELS[level]
+        if state is not None and self.folder == 'zcta520':
+            raise ValueError('ZCTAs cross state lines, so there is no '
+                             'state relationship file for them')
+        self.level = level
+        self.weight = weight
+        self.state = None if state is None else _state_code(state)
+        self.src, self.dst = (('10', '20') if from_year == 2010
+                              else ('20', '10'))
+        self.from_year = from_year
+
+    def level_url(self) -> str:
+        if self.folder == 'zcta520':
+            return f'{RELATIONSHIP_URL}zcta520/tab20_zcta510_zcta520_natl.txt'
+        code = self.folder
+        where = 'natl' if self.state is None else f'st{self.state}'
+        return (f'{RELATIONSHIP_URL}{self.folder}/'
+                f'tab20_{code}20_{code}10_{where}.txt')
+
+    def block_urls(self) -> list[str]:
+        states = (sorted(set(_STATE_FIPS.values())) if self.state is None
+                  else [self.state])
+        return [f'{RELATIONSHIP_URL}t10t20/TAB2010_TAB2020_ST{s}.zip'
+                for s in states]
+
+
+# ---------------------------------------------------------------------------
+# Weights
+# ---------------------------------------------------------------------------
+
+def _shares(
+        df: pd.DataFrame,
+        by: str,
+        parts: Sequence[str],
+        totals: Sequence[str | None],
+) -> pd.Series:
+    """Each row's share of its `by` group: of the first of `parts` whose
+    total is positive, over that total (a column, or the group's sum for
+    None), or equal shares if none is.
+    """
+    shares = pd.Series(np.nan, index=df.index)
+    groups = df.groupby(by, sort=False)
+    for part, total in zip(parts, totals):
+        denominator = (groups[part].transform('sum') if total is None
+                       else df[total])
+        shares = shares.fillna(df[part] / denominator.where(denominator > 0))
+    return shares.fillna(1 / groups[by].transform('size'))
+
+
+def _with_remainder(df: pd.DataFrame) -> pd.DataFrame:
+    """Put the part of each source geography that the weights don't
+    place in its row without a TO_GEOID, and drop rows that carry
+    nothing.
+    """
+    placed = df.groupby('FROM_GEOID', sort=False)['WEIGHT'].sum()
+    rest = 1 - placed[placed < 1 - _TOLERANCE]
+    remainder = pd.DataFrame({'FROM_GEOID': rest.index, 'TO_GEOID': None,
+                              'WEIGHT': rest.to_numpy()})
+    columns = [c for c in ('AREALAND_PART', 'POPULATION', 'WEIGHT')
+               if c in df]
+    df = pd.concat([df, remainder], ignore_index=True).groupby(
+        ['FROM_GEOID', 'TO_GEOID'], dropna=False, sort=False)[columns].sum(
+        min_count=1).reset_index()
+    df = df[df['WEIGHT'] > _TOLERANCE]
+    return df.sort_values(['FROM_GEOID', 'TO_GEOID'],
+                          na_position='last').reset_index(drop=True)
+
+
+def _land_weights(raw: pd.DataFrame, request: _Request) -> pd.DataFrame:
+    name, src, dst = request.name, request.src, request.dst
+    raw = raw[raw[f'GEOID_{name}_{src}'] != '']
+    df = pd.DataFrame({
+        'FROM_GEOID': raw[f'GEOID_{name}_{src}'],
+        'TO_GEOID': raw[f'GEOID_{name}_{dst}'].replace('', None),
+        'AREALAND_PART': pd.to_numeric(raw['AREALAND_PART']),
+        'AREAWATER_PART': pd.to_numeric(raw['AREAWATER_PART']),
+        'AREALAND': pd.to_numeric(raw[f'AREALAND_{name}_{src}']),
+        'AREAWATER': pd.to_numeric(raw[f'AREAWATER_{name}_{src}']),
+    })
+    if request.state is not None:
+        df = df[df['FROM_GEOID'].str[:2] == request.state]
+    df = df.groupby(['FROM_GEOID', 'TO_GEOID'], dropna=False, sort=False).agg(
+        AREALAND_PART=('AREALAND_PART', 'sum'),
+        AREAWATER_PART=('AREAWATER_PART', 'sum'),
+        AREALAND=('AREALAND', 'first'),
+        AREAWATER=('AREAWATER', 'first'),
+    ).reset_index()
+    # A geography that's all water is split by water.
+    df['WEIGHT'] = _shares(df, 'FROM_GEOID',
+                           ['AREALAND_PART', 'AREAWATER_PART'],
+                           ['AREALAND', 'AREAWATER'])
+    return _with_remainder(df)[_COLUMNS]
+
+
+def _block_pieces(raws: list[pd.DataFrame], request: _Request) -> pd.DataFrame:
+    """Each piece of a source block in a target block, from the block
+    relationship files.
+    """
+    years = {'10': '2010', '20': '2020'}
+    src, dst = years[request.src], years[request.dst]
+    raw = pd.concat(raws, ignore_index=True)
+
+    def block(year: str) -> pd.Series:
+        return (raw[f'STATE_{year}'] + raw[f'COUNTY_{year}']
+                + raw[f'TRACT_{year}'] + raw[f'BLK_{year}'])
+
+    pieces = pd.DataFrame({
+        'FROM_BLOCK': block(src),
+        'TO_BLOCK': block(dst),
+        'AREALAND_PART': pd.to_numeric(raw['AREALAND_INT']),
+        'AREAWATER_PART': pd.to_numeric(raw['AREAWATER_INT']),
+        'AREALAND': pd.to_numeric(raw[f'AREALAND_{src}']),
+        'AREAWATER': pd.to_numeric(raw[f'AREAWATER_{src}']),
+    })
+    # A state's file has the pieces of its target-year blocks, some of
+    # them in source-year blocks of another state, and the national
+    # crosswalk reads every state's.
+    pieces = pieces.drop_duplicates(['FROM_BLOCK', 'TO_BLOCK'])
+    if request.state is not None:
+        pieces = pieces[pieces['FROM_BLOCK'].str[:2] == request.state]
+    return pieces.reset_index(drop=True)
+
+
+def _counties(pieces: pd.DataFrame) -> list[tuple[str, str]]:
+    """The (state, county) of every source block."""
+    codes = pieces['FROM_BLOCK'].str[:5].drop_duplicates().sort_values()
+    return [(c[:2], c[2:]) for c in codes]
+
+
+def _population_params(year: int, county: tuple[str, str]) -> dict:
+    _, variable = _POPULATION[year]
+    return {'get': variable, 'for': 'block:*',
+            'in': f'state:{county[0]} county:{county[1]}'}
+
+
+def _block_population(response: httpx.Response) -> pd.Series:
+    """A county's block populations, by block GEOID."""
+    rows = response.json() if response.content else [[]]
+    header, data = rows[0], rows[1:]
+    df = pd.DataFrame(data, columns=header)
+    if df.empty:
+        return pd.Series(dtype=float)
+    geoid = df['state'] + df['county'] + df['tract'] + df['block']
+    return pd.Series(pd.to_numeric(df[header[0]]).to_numpy(),
+                     index=geoid.to_numpy(), dtype=float)
+
+
+def _population_weights(
+        pieces: pd.DataFrame,
+        population: pd.Series,
+        request: _Request,
+) -> pd.DataFrame:
+    prefix = _BLOCK_PREFIX[request.level]
+    # Split each block's people by the land in each piece (by water for
+    # a block that's all water).
+    share = _shares(pieces, 'FROM_BLOCK', ['AREALAND_PART', 'AREAWATER_PART'],
+                    ['AREALAND', 'AREAWATER'])
+    pieces = pieces.assign(
+        POPULATION=pieces['FROM_BLOCK'].map(population).fillna(0) * share,
+        FROM_GEOID=pieces['FROM_BLOCK'].str[:prefix],
+        TO_GEOID=pieces['TO_BLOCK'].str[:prefix])
+    df = pieces.groupby(['FROM_GEOID', 'TO_GEOID'], sort=False)[
+        ['POPULATION', 'AREALAND_PART', 'AREAWATER_PART']].sum().reset_index()
+    people = population.groupby(population.index.str[:prefix]).sum()
+    df['FROM_POPULATION'] = df['FROM_GEOID'].map(people)
+    # A geography without people is split by land, or water.
+    df['WEIGHT'] = _shares(
+        df, 'FROM_GEOID', ['POPULATION', 'AREALAND_PART', 'AREAWATER_PART'],
+        ['FROM_POPULATION', None, None])
+    df = _with_remainder(df)
+    return df[['FROM_GEOID', 'TO_GEOID', 'AREALAND_PART', 'POPULATION',
+               'WEIGHT']]
+
+
+# ---------------------------------------------------------------------------
+# Applying a crosswalk
+# ---------------------------------------------------------------------------
+
+def apply_crosswalk(
+        df: pd.DataFrame,
+        crosswalk: pd.DataFrame,
+        *,
+        geoid: str = 'GEOID',
+        counts: Sequence[str] = (),
+) -> pd.DataFrame:
+    """Move data to a crosswalk's target geographies.
+
+    Each row's `counts` (as numbers) are split among its target
+    geographies by the crosswalk's weights and added up for each
+    target.  The part of a
+    geography that goes to no target (e.g. outside every 2020 place) is
+    dropped.  Rows whose geography isn't in the crosswalk pass through.
+
+    Only counts can be split and added up.  Recompute rates, shares and
+    medians from moved counts, or leave them: the other columns are kept
+    only for a target that's one whole source geography, and are missing
+    otherwise.
+
+    Args:
+        df: The data, one row per geography.
+        crosswalk: From `get_crosswalk` or
+            `uscensus.geo.county_crosswalk`: `FROM_GEOID`, `TO_GEOID` and
+            `WEIGHT`.
+        geoid: The column of GEOIDs; see `uscensus.geo.geoid` to make one
+            from Census Data API results.
+        counts: The columns of counts (people, households, dollars of
+            aggregate income, ...) to split and add up.
+
+    Returns:
+        A DataFrame with a row per target geography in the data, with
+        the same columns.
+
+    Example:
+        ```python
+        crosswalk = get_crosswalk(client, 'tract', 2010, 2020, state='RI')
+        moved = apply_crosswalk(tracts_2010, crosswalk, counts=['P001001'])
+        ```
+    """
+    merged = df.merge(crosswalk[['FROM_GEOID', 'TO_GEOID', 'WEIGHT']],
+                      how='left', left_on=geoid, right_on='FROM_GEOID',
+                      indicator=True)
+    unmatched = merged['_merge'] == 'left_only'
+    merged['TO_GEOID'] = merged['TO_GEOID'].mask(unmatched, merged[geoid])
+    merged['WEIGHT'] = merged['WEIGHT'].mask(unmatched, 1.0)
+    for column in counts:
+        # Census Data API counts may be strings.
+        merged[column] = pd.to_numeric(merged[column]) * merged['WEIGHT']
+    groups = merged.groupby('TO_GEOID', sort=False)
+    result = groups[list(counts)].sum(min_count=1)
+    # A target that's one whole source keeps the other columns.
+    whole = (groups.size() == 1) & (groups['WEIGHT'].first() == 1.0)
+    for column in df.columns:
+        if column != geoid and column not in counts:
+            result[column] = groups[column].first().where(whole)
+    result.index.name = geoid
+    return result.reset_index()[list(df.columns)]
+
+
+# ---------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------
+
+def get_crosswalk(
+        session: httpx.Client,
+        level: str,
+        from_year: int = 2010,
+        to_year: int = 2020,
+        *,
+        weight: str = 'land',
+        state: str | None = None,
+) -> pd.DataFrame:
+    """Return the weights from one census's geographies to the other's.
+
+    Land weights are the share of each source geography's land in each
+    target (of its water, for a geography that's all water).  Population
+    weights are the share of its people: each source block's census
+    population is split among the target blocks by land, and added up.
+
+    Args:
+        session: The client to download with.  Population weights query
+            the Census Data API, so give it an API key.
+        level: `'tract'`, `'block group'`, `'county subdivision'`,
+            `'place'` or `'zip code tabulation area'` (or `'zcta'`).
+        from_year: The census of the data's geographies, 2010 or 2020.
+        to_year: The census to move it to, the other one.
+        weight: `'land'` or `'population'` (tracts and block groups
+            only; one Census Data API query per county, so pass a state
+            or use `aget_crosswalk` for the whole country).
+        state: Only this state's source geographies (FIPS code or postal
+            abbreviation); not for ZCTAs.
+
+    Returns:
+        A DataFrame with `FROM_GEOID`, `TO_GEOID`, `AREALAND_PART` (the
+        land in both, in square meters), `POPULATION` for population
+        weights (the source census's people in both) and `WEIGHT`.  Each
+        source geography's weights add up to 1; a row without a
+        `TO_GEOID` is the part in no target geography (outside every
+        place or ZCTA, or in another state when `state` is given).
+
+    Raises:
+        ValueError: For an invalid geography, years, weight or state.
+    """
+    request = _Request(level, from_year, to_year, weight, state)
+    if weight == 'land':
+        return _land_weights(_get_table(session, request.level_url()),
+                             request)
+    pieces = _block_pieces([_get_table(session, url)
+                            for url in request.block_urls()], request)
+    url, _ = _POPULATION[from_year]
+    population = pd.concat([
+        _block_population(fetch(url, session,
+                                params=_population_params(from_year, c)))
+        for c in _counties(pieces)])
+    return _population_weights(pieces, population, request)
+
+
+async def aget_crosswalk(
+        session: httpx.AsyncClient,
+        level: str,
+        from_year: int = 2010,
+        to_year: int = 2020,
+        *,
+        weight: str = 'land',
+        state: str | None = None,
+) -> pd.DataFrame:
+    """See `get_crosswalk`."""
+    request = _Request(level, from_year, to_year, weight, state)
+    if weight == 'land':
+        return _land_weights(
+            await _aget_table(session, request.level_url()), request)
+    tables = await asyncio.gather(*(_aget_table(session, url)
+                                    for url in request.block_urls()))
+    pieces = _block_pieces(list(tables), request)
+    url, _ = _POPULATION[from_year]
+    responses = await asyncio.gather(*(
+        afetch(url, session, params=_population_params(from_year, c))
+        for c in _counties(pieces)))
+    population = pd.concat([_block_population(r) for r in responses])
+    return _population_weights(pieces, population, request)

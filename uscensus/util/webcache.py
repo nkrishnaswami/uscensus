@@ -27,6 +27,13 @@ def _redacted_url(url: httpx.URL) -> httpx.URL:
 # The host the API key (a client default param) is meant for.
 API_HOST = 'api.census.gov'
 
+# The pages the Census Data API redirects a request to when its key is
+# missing or invalid, and what each means.
+_KEY_ERROR_PAGES = {
+    'missing_key.html': 'needs an API key',
+    'invalid_key.html': 'rejected the API key',
+}
+
 
 def _build_request(session: httpx.Client | httpx.AsyncClient, url: str,
                    **kwargs) -> httpx.Request:
@@ -52,12 +59,22 @@ def _check_response(r: httpx.Response) -> httpx.Response:
     """Log cache status and raise `httpx.HTTPStatusError` for an error
     response.  The message includes the server's error text (the
     Census API explains bad requests in the body) and omits the API key.
+    Raise `CensusError` when the Census Data API redirected the request
+    to its page about a missing or invalid key.
     """
     url = _redacted_url(r.request.url)
     if r.extensions.get('from_cache'):
         _logger.debug(f'Cache hit for {url}')
     else:
         _logger.debug(f'Cache miss for {url}')
+    page = r.url.path.rsplit('/', 1)[-1]
+    if r.url.host == API_HOST and page in _KEY_ERROR_PAGES:
+        original = _redacted_url(r.history[0].request.url) if r.history else url
+        raise CensusError(
+            f'The Census Data API {_KEY_ERROR_PAGES[page]} (for url '
+            f'{original}): sign up for one at '
+            'https://api.census.gov/data/key_signup.html and pass it to '
+            'make_client(key=...)')
     if r.is_error:
         raise httpx.HTTPStatusError(
             f'{r.status_code} {r.reason_phrase} for url {url}: '
@@ -89,8 +106,9 @@ def make_client(*,
         key: A Census Data API key
             (https://api.census.gov/data/key_signup.html).  It's added
             to requests to api.census.gov, and never sent to other
-            hosts (TIGERweb, www2.census.gov, ...).  Light use works
-            without one.
+            hosts (TIGERweb, www2.census.gov, ...).  Data queries need
+            one; the metadata documents (the catalog, variables, ...)
+            don't.
         heuristic: An httpx-caching heuristic deciding how long to keep
             responses that don't say; by default 30 days.
         max_connections: The most connections open at once.
