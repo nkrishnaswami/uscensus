@@ -65,19 +65,19 @@ TABLES = {
 def downloads(monkeypatch):
     calls = []
 
-    def get_crosswalk(session, level, from_year, to_year, weight, state):
+    def get_crosswalk(client, level, from_year, to_year, weight, state):
         calls.append((level, from_year, to_year, weight, state))
         return _crosswalk(CROSSWALKS[from_year, to_year, state])
 
-    def get_table(session, url):
+    def get_table(client, url):
         calls.append(url)
         return TABLES[url]
 
-    async def aget_crosswalk(session, **kwargs):
-        return get_crosswalk(session, **kwargs)
+    async def aget_crosswalk(client, **kwargs):
+        return get_crosswalk(client, **kwargs)
 
-    async def aget_table(session, url):
-        return get_table(session, url)
+    async def aget_table(client, url):
+        return get_table(client, url)
 
     monkeypatch.setattr(harmonize_module, 'get_crosswalk', get_crosswalk)
     monkeypatch.setattr(harmonize_module, '_get_table', get_table)

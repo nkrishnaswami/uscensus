@@ -40,8 +40,8 @@ uv build
 ## Architecture
 
 **HTTP and caching (`uscensus/util/webcache.py`):**
-- `make_client(cache=..., key=..., sync=...)` builds an httpx client with httpx-caching on a datastore from `uscensus.util.datastores`: SQLAlchemy (sync or async) or a no-op store.
-- All requests go through `fetch` and `afetch`. These retry, and raise `CensusHTTPError` with the server's explanation from the response body, leaving the key out of messages and logs, or `CensusConnectionError` (from the httpx error) once the retries are used up. The Census Data API answers data queries without a valid key by redirecting to `missing_key.html` or `invalid_key.html`, which raises `CensusKeyError`.
+- `make_client(cache=..., key=...)` builds an httpx client with httpx-caching on a datastore from `uscensus.util.datastores`: SQLAlchemy (sync or async) or a no-op store (the default). The client is sync or async to match the store; `sync=` is only needed without one.
+- All requests go through `fetch(client, url, ...)` and `afetch`. These retry, and raise `CensusHTTPError` with the server's explanation from the response body, leaving the key out of messages and logs, or `CensusConnectionError` (from the httpx error) once the retries are used up. The Census Data API answers data queries without a valid key by redirecting to `missing_key.html` or `invalid_key.html`, which raises `CensusKeyError`.
 - **Errors (`uscensus/util/errors.py`):** everything raised about a service is a `CensusError`; argument mistakes stay `ValueError`/`TypeError`. Don't let httpx errors escape or subclass them: raise a `CensusError` `from` the httpx error, so httpx stays an implementation detail.
 - The API key is sent only to `api.census.gov`; `_build_request` strips it for other hosts.
 - The sync and async paths share helpers (`_prepare`, `_attempts`, `_outcome`). Keep them paired rather than duplicating the logic.
@@ -94,7 +94,9 @@ These match the existing code:
 - **Constants:** a comment above each explaining its value.
 - **Module sections:** separated by `# ----` banner comments.
 - **Internal helpers:** plain classes (e.g. `_ValueDomain`), not dataclasses. Reuse shared constants (e.g. `query._GEOGRAPHY_VARIABLES`) rather than redefining them.
-- **Sync and async APIs:** every public operation has both forms (`foo`/`afoo`, `query`/`aquery`, `variables`/`avariables`), sharing one implementation.
+- **Sync and async APIs:** every public operation has both forms (`foo`/`afoo`, `query`/`aquery`, `variables`/`avariables`), sharing one implementation. The async twin is always the name with an `a` prefix, for methods and properties too (`ageocode_rows`, `aweight_variables`).
+- **Clients:** a function or method that makes requests takes the httpx client as its first parameter, named `client` (never `session`).
+- **Names:** snake_case throughout, including arguments, methods and DataFrame columns the package names itself (upper snake case, e.g. `MATCHED_ADDRESS`); keep the Census APIs' own names where results come straight from them.
 - **Changelog:** record user-visible changes in `CHANGELOG.md` under the unreleased version.
 - **Example notebooks:** `Data API example.ipynb`, `Geography example.ipynb` and `Geocoder example.ipynb` demonstrate every public API; demonstrate new ones there. They're executed against the live services before committing (with matplotlib and mapclassify for the maps). Make sure no API key ends up in their outputs.
 - **Default branch:** `main`.

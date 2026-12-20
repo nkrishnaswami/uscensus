@@ -23,6 +23,11 @@ from uscensus.util.webcache import afetch, fetch
 
 BOUNDARY_RESOLUTIONS = ('20m', '5m', '500k')
 
+# The vintage of boundary files the functions use by default: the newest
+# published (GENZ2025) when this release was made.  Later releases may
+# move it forward; pass `vintage` to pin one.
+DEFAULT_VINTAGE = 2025
+
 # Downloads by _aget_boundaries, keyed like functools.cache keys
 # _get_boundaries: by client (identity) and arguments.
 _async_boundaries: dict[tuple, gpd.GeoDataFrame] = {}
@@ -62,23 +67,23 @@ def _read_layer(content: bytes, layer: str) -> gpd.GeoDataFrame:
 
 
 @cache
-def _get_boundaries(session: httpx.Client, resolution: str,
+def _get_boundaries(client: httpx.Client, resolution: str,
                     vintage: str | int, kind: str) -> gpd.GeoDataFrame:
     """Retrieve a cartographic boundary file geodatabase, and extract
     the `kind` ('state' or 'county') layer as a GeoDataFrame.
     """
-    response = fetch(_boundaries_url(resolution, vintage), session)
+    response = fetch(client, _boundaries_url(resolution, vintage))
     return _read_layer(response.content, _layer_name(kind, resolution, vintage))
 
 
-async def _aget_boundaries(session: httpx.AsyncClient, resolution: str,
+async def _aget_boundaries(client: httpx.AsyncClient, resolution: str,
                            vintage: str | int, kind: str) -> gpd.GeoDataFrame:
     """See `_get_boundaries`.  (async-cache's AsyncLRU, used before,
     recursed forever hashing the client.)
     """
-    key = (session, resolution, vintage, kind)
+    key = (client, resolution, vintage, kind)
     if key not in _async_boundaries:
-        response = await afetch(_boundaries_url(resolution, vintage), session)
+        response = await afetch(client, _boundaries_url(resolution, vintage))
         _async_boundaries[key] = _read_layer(
             response.content, _layer_name(kind, resolution, vintage))
     return _async_boundaries[key]
@@ -115,77 +120,77 @@ def _filter_counties(boundaries: gpd.GeoDataFrame,
 
 
 def get_county_boundaries(
-        session: httpx.Client,
+        client: httpx.Client,
         *,
         state: str | None = None,
-        vintage: str | int = 2021,
+        vintage: str | int = DEFAULT_VINTAGE,
         resolution: str = '20m') -> gpd.GeoDataFrame:
     """Return county boundaries for `vintage`, for one state if `state`
     (postal abbreviation, FIPS code or name) is given.
     """
     return _filter_counties(
-        _get_boundaries(session, resolution, vintage, 'county'), state)
+        _get_boundaries(client, resolution, vintage, 'county'), state)
 
 
 async def aget_county_boundaries(
-        session: httpx.AsyncClient,
+        client: httpx.AsyncClient,
         *,
         state: str | None = None,
-        vintage: str | int = 2021,
+        vintage: str | int = DEFAULT_VINTAGE,
         resolution: str = '20m') -> gpd.GeoDataFrame:
     """See `get_county_boundaries`."""
     return _filter_counties(
-        await _aget_boundaries(session, resolution, vintage, 'county'), state)
+        await _aget_boundaries(client, resolution, vintage, 'county'), state)
 
 
 def get_state_boundaries(
-        session: httpx.Client,
+        client: httpx.Client,
         *,
         state: str | None = None,
-        vintage: str | int = 2021,
+        vintage: str | int = DEFAULT_VINTAGE,
         resolution: str = '20m') -> gpd.GeoDataFrame:
     """Return state and territory boundaries for `vintage`, or one
     state's if `state` (postal abbreviation, FIPS code, GNIS code or
     name) is given.
     """
     return _filter_states(
-        _get_boundaries(session, resolution, vintage, 'state'), state)
+        _get_boundaries(client, resolution, vintage, 'state'), state)
 
 
 async def aget_state_boundaries(
-        session: httpx.AsyncClient,
+        client: httpx.AsyncClient,
         *,
         state: str | None = None,
-        vintage: str | int = 2021,
+        vintage: str | int = DEFAULT_VINTAGE,
         resolution: str = '20m') -> gpd.GeoDataFrame:
     """See `get_state_boundaries`."""
     return _filter_states(
-        await _aget_boundaries(session, resolution, vintage, 'state'), state)
+        await _aget_boundaries(client, resolution, vintage, 'state'), state)
 
 
 def get_state_codes(
-        session: httpx.Client,
+        client: httpx.Client,
         *,
-        vintage: str | int = 2021) -> pd.DataFrame:
+        vintage: str | int = DEFAULT_VINTAGE) -> pd.DataFrame:
     """Return a DataFrame with codes and names for US states and
     territories, for vintage.
     """
-    return get_state_boundaries(session, vintage=vintage)[_STATE_CODE_COLUMNS]
+    return get_state_boundaries(client, vintage=vintage)[_STATE_CODE_COLUMNS]
 
 
 async def aget_state_codes(
-        session: httpx.AsyncClient,
+        client: httpx.AsyncClient,
         *,
-        vintage: str | int = 2021) -> pd.DataFrame:
+        vintage: str | int = DEFAULT_VINTAGE) -> pd.DataFrame:
     """See `get_state_codes`."""
-    boundaries = await aget_state_boundaries(session, vintage=vintage)
+    boundaries = await aget_state_boundaries(client, vintage=vintage)
     return boundaries[_STATE_CODE_COLUMNS]
 
 
 def get_county_codes(
-        session: httpx.Client,
+        client: httpx.Client,
         *,
-        vintage: str | int = 2021,
+        vintage: str | int = DEFAULT_VINTAGE,
         state: str | None = None) -> pd.DataFrame:
     """Return a DataFrame with codes and names for US counties, for
     vintage, and for one state if `state` is given.
@@ -194,16 +199,16 @@ def get_county_codes(
     and `NAMELSAD` with it ("Richmond city" or "Richmond County"), which
     `uscensus.geo.names.match_names` matches against.
     """
-    boundaries = get_county_boundaries(session, vintage=vintage, state=state)
+    boundaries = get_county_boundaries(client, vintage=vintage, state=state)
     return boundaries[_COUNTY_CODE_COLUMNS]
 
 
 async def aget_county_codes(
-        session: httpx.AsyncClient,
+        client: httpx.AsyncClient,
         *,
-        vintage: str | int = 2021,
+        vintage: str | int = DEFAULT_VINTAGE,
         state: str | None = None) -> pd.DataFrame:
     """See `get_county_codes`."""
-    boundaries = await aget_county_boundaries(session, vintage=vintage,
+    boundaries = await aget_county_boundaries(client, vintage=vintage,
                                               state=state)
     return boundaries[_COUNTY_CODE_COLUMNS]

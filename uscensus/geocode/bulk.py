@@ -36,19 +36,26 @@ from uscensus.util.errors import CensusHTTPError, _connection_error
 
 _logger = logging.getLogger(__name__)
 
+# The results' columns.  The service answers with a CSV file without a
+# header; the names follow the single-request geocoder's
+# (`uscensus.geocode.single`).  KEY and INPUT_ADDRESS echo the request;
+# MATCH_STATUS is Match, No_Match or Tie; MATCH_TYPE is Exact or
+# Non_Exact; LON_LAT is "lon,lat" (see `parse_lonlat`); TIGER_LINE_ID and
+# SIDE locate the address on its street segment; STATE, COUNTY, TRACT
+# and BLOCK are the codes of the census block it's in.
 CENSUS_GEO_COLNAMES = [
-    'Key',
-    'In.Address',
-    'Match',
-    'Exact',
-    'Geo.Address',
-    'Geo.Lon.Lat',
-    'Geo.TIGER.LineID',
-    'Geo.TIGER.Side',
-    'Geo.FIPS.State',
-    'Geo.FIPS.County',
-    'Geo.Tract',
-    'Geo.Block',
+    'KEY',
+    'INPUT_ADDRESS',
+    'MATCH_STATUS',
+    'MATCH_TYPE',
+    'MATCHED_ADDRESS',
+    'LON_LAT',
+    'TIGER_LINE_ID',
+    'SIDE',
+    'STATE',
+    'COUNTY',
+    'TRACT',
+    'BLOCK',
 ]
 
 # Timeouts for the client the geocoder creates.  The service answers a
@@ -58,12 +65,12 @@ CENSUS_GEO_COLNAMES = [
 DEFAULT_TIMEOUT = httpx.Timeout(30.0, read=600.0)
 
 CENSUS_GEO_DTYPES = {
-    'Key': str,
-    'Geo.TIGER.LineID': str,
-    'Geo.FIPS.State': str,
-    'Geo.FIPS.County': str,
-    'Geo.Tract': str,
-    'Geo.Block': str,
+    'KEY': str,
+    'TIGER_LINE_ID': str,
+    'STATE': str,
+    'COUNTY': str,
+    'TRACT': str,
+    'BLOCK': str,
 }
 
 
@@ -78,7 +85,7 @@ Row5 = tuple[str, str, str, str, str]
 
 def _select_columns(df: pd.DataFrame, columns: Row4 | Row5) -> Iterable[Any]:
     """Extract key, street, city, state and ZIP columns from a DataFrame
-    as row tuples.  See `CensusBulkGeocoder.async_geocode_df`.
+    as row tuples.  See `CensusBulkGeocoder.ageocode_df`.
     """
     if len(columns) == 4:
         return df.loc[:, list(columns)].itertuples()
@@ -107,7 +114,7 @@ def _sync_variant(
         return asyncio.run(async_method(self, *args, **kwargs))
 
     async_name = async_method.__name__
-    name = async_name.removeprefix('async_')
+    name = async_name.removeprefix('a')
     wrapper.__name__ = name
     wrapper.__qualname__ = async_method.__qualname__.replace(async_name, name)
     if async_method.__doc__:
@@ -139,7 +146,7 @@ class Persister(ABC):
         """
 
     @abstractmethod
-    def persistTemp(self, rows: Iterable[Mapping[str, Any]]) -> None:
+    def save_chunk(self, rows: Iterable[Mapping[str, Any]]) -> None:
         """Save one chunk's rows.
 
         Args:
@@ -147,7 +154,7 @@ class Persister(ABC):
         """
 
     @abstractmethod
-    def persistFinal(self) -> pd.DataFrame:
+    def finish(self) -> pd.DataFrame:
         """Combine the saved chunks.
 
         Returns:
@@ -169,11 +176,11 @@ class FilePersister(Persister):
     final CSV file.
 
     Args:
-        tempOut: A filename template with one `{}` field for the chunk
-            number, e.g. `'parts/part-{}.csv'`.  `prepare` deletes files
-            matching the template, so an earlier run's chunks aren't
-            merged into this run's output.
-        finalOut: The filename of the combined CSV file.
+        chunk_template: A filename template with one `{}` field for
+            the chunk number, e.g. `'parts/part-{}.csv'`.  `prepare`
+            deletes files matching the template, so an earlier run's
+            chunks aren't merged into this run's output.
+        path: The filename of the combined CSV file.
 
     Missing directories in either path are created.
     """
@@ -184,9 +191,9 @@ class FilePersister(Persister):
     dtypes: Mapping[str, type[str]]
     idx: int
 
-    def __init__(self, tempOut: str, finalOut: str) -> None:
-        self.temp = tempOut
-        self.final = finalOut
+    def __init__(self, chunk_template: str, path: str) -> None:
+        self.temp = chunk_template
+        self.final = path
         self.idx = 0
         for path in (self.temp, self.final):
             if directory := os.path.dirname(path):
@@ -195,19 +202,19 @@ class FilePersister(Persister):
     def prepare(self, cols: list[str], dtypes: Mapping[str, type[str]]) -> None:
         self.cols = cols
         self.dtypes = dtypes
-        # Remove chunks left by an earlier run, which persistFinal
+        # Remove chunks left by an earlier run, which finish
         # would otherwise merge into this run's output.
         for stale in glob.glob(self.temp.format('*')):
             os.remove(stale)
         self.idx = 0
 
-    def persistTemp(self, rows: Iterable[Mapping[str, Any]]) -> None:
+    def save_chunk(self, rows: Iterable[Mapping[str, Any]]) -> None:
         with open(self.temp.format(f'{self.idx:04}'), 'w') as f:
             wr = csv.DictWriter(f, fieldnames=self.cols)
             wr.writerows(rows)
         self.idx += 1
 
-    def persistFinal(self) -> pd.DataFrame:
+    def finish(self) -> pd.DataFrame:
         with open(self.final, 'w') as f:
             f.write(','.join(self.cols))
             f.write('\n')
@@ -245,7 +252,11 @@ class SqlAlchemyPersister(Persister):
     cols: list[str] | None
     dtypes: Mapping[str, type[str]] | None
 
-    def __init__(self, connstr, table, extend_existing=False) -> None:
+    def __init__(self,
+                 connstr: str,
+                 table: str,
+                 extend_existing: bool = False,
+                 ) -> None:
         self.connstr = connstr
         self.engine = sqlalchemy.create_engine(self.connstr)
         self.tablename = table
@@ -273,7 +284,7 @@ class SqlAlchemyPersister(Persister):
             )
             md.create_all(bind=conn)
 
-    def persistTemp(self, rows: Iterable[Mapping[str, Any]]) -> None:
+    def save_chunk(self, rows: Iterable[Mapping[str, Any]]) -> None:
         if self.table is None or self.cols is None:
             raise ValueError('prepare() has not been called')
         # Keep only the table's columns (csv.DictReader puts any extra
@@ -286,7 +297,7 @@ class SqlAlchemyPersister(Persister):
             # SQLAlchemy 2 takes the rows as a single list ("executemany").
             conn.execute(self.table.insert(), values)
 
-    def persistFinal(self) -> pd.DataFrame:
+    def finish(self) -> pd.DataFrame:
         """Return every row in the table, as strings.
 
         Returns:
@@ -389,7 +400,7 @@ class CensusBulkGeocoder:
                 params=params,
                 files=files)
 
-    async def async_geocode_rows(self,
+    async def ageocode_rows(self,
                                   rows: Iterable[Iterable[Any]],
                                   *,
                                   retries: int = 3,
@@ -457,7 +468,7 @@ class CensusBulkGeocoder:
                     rdr = csv.DictReader(
                         StringIO(r.text),
                         fieldnames=CENSUS_GEO_COLNAMES)
-                    self.persister.persistTemp(rdr)
+                    self.persister.save_chunk(rdr)
                     return
                 _logger.warning(f'Failed req for chunk {chunkno}: '
                                 f'status_code={r.status_code}')
@@ -475,15 +486,15 @@ class CensusBulkGeocoder:
             await done
         _logger.debug(f'Processed {len(reqs)} responses')
 
-        return self.persister.persistFinal()
+        return self.persister.finish()
 
-    async def async_geocode_cols(
+    async def ageocode_cols(
         self,
         key: Iterable[str] | Iterable[int],
         street: Iterable[str],
         city: Iterable[str],
         state: Iterable[str],
-        zip5: Iterable[str],
+        zip_code: Iterable[str],
     ) -> pd.DataFrame:
         """Geocode addresses given as separate columns asynchronously.
 
@@ -492,15 +503,15 @@ class CensusBulkGeocoder:
             street: Street addresses.
             city: City names.
             state: State abbreviations.
-            zip5: ZIP codes, as strings.
+            zip_code: ZIP codes, as strings.
 
         Returns:
-            The results, as for `async_geocode_rows`.
+            The results, as for `ageocode_rows`.
         """
-        return await self.async_geocode_rows(
-            zip(key, street, city, state, zip5, strict=False))
+        return await self.ageocode_rows(
+            zip(key, street, city, state, zip_code, strict=False))
 
-    async def async_geocode_df(self, df: pd.DataFrame, columns: Row4 | Row5) -> pd.DataFrame:
+    async def ageocode_df(self, df: pd.DataFrame, columns: Row4 | Row5) -> pd.DataFrame:
         """Geocode the addresses in a DataFrame asynchronously.
 
         Args:
@@ -510,17 +521,17 @@ class CensusBulkGeocoder:
                 key, to use the index as the key.
 
         Returns:
-            The results, as for `async_geocode_rows`.
+            The results, as for `ageocode_rows`.
 
         Raises:
             ValueError: `columns` doesn't name 4 or 5 columns.
         """
-        return await self.async_geocode_rows(_select_columns(df, columns))
+        return await self.ageocode_rows(_select_columns(df, columns))
 
     # Blocking versions of the methods above, run with `asyncio.run`.
-    geocode_rows = _sync_variant(async_geocode_rows)
-    geocode_cols = _sync_variant(async_geocode_cols)
-    geocode_df = _sync_variant(async_geocode_df)
+    geocode_rows = _sync_variant(ageocode_rows)
+    geocode_cols = _sync_variant(ageocode_cols)
+    geocode_df = _sync_variant(ageocode_df)
 
 
 def _to_point(x: Any) -> Any:
@@ -537,7 +548,7 @@ def parse_lonlat(series: pd.Series) -> pd.Series:
     """Turn the geocoder's "lon,lat" strings into points.
 
     Args:
-        series: A `Geo.Lon.Lat` column.
+        series: A `LON_LAT` column.
 
     Returns:
         A shapely `Point` for each matched address, and None for each
@@ -558,8 +569,8 @@ def to_geodataframe(df: pd.DataFrame) -> gpd.GeoDataFrame:
         and latitude in NAD83, but no CRS is set.
 
     Raises:
-        ValueError: `df` has no `Geo.Lon.Lat` column.
+        ValueError: `df` has no `LON_LAT` column.
     """
-    if 'Geo.Lon.Lat' not in df.columns:
-        raise ValueError('DataFrame has no Geo.Lon.Lat column.')
-    return gpd.GeoDataFrame(df, geometry=parse_lonlat(df['Geo.Lon.Lat']))
+    if 'LON_LAT' not in df.columns:
+        raise ValueError('DataFrame has no LON_LAT column.')
+    return gpd.GeoDataFrame(df, geometry=parse_lonlat(df['LON_LAT']))

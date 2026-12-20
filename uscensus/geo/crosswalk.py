@@ -339,7 +339,7 @@ def apply_crosswalk(
 # ---------------------------------------------------------------------------
 
 def get_crosswalk(
-        session: httpx.Client,
+        client: httpx.Client,
         level: str,
         from_year: int = 2010,
         to_year: int = 2020,
@@ -355,7 +355,7 @@ def get_crosswalk(
     population is split among the target blocks by land, and added up.
 
     Args:
-        session: The client to download with.  Population weights query
+        client: The client to download with.  Population weights query
             the Census Data API, so give it an API key.
         level: `'tract'`, `'block group'`, `'county subdivision'`,
             `'place'` or `'zip code tabulation area'` (or `'zcta'`).
@@ -380,20 +380,20 @@ def get_crosswalk(
     """
     request = _Request(level, from_year, to_year, weight, state)
     if weight == 'land':
-        return _land_weights(_get_table(session, request.level_url()),
+        return _land_weights(_get_table(client, request.level_url()),
                              request)
-    pieces = _block_pieces([_get_table(session, url)
+    pieces = _block_pieces([_get_table(client, url)
                             for url in request.block_urls()], request)
     url, _ = _POPULATION[from_year]
     population = pd.concat([
-        _block_population(fetch(url, session,
+        _block_population(fetch(client, url,
                                 params=_population_params(from_year, c)))
         for c in _counties(pieces)])
     return _population_weights(pieces, population, request)
 
 
 async def aget_crosswalk(
-        session: httpx.AsyncClient,
+        client: httpx.AsyncClient,
         level: str,
         from_year: int = 2010,
         to_year: int = 2020,
@@ -405,13 +405,13 @@ async def aget_crosswalk(
     request = _Request(level, from_year, to_year, weight, state)
     if weight == 'land':
         return _land_weights(
-            await _aget_table(session, request.level_url()), request)
-    tables = await asyncio.gather(*(_aget_table(session, url)
+            await _aget_table(client, request.level_url()), request)
+    tables = await asyncio.gather(*(_aget_table(client, url)
                                     for url in request.block_urls()))
     pieces = _block_pieces(list(tables), request)
     url, _ = _POPULATION[from_year]
     responses = await asyncio.gather(*(
-        afetch(url, session, params=_population_params(from_year, c))
+        afetch(client, url, params=_population_params(from_year, c))
         for c in _counties(pieces)))
     population = pd.concat([_block_population(r) for r in responses])
     return _population_weights(pieces, population, request)

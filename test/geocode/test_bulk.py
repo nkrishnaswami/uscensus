@@ -36,8 +36,8 @@ def test_FilePersister(tmp_path):
     rows2 = [{'col1': 21, 'col2': 22}]
     pers.prepare(cols, {'col1': str, 'col2': str})
     assert cols == pers.cols
-    pers.persistTemp(rows1)
-    pers.persistTemp(rows2)
+    pers.save_chunk(rows1)
+    pers.save_chunk(rows2)
     files = sorted(glob.glob(pers.temp.format('*')))
     assert len(files) == 2
     assert os.path.split(pers.temp.format('0000')) == os.path.split(files[0])
@@ -48,7 +48,7 @@ def test_FilePersister(tmp_path):
     with open(files[1]) as f:
         rdr = csv.reader(f)
         assert next(rdr) == ['21', '22']
-    df = pers.persistFinal()
+    df = pers.finish()
     assert df.shape[0] == 2
     assert df.iloc[0].to_numpy().tolist() == ['11', '12']
     assert df.iloc[1].to_numpy().tolist() == ['21', '22']
@@ -61,9 +61,9 @@ def test_SqlAlchemyPersister(sqla_persister):
     rows2 = [{'col1': 21, 'col2': 22}]
     pers.prepare(cols, {'col1': str, 'col2': str})
     assert cols == pers.cols
-    pers.persistTemp(rows1)
-    pers.persistTemp(rows2)
-    df = pers.persistFinal()
+    pers.save_chunk(rows1)
+    pers.save_chunk(rows2)
+    df = pers.finish()
     assert df.shape[0] == 2
     assert df.iloc[0].to_numpy().tolist() == ['11', '12']
     assert df.iloc[1].to_numpy().tolist() == ['21', '22']
@@ -78,21 +78,21 @@ def test_CensusBulkGeocoder_df(sqla_persister):
           'Washington', 'DC', '20500']],
     )
     out = cgc.geocode_df(df, range(5))
-    out = out.set_index('Key')
+    out = out.set_index('KEY')
     row = out.loc['WH000']
-    assert row['Match'] == 'Match'
-    assert row['Exact'] == 'Exact'
-    assert row['Geo.Address'] \
+    assert row['MATCH_STATUS'] == 'Match'
+    assert row['MATCH_TYPE'] == 'Exact'
+    assert row['MATCHED_ADDRESS'] \
         == '1600 PENNSYLVANIA AVE NW, WASHINGTON, DC, 20500'
-    lon, lat = map(float, row['Geo.Lon.Lat'].split(','))
+    lon, lat = map(float, row['LON_LAT'].split(','))
     assert pytest.approx(-77.035, 0.0005) == lon
     assert pytest.approx(38.899, 0.0005) == lat
-    assert row['Geo.TIGER.LineID'] == '76225813'
-    assert row['Geo.TIGER.Side'] == 'L'
-    assert row['Geo.FIPS.State'] == '11'
-    assert row['Geo.FIPS.County'] == '001'
-    assert row['Geo.Tract'] == '980000'
-    assert row['Geo.Block'] == '1034'
+    assert row['TIGER_LINE_ID'] == '76225813'
+    assert row['SIDE'] == 'L'
+    assert row['STATE'] == '11'
+    assert row['COUNTY'] == '001'
+    assert row['TRACT'] == '980000'
+    assert row['BLOCK'] == '1034'
 
 
 @pytest.mark.network
@@ -102,21 +102,21 @@ def test_CensusBulkGeocoder_rows(sqla_persister):
     out = cgc.geocode_rows([
         ['WH000', '1600 Pennsylvania Ave NW',
          'Washington', 'DC', '20500']])
-    out = out.set_index('Key')
+    out = out.set_index('KEY')
     row = out.loc['WH000']
-    assert row['Match'] == 'Match'
-    assert row['Exact'] == 'Exact'
-    assert row['Geo.Address'] \
+    assert row['MATCH_STATUS'] == 'Match'
+    assert row['MATCH_TYPE'] == 'Exact'
+    assert row['MATCHED_ADDRESS'] \
         == '1600 PENNSYLVANIA AVE NW, WASHINGTON, DC, 20500'
-    lon, lat = map(float, row['Geo.Lon.Lat'].split(','))
+    lon, lat = map(float, row['LON_LAT'].split(','))
     assert pytest.approx(-77.035, 0.0005) == lon
     assert pytest.approx(38.899, 0.0005) == lat
-    assert row['Geo.TIGER.LineID'] == '76225813'
-    assert row['Geo.TIGER.Side'] == 'L'
-    assert row['Geo.FIPS.State'] == '11'
-    assert row['Geo.FIPS.County'] == '001'
-    assert row['Geo.Tract'] == '980000'
-    assert row['Geo.Block'] == '1034'
+    assert row['TIGER_LINE_ID'] == '76225813'
+    assert row['SIDE'] == 'L'
+    assert row['STATE'] == '11'
+    assert row['COUNTY'] == '001'
+    assert row['TRACT'] == '980000'
+    assert row['BLOCK'] == '1034'
 
 
 @pytest.mark.network
@@ -125,21 +125,21 @@ def test_CensusBulkGeocoder_cols(sqla_persister):
     cgc = CensusBulkGeocoder(pers)
     out = cgc.geocode_cols(['WH000'], ['1600 Pennsylvania Ave NW'],
                            ['Washington'], ['DC'], ['20500'])
-    out = out.set_index('Key')
+    out = out.set_index('KEY')
     row = out.loc['WH000']
-    assert row['Match'] == 'Match'
-    assert row['Exact'] == 'Exact'
-    assert row['Geo.Address'] \
+    assert row['MATCH_STATUS'] == 'Match'
+    assert row['MATCH_TYPE'] == 'Exact'
+    assert row['MATCHED_ADDRESS'] \
         == '1600 PENNSYLVANIA AVE NW, WASHINGTON, DC, 20500'
-    lon, lat = map(float, row['Geo.Lon.Lat'].split(','))
+    lon, lat = map(float, row['LON_LAT'].split(','))
     assert pytest.approx(-77.035, 0.0005) == lon
     assert pytest.approx(38.899, 0.0005) == lat
-    assert row['Geo.TIGER.LineID'] == '76225813'
-    assert row['Geo.TIGER.Side'] == 'L'
-    assert row['Geo.FIPS.State'] == '11'
-    assert row['Geo.FIPS.County'] == '001'
-    assert row['Geo.Tract'] == '980000'
-    assert row['Geo.Block'] == '1034'
+    assert row['TIGER_LINE_ID'] == '76225813'
+    assert row['SIDE'] == 'L'
+    assert row['STATE'] == '11'
+    assert row['COUNTY'] == '001'
+    assert row['TRACT'] == '980000'
+    assert row['BLOCK'] == '1034'
     gout = to_geodataframe(out)
     pt = gout.loc['WH000'].geometry
     assert pytest.approx(-77.035, 0.0005) == pt.x
@@ -220,19 +220,19 @@ def no_sleep(monkeypatch):
 
 
 def _check_results(out: pd.DataFrame) -> None:
-    out = out.set_index('Key').sort_index()
+    out = out.set_index('KEY').sort_index()
     assert list(out.index) == [row[0] for row in ADDRESSES]
-    assert list(out['Match']) == ['Match'] * 4 + ['No_Match']
-    assert out.loc['K0', 'Geo.Tract'] == '000100'
-    assert out.loc['K1', 'Geo.FIPS.County'] == '167'
-    assert pd.isna(out.loc['K4', 'Geo.Tract'])
+    assert list(out['MATCH_STATUS']) == ['Match'] * 4 + ['No_Match']
+    assert out.loc['K0', 'TRACT'] == '000100'
+    assert out.loc['K1', 'COUNTY'] == '167'
+    assert pd.isna(out.loc['K4', 'TRACT'])
 
 
 @pytest.mark.asyncio
 async def test_geocode_multiple_chunks(persister):
     service = MockGeocoder()
     async with httpx.AsyncClient(transport=httpx.MockTransport(service)) as client:
-        out = await CensusBulkGeocoder(persister, chunksize=2).async_geocode_rows(
+        out = await CensusBulkGeocoder(persister, chunksize=2).ageocode_rows(
             ADDRESSES, client=client)
     assert sorted(len(rows) for rows in service.requests) == [1, 2, 2]
     _check_results(out)
@@ -260,7 +260,7 @@ async def test_geocode_leaves_caller_client_open():
     async with httpx.AsyncClient(
             transport=httpx.MockTransport(MockGeocoder())) as client:
         with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
-            await CensusBulkGeocoder(pers).async_geocode_rows(
+            await CensusBulkGeocoder(pers).ageocode_rows(
                 ADDRESSES[:1], client=client)
         assert not client.is_closed
 
@@ -269,7 +269,7 @@ async def test_geocode_leaves_caller_client_open():
 async def test_geocode_empty_input(persister):
     async with httpx.AsyncClient(
             transport=httpx.MockTransport(MockGeocoder())) as client:
-        out = await CensusBulkGeocoder(persister).async_geocode_rows(
+        out = await CensusBulkGeocoder(persister).ageocode_rows(
             [], client=client)
     assert out.empty
     assert list(out.columns) == CENSUS_GEO_COLNAMES
@@ -280,7 +280,7 @@ async def test_geocode_retries_failed_chunk(no_sleep):
     service = MockGeocoder(failures=2)
     async with httpx.AsyncClient(transport=httpx.MockTransport(service)) as client:
         with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
-            out = await CensusBulkGeocoder(pers).async_geocode_rows(
+            out = await CensusBulkGeocoder(pers).ageocode_rows(
                 ADDRESSES, client=client)
     # The retried request still carries its upload.
     assert [len(rows) for rows in service.requests] == [5]
@@ -293,7 +293,7 @@ async def test_geocode_raises_after_retries(no_sleep):
     async with httpx.AsyncClient(transport=httpx.MockTransport(service)) as client:
         with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
             with pytest.raises(CensusHTTPError) as exc_info:
-                await CensusBulkGeocoder(pers).async_geocode_rows(
+                await CensusBulkGeocoder(pers).ageocode_rows(
                     ADDRESSES, client=client, retries=2)
     assert service.failures == 7  # the first try plus two retries
     assert exc_info.value.status_code >= 500
@@ -307,7 +307,7 @@ async def test_geocode_retries_transport_errors(no_sleep, error):
     service = MockGeocoder(failures=2, error=error)
     async with httpx.AsyncClient(transport=httpx.MockTransport(service)) as client:
         with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
-            out = await CensusBulkGeocoder(pers).async_geocode_rows(
+            out = await CensusBulkGeocoder(pers).ageocode_rows(
                 ADDRESSES, client=client)
     assert [len(rows) for rows in service.requests] == [5]
     _check_results(out)
@@ -319,7 +319,7 @@ async def test_geocode_raises_transport_error_after_retries(no_sleep):
     async with httpx.AsyncClient(transport=httpx.MockTransport(service)) as client:
         with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
             with pytest.raises(CensusConnectionError) as exc_info:
-                await CensusBulkGeocoder(pers).async_geocode_rows(
+                await CensusBulkGeocoder(pers).ageocode_rows(
                     ADDRESSES, client=client, retries=2)
     assert service.failures == 7
     assert type(exc_info.value.__cause__) is httpx.ConnectTimeout
@@ -345,11 +345,11 @@ def test_geocode_client_timeout(persister, monkeypatch, timeout):
 def test_SqlAlchemyPersister_rows_and_extra_fields():
     with SqlAlchemyPersister('sqlite://', 'test') as pers:
         pers.prepare(['a', 'b'], {'a': str, 'b': str})
-        pers.persistTemp([])
-        pers.persistTemp([{'a': '1', 'b': '2'}, {'a': '3', 'b': '4'},
+        pers.save_chunk([])
+        pers.save_chunk([{'a': '1', 'b': '2'}, {'a': '3', 'b': '4'},
                           {'a': '5', 'b': '6', None: ['extra']}])
-        pers.persistTemp([{'a': '7'}])
-        df = pers.persistFinal()
+        pers.save_chunk([{'a': '7'}])
+        df = pers.finish()
     assert df['a'].tolist() == ['1', '3', '5', '7']
     assert df['b'].iloc[:3].tolist() == ['2', '4', '6']
     assert pd.isna(df['b'].iloc[3])
@@ -360,21 +360,21 @@ def test_FilePersister_ignores_stale_parts(tmp_path):
     first = FilePersister(template, str(tmp_path / 'first.csv'))
     first.prepare(['a'], {'a': str})
     for value in ('old1', 'old2', 'old3'):
-        first.persistTemp([{'a': value}])
-    first.persistFinal()
+        first.save_chunk([{'a': value}])
+    first.finish()
 
     second = FilePersister(template, str(tmp_path / 'second.csv'))
     second.prepare(['a'], {'a': str})
-    second.persistTemp([{'a': 'new'}])
-    assert second.persistFinal()['a'].tolist() == ['new']
+    second.save_chunk([{'a': 'new'}])
+    assert second.finish()['a'].tolist() == ['new']
 
 
 def test_FilePersister_paths_without_directory(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     pers = FilePersister('part-{}.csv', 'final.csv')
     pers.prepare(['a'], {'a': str})
-    pers.persistTemp([{'a': 'x'}])
-    assert pers.persistFinal()['a'].tolist() == ['x']
+    pers.save_chunk([{'a': 'x'}])
+    assert pers.finish()['a'].tolist() == ['x']
 
 
 def test_parse_lonlat_skips_unmatched_addresses():
@@ -385,8 +385,8 @@ def test_parse_lonlat_skips_unmatched_addresses():
 
 
 def test_to_geodataframe_with_unmatched_addresses():
-    results = pd.DataFrame({'Key': ['a', 'b'], 'Match': ['Match', 'No_Match'],
-                            'Geo.Lon.Lat': ['-77.035,38.899', float('nan')]})
+    results = pd.DataFrame({'KEY': ['a', 'b'], 'MATCH_STATUS': ['Match', 'No_Match'],
+                            'LON_LAT': ['-77.035,38.899', float('nan')]})
     gdf = to_geodataframe(results)
     assert gdf.geometry[0].x == -77.035
     assert gdf.geometry.isna()[1]

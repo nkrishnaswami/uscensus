@@ -486,7 +486,7 @@ class QueryBuilderBase(ABC):
         """The `fetch` arguments for each request needed by the query."""
         return [{
             'url': self.dataset.api_url,
-            'session':  self.dataset.client,
+            'client':  self.dataset.client,
             'params': params,
         } for params in self._param_sets()]
 

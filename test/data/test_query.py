@@ -789,7 +789,7 @@ def _fake_fetch(rows_by_geo, calls):
     one row per geography in `rows_by_geo` (a dict of geography code to
     a dict of field values; missing fields get "1").
     """
-    def fetch(url, session, params):
+    def fetch(client, url, params):
         calls.append(params)
         fields = [f for f in params['get'].split(',') if f]
         header = fields + ['state']

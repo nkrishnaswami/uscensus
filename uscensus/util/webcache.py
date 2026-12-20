@@ -7,13 +7,14 @@ import asyncio
 import logging
 import time
 from collections.abc import Sequence
-from typing import Any, TypedDict, cast
+from typing import Any, Literal, TypedDict, cast, overload
 
 import httpx
 from httpx_caching import AsyncCachingTransport, CachingClient, SyncCachingTransport
 from httpx_caching._heuristics import BaseHeuristic, ExpiresAfterHeuristic
 
 from uscensus.util.datastores.datastore import AsyncDataStore, SyncDataStore
+from uscensus.util.datastores.nop import AsyncNopDataStore, SyncNopDataStore
 from uscensus.util.errors import (
     CensusError,
     CensusHTTPError,
@@ -40,14 +41,14 @@ _KEY_ERROR_PAGES = {
 }
 
 
-def _build_request(session: httpx.Client | httpx.AsyncClient, url: str,
+def _build_request(client: httpx.Client | httpx.AsyncClient, url: str,
                    **kwargs) -> httpx.Request:
     """Build a GET request.  build_request (unlike constructing
     httpx.Request directly) merges in the client's default params,
     such as the Census Data API key; drop the key for other hosts
     (e.g. TIGERweb or www2.census.gov), which don't need it.
     """
-    req = session.build_request('GET', url, **kwargs)
+    req = client.build_request('GET', url, **kwargs)
     if req.url.host != API_HOST and 'key' in req.url.params:
         req.url = req.url.copy_remove_param('key')
     return req
@@ -88,47 +89,109 @@ def _check_response(r: httpx.Response) -> httpx.Response:
     return r
 
 
-def make_client(*,
-                cache,
-                key=None,
-                heuristic=ExpiresAfterHeuristic(days=30),
-                max_connections=10,
-                sync=False,
-                transport: httpx.AsyncBaseTransport | httpx.BaseTransport | None = None,
-                ) -> httpx.AsyncClient | httpx.Client:
+@overload
+def make_client(
+        *,
+        cache: SyncDataStore | None = None,
+        key: str | None = None,
+        cache_days: float = 30,
+        max_connections: int = 10,
+        sync: Literal[True] | None = None,
+        transport: httpx.BaseTransport | None = None,
+) -> httpx.Client: ...
+
+
+@overload
+def make_client(
+        *,
+        cache: AsyncDataStore,
+        key: str | None = None,
+        cache_days: float = 30,
+        max_connections: int = 10,
+        sync: Literal[False] | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+) -> httpx.AsyncClient: ...
+
+
+@overload
+def make_client(
+        *,
+        cache: None = None,
+        key: str | None = None,
+        cache_days: float = 30,
+        max_connections: int = 10,
+        sync: Literal[False],
+        transport: httpx.AsyncBaseTransport | None = None,
+) -> httpx.AsyncClient: ...
+
+
+def make_client(
+        *,
+        cache: SyncDataStore | AsyncDataStore | None = None,
+        key: str | None = None,
+        cache_days: float = 30,
+        max_connections: int = 10,
+        sync: bool | None = None,
+        transport: httpx.AsyncBaseTransport | httpx.BaseTransport | None = None,
+) -> httpx.AsyncClient | httpx.Client:
     """Create an httpx client that caches responses in a datastore.
 
     Census metadata and data change rarely, so caching avoids
-    refetching them; responses are kept for `heuristic`'s lifetime
-    unless the server says otherwise.
+    refetching them; responses are kept for `cache_days` days unless
+    the server says otherwise.
+
+    The client is an `httpx.Client` or an `httpx.AsyncClient` to match
+    `cache`; without a cache, it's an `httpx.Client` unless
+    `sync=False`.
 
     Args:
-        cache: Where to cache responses: a `SyncDataStore` with
-            `sync=True`, otherwise an `AsyncDataStore`.  For example,
+        cache: Where to cache responses: a `SyncDataStore` for an
+            `httpx.Client`, or an `AsyncDataStore` for an
+            `httpx.AsyncClient`.  For example,
             `SyncSqlAlchemyDataStore('sqlite:///census-cache.db')`
             keeps the cache between sessions, and
             `SyncSqlAlchemyDataStore('sqlite://')` keeps it in memory.
+            By default nothing is cached.
         key: A Census Data API key
             (https://api.census.gov/data/key_signup.html).  It's added
             to requests to api.census.gov, and never sent to other
             hosts (TIGERweb, www2.census.gov, ...).  Data queries need
             one; the metadata documents (the catalog, variables, ...)
             don't.
-        heuristic: An httpx-caching heuristic deciding how long to keep
-            responses that don't say; by default 30 days.
+        cache_days: How many days to keep responses that don't say how
+            long they're good for.
         max_connections: The most connections open at once.
-        sync: Whether to create an `httpx.Client`, rather than an
-            `httpx.AsyncClient`.
+        sync: Whether to create an `httpx.Client` (True) or an
+            `httpx.AsyncClient` (False).  Only needed without a
+            `cache`; with one, it must match it.
         transport: An httpx transport to send requests through, e.g. an
             `httpx.MockTransport` in tests: an `httpx.BaseTransport`
-            with `sync=True`, otherwise an `httpx.AsyncBaseTransport`.
+            for an `httpx.Client`, otherwise an
+            `httpx.AsyncBaseTransport`.
 
     Returns:
-        An `httpx.Client` if `sync`, otherwise an `httpx.AsyncClient`.
+        An `httpx.Client` or an `httpx.AsyncClient`.
 
     Raises:
-        TypeError: `cache` or `transport` doesn't match `sync`.
+        TypeError: `cache`, `sync` and `transport` don't match.
+        ValueError: `cache_days` isn't positive.
+
+    Example:
+        ```python
+        from uscensus.util import SyncSqlAlchemyDataStore, make_client
+
+        client = make_client(
+            cache=SyncSqlAlchemyDataStore('sqlite:///census-cache.db'),
+            key=api_key)
+        ```
     """
+    if not cache_days > 0:
+        raise ValueError(f'cache_days must be positive, not {cache_days}')
+    if sync is None:
+        sync = not isinstance(cache, AsyncDataStore)
+    if cache is None:
+        cache = SyncNopDataStore() if sync else AsyncNopDataStore()
+    heuristic = ExpiresAfterHeuristic(days=cache_days)
     params = None
     if key:
         params = {'key': key}
@@ -171,20 +234,20 @@ def make_client(*,
         **caching_client_args)
 
 
-def _prepare(url: str, session: httpx.Client | httpx.AsyncClient,
+def _prepare(url: str, client: httpx.Client | httpx.AsyncClient,
              expected: type, other: type, mismatch: str,
              **kwargs) -> httpx.Request:
-    """Check that `session` is a caching client with an `expected`
+    """Check that `client` is a caching client with an `expected`
     transport, raising CensusError(mismatch) for an `other` one, and
     build the request.
     """
     _logger.debug(f'Fetching: {url}')
-    transport = session._transport  # noqa: SLF001
+    transport = client._transport  # noqa: SLF001
     if isinstance(transport, other):
         raise CensusError(mismatch)
     if not isinstance(transport, expected):
         raise CensusError('Caching not enabled in httpx client')
-    return _build_request(session, url, **kwargs)
+    return _build_request(client, url, **kwargs)
 
 
 def _attempts(retries: int) -> range:
@@ -225,8 +288,8 @@ def _log_attempt(req: httpx.Request, attempt: int, retries: int) -> None:
 
 
 async def afetch(
+        client: httpx.AsyncClient,
         url: str,
-        session: httpx.AsyncClient,
         *,
         retries: int = 3,
         **kwargs) -> httpx.Response:
@@ -240,7 +303,7 @@ async def afetch(
 
     Args:
         url: The URL to get.
-        session: An `httpx.AsyncClient` from `make_client`.
+        client: An `httpx.AsyncClient` from `make_client`.
         retries: How many attempts to make in all.
         **kwargs: More arguments for `httpx.AsyncClient.build_request`,
             e.g. `params`.
@@ -257,13 +320,13 @@ async def afetch(
         uscensus.util.CensusKeyError: The Census Data API turned the
             request away for a missing or invalid key.
     """
-    req = _prepare(url, session, AsyncCachingTransport, SyncCachingTransport,
+    req = _prepare(url, client, AsyncCachingTransport, SyncCachingTransport,
                    'Async fetch with sync httpx client', **kwargs)
     for attempt in _attempts(retries):
         _log_attempt(req, attempt, retries)
         result: httpx.Response | httpx.RequestError
         try:
-            result = await session.send(req)
+            result = await client.send(req)
         except httpx.RequestError as e:
             result = e
         if (response := _outcome(result, attempt, retries)) is not None:
@@ -273,23 +336,23 @@ async def afetch(
 
 
 def fetch(
+        client: httpx.Client,
         url: str,
-        session: httpx.Client,
         *,
         retries: int = 3,
         **kwargs) -> httpx.Response:
     """Get a URL with a client from `make_client`, retrying failures.
 
     The blocking version of `afetch`, which describes the arguments;
-    `session` is an `httpx.Client`.
+    `client` is an `httpx.Client`.
     """
-    req = _prepare(url, session, SyncCachingTransport, AsyncCachingTransport,
+    req = _prepare(url, client, SyncCachingTransport, AsyncCachingTransport,
                    'Sync fetch with async httpx client', **kwargs)
     for attempt in _attempts(retries):
         _log_attempt(req, attempt, retries)
         result: httpx.Response | httpx.RequestError
         try:
-            result = session.send(req)
+            result = client.send(req)
         except httpx.RequestError as e:
             result = e
         if (response := _outcome(result, attempt, retries)) is not None:

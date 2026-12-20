@@ -370,7 +370,7 @@ def _finish(plan: _Plan, data: pd.DataFrame, data_downloads: dict,
 
 
 def harmonize(
-        session: httpx.Client,
+        client: httpx.Client,
         df: pd.DataFrame,
         to: pd.DataFrame | int,
         *,
@@ -393,7 +393,7 @@ def harmonize(
     where a geography is one whole source geography.
 
     Args:
-        session: The client to download crosswalks with; population
+        client: The client to download crosswalks with; population
             weights query the Census Data API, so give it an API key.
         df: The results to move: counties, tracts, block groups, county
             subdivisions, places or ZCTAs.
@@ -429,15 +429,15 @@ def harmonize(
     downloads = {}
     for need in plan.downloads():
         if need[0] == 'crosswalk':
-            downloads[need] = get_crosswalk(session,
+            downloads[need] = get_crosswalk(client,
                                             **plan.crosswalk_args(need[1]))
         else:
-            downloads[need] = _get_table(session, need[1])
+            downloads[need] = _get_table(client, need[1])
     return _finish(plan, data, downloads, counts)
 
 
 async def aharmonize(
-        session: httpx.AsyncClient,
+        client: httpx.AsyncClient,
         df: pd.DataFrame,
         to: pd.DataFrame | int,
         *,
@@ -451,7 +451,7 @@ async def aharmonize(
     plan, data = _prepare(df, to, level, dataset, vintage, weight)
     needs = plan.downloads()
     results = await asyncio.gather(*(
-        aget_crosswalk(session, **plan.crosswalk_args(n[1]))
-        if n[0] == 'crosswalk' else _aget_table(session, n[1])
+        aget_crosswalk(client, **plan.crosswalk_args(n[1]))
+        if n[0] == 'crosswalk' else _aget_table(client, n[1])
         for n in needs))
     return _finish(plan, data, dict(zip(needs, results)), counts)

@@ -157,7 +157,7 @@ def _assign(
 # ---------------------------------------------------------------------------
 
 def get_zcta_relationships(
-        session: httpx.Client,
+        client: httpx.Client,
         to: str = 'county',
         *,
         state: str | None = None,
@@ -166,7 +166,7 @@ def get_zcta_relationships(
     places, one row per overlap.
 
     Args:
-        session: The client to download with.
+        client: The client to download with.
         to: `'county'`, `'county subdivision'` or `'place'`.
         state: Only overlaps with this state's geographies (FIPS code or
             postal abbreviation).  A ZCTA can cross a state line.
@@ -183,23 +183,23 @@ def get_zcta_relationships(
     Raises:
         ValueError: For an invalid `to` or state.
     """
-    raw = _get_table(session, _url(to))
+    raw = _get_table(client, _url(to))
     return _filter_state(_relationships(raw, to), state)
 
 
 async def aget_zcta_relationships(
-        session: httpx.AsyncClient,
+        client: httpx.AsyncClient,
         to: str = 'county',
         *,
         state: str | None = None,
 ) -> pd.DataFrame:
     """See `get_zcta_relationships`."""
-    raw = await _aget_table(session, _url(to))
+    raw = await _aget_table(client, _url(to))
     return _filter_state(_relationships(raw, to), state)
 
 
 def assign_zips(
-        session: httpx.Client,
+        client: httpx.Client,
         zips: Iterable[object],
         to: str = 'county',
         *,
@@ -213,7 +213,7 @@ def assign_zips(
     `min_share` can require more.
 
     Args:
-        session: The client to download with.
+        client: The client to download with.
         zips: The ZIP codes, in any form `normalize_zip` accepts; a
             Series keeps its index.
         to: `'county'`, `'county subdivision'` or `'place'`.
@@ -237,16 +237,16 @@ def assign_zips(
         assign_zips(client, ['10118', '02134-1234', 2138])[['ZCTA', 'NAME']]
         ```
     """
-    return _assign(get_zcta_relationships(session, to), zips, min_share)
+    return _assign(get_zcta_relationships(client, to), zips, min_share)
 
 
 async def aassign_zips(
-        session: httpx.AsyncClient,
+        client: httpx.AsyncClient,
         zips: Iterable[object],
         to: str = 'county',
         *,
         min_share: float = 0.0,
 ) -> pd.DataFrame:
     """See `assign_zips`."""
-    return _assign(await aget_zcta_relationships(session, to), zips,
+    return _assign(await aget_zcta_relationships(client, to), zips,
                    min_share)
