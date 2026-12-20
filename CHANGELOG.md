@@ -19,6 +19,10 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   names that match several areas ambiguous unless told what to prefer.
 - `get_county_codes` returns `NAMELSAD` ("Richmond city", "Richmond
   County") too.
+- Example notebooks for geography (`Geography example.ipynb`) and the
+  geocoder (`Geocoder example.ipynb`); the Census Data API notebook now
+  also shows special values, validation errors, `search_variables_across`,
+  `set_descriptive`, `set_avg` and `fetch`.
 
 ### Changed
 - `uscensus.tiger` is renamed `uscensus.geo`, since it covers more than
@@ -29,6 +33,14 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `uscensus.tiger` and its modules (`uscensus.tiger.tigerweb`,
   `uscensus.tiger.states`) still work, as aliases of the new names, but
   warn when imported.
+
+### Fixed
+- An async client with an in-memory SQLite cache (`sqlite+aiosqlite://`)
+  failed with "no such table" when requests ran concurrently: each
+  connection had its own empty database. The datastore now keeps one
+  connection for an in-memory database and runs one operation at a time.
+- `parse_lonlat` and `to_geodataframe` failed on results with unmatched
+  addresses; those now have no geometry.
 
 ## [0.4.0] - 2026-12-18
 

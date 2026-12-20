@@ -1,6 +1,8 @@
 """Datastores that cache responses in a database, with SQLAlchemy."""
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 import zlib
 
@@ -8,10 +10,20 @@ import sqlalchemy
 from httpx_caching._models import Response
 from httpx_caching._serializer import Serializer as ResponseSerializer
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.pool import StaticPool
 
 from uscensus.util.datastores.datastore import AsyncDataStore, SyncDataStore
 
 _logger = logging.getLogger(__name__)
+
+
+def _in_memory(connstr: str) -> bool:
+    """Whether `connstr` names an in-memory SQLite database, which
+    exists only within one connection.
+    """
+    url = sqlalchemy.engine.make_url(connstr)
+    return (url.get_backend_name() == 'sqlite'
+            and url.database in (None, '', ':memory:'))
 
 
 class AsyncSqlAlchemyDataStore(AsyncDataStore):
@@ -24,6 +36,10 @@ class AsyncSqlAlchemyDataStore(AsyncDataStore):
             `'sqlite+aiosqlite:///census-cache.db'`, or
             `'sqlite+aiosqlite://'` for an in-memory cache.
         table_name: The table to keep responses in.
+
+    An in-memory database exists only within one connection, so for one
+    the datastore keeps a single connection and runs one operation at a
+    time on it, letting concurrent requests share the cache.
     """
 
     connstr: str
@@ -35,7 +51,15 @@ class AsyncSqlAlchemyDataStore(AsyncDataStore):
     def __init__(self, connstr: str, table_name: str = 'urlcache') -> None:
         _logger.debug(f'create: Instantiating async connection to {connstr}')
         self.connstr = connstr
-        self.aengine = create_async_engine(self.connstr, logging_name=__name__)
+        self._in_memory = _in_memory(connstr)
+        self._lock: asyncio.Lock | None = None
+        self._lock_loop: asyncio.AbstractEventLoop | None = None
+        if self._in_memory:
+            self.aengine = create_async_engine(
+                self.connstr, logging_name=__name__, poolclass=StaticPool)
+        else:
+            self.aengine = create_async_engine(self.connstr,
+                                               logging_name=__name__)
         self.md = sqlalchemy.MetaData()
         self.table = sqlalchemy.Table(
             table_name,
@@ -48,6 +72,18 @@ class AsyncSqlAlchemyDataStore(AsyncDataStore):
                               nullable=False),
         )
         self._async_initialized = False
+
+    def _serialized(self) -> contextlib.AbstractAsyncContextManager:
+        """A lock around each operation for an in-memory database's one
+        connection (one per event loop, since a lock belongs to one), or
+        nothing.
+        """
+        if not self._in_memory:
+            return contextlib.nullcontext()
+        loop = asyncio.get_running_loop()
+        if self._lock is None or self._lock_loop is not loop:
+            self._lock, self._lock_loop = asyncio.Lock(), loop
+        return self._lock
 
     async def _finish_async_init(self):
         if not self._async_initialized:
@@ -67,6 +103,11 @@ class AsyncSqlAlchemyDataStore(AsyncDataStore):
     async def aget(self, key: str) -> tuple[Response | None,
                                             dict | None]:
         _logger.debug(f'aget: key={key}')
+        async with self._serialized():
+            return await self._aget(key)
+
+    async def _aget(self, key: str) -> tuple[Response | None,
+                                             dict | None]:
         await self._finish_async_init()
         async with self.aengine.connect() as conn:
             result = await conn.execute(
@@ -84,32 +125,34 @@ class AsyncSqlAlchemyDataStore(AsyncDataStore):
 
     async def adelete(self, key: str) -> None:
         _logger.debug(f'adelete: key={key}')
-        await self._finish_async_init()
-        async with self.aengine.connect() as conn:
-            async with conn.begin():
-                await conn.execute(
-                    sqlalchemy.delete(self.table).where(
-                        self.table.c.key == key))
+        async with self._serialized():
+            await self._finish_async_init()
+            async with self.aengine.connect() as conn:
+                async with conn.begin():
+                    await conn.execute(
+                        sqlalchemy.delete(self.table).where(
+                            self.table.c.key == key))
 
     async def aset(self, key: str, response: Response,
                    vary_header_data: dict,
                    response_body: bytes) -> None:
         _logger.debug(f'aset: key={key}')
-        await self._finish_async_init()
-        async with self.aengine.connect() as conn:
-            async with conn.begin():
-                await conn.execute(
-                    sqlalchemy.delete(self.table).where(
-                        self.table.c.key == key))
-                await conn.execute(
-                    sqlalchemy.insert(self.table).values({
-                        self.table.c.key: key,
-                        self.table.c.data: zlib.compress(
-                            ResponseSerializer().dumps(
-                                response,
-                                vary_header_data,
-                                response_body)),
-                    }))
+        async with self._serialized():
+            await self._finish_async_init()
+            async with self.aengine.connect() as conn:
+                async with conn.begin():
+                    await conn.execute(
+                        sqlalchemy.delete(self.table).where(
+                            self.table.c.key == key))
+                    await conn.execute(
+                        sqlalchemy.insert(self.table).values({
+                            self.table.c.key: key,
+                            self.table.c.data: zlib.compress(
+                                ResponseSerializer().dumps(
+                                    response,
+                                    vary_header_data,
+                                    response_body)),
+                        }))
 
     async def aclose(self):
         """Do nothing: connections are opened and closed per request."""
