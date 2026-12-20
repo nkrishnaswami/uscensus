@@ -134,6 +134,10 @@ Each match says how it was made (`exact`, `normalized`, `compact` or
 as a city and a township of the same name, is left `ambiguous` unless you
 pass `prefer`; `find_names` lists the candidates.
 
+`assign_zips` assigns ZIP codes to the county, county subdivision or place
+with the most of their ZIP Code Tabulation Area's land, and
+`get_zcta_relationships` lists every overlap.
+
 ## Development
 Run the tests with `uv run pytest`. Tests that call live Census services
 (real boundary file downloads and the geocoder) are marked `network` and skipped by

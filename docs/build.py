@@ -22,6 +22,7 @@ MODULES = [
     'uscensus.geo.boundaries',
     'uscensus.geo.codes',
     'uscensus.geo.names',
+    'uscensus.geo.zcta',
     'uscensus.geocode',
     'uscensus.geocode.bulk',
     'uscensus.util',

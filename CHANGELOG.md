@@ -19,6 +19,12 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   names that match several areas ambiguous unless told what to prefer.
 - `get_county_codes` returns `NAMELSAD` ("Richmond city", "Richmond
   County") too.
+- ZIP codes, in `uscensus.geo.zcta`: `get_zcta_relationships` lists how
+  2020 ZIP Code Tabulation Areas overlap counties, county subdivisions and
+  places, with land shares, from the Census Bureau's relationship files;
+  `assign_zips` assigns ZIP codes to the geography with the most of their
+  land (optionally only above `min_share`); and `normalize_zip` cleans up
+  ZIP+4 codes and ZIP codes that lost their leading zeros.
 - Example notebooks for geography (`Geography example.ipynb`) and the
   geocoder (`Geocoder example.ipynb`); the Census Data API notebook now
   also shows special values, validation errors, `search_variables_across`,
