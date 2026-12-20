@@ -12,6 +12,7 @@ from uscensus.geocode.single import (
 )
 from uscensus.util.datastores import AsyncNopDataStore, SyncNopDataStore
 from uscensus.util.webcache import make_client
+from uscensus.util.errors import CensusHTTPError
 
 # ---------------------------------------------------------------------------
 # A fake geocoder, answering like the real one (trimmed)
@@ -141,7 +142,7 @@ def test_point_out_of_range(client, server, lon, lat):
 
 
 def test_service_error_explained(client):
-    with pytest.raises(httpx.HTTPStatusError,
+    with pytest.raises(CensusHTTPError,
                        match='X coordinate must be a number'):
         geocode_point(client, 0.0, 0.0)
 

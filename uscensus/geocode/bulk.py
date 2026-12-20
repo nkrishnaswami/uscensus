@@ -32,6 +32,7 @@ import httpx
 import pandas as pd
 import shapely
 import sqlalchemy
+from uscensus.util.errors import CensusHTTPError, _connection_error
 
 _logger = logging.getLogger(__name__)
 
@@ -414,10 +415,11 @@ class CensusBulkGeocoder:
             `CENSUS_GEO_COLNAMES`.
 
         Raises:
-            httpx.HTTPStatusError: A chunk still got an error response
-                after `retries` retries.
-            httpx.TransportError: A chunk still failed to connect or
-                timed out after `retries` retries.
+            uscensus.util.CensusHTTPError: A chunk still got an error
+                response after `retries` retries.
+            uscensus.util.CensusConnectionError: A chunk still got no
+                usable answer (it failed to connect or timed out) after
+                `retries` retries.
         """
         if client is not None:
             return await self._geocode_rows(rows, retries=retries, client=client)
@@ -442,11 +444,12 @@ class CensusBulkGeocoder:
                     await asyncio.sleep(3**(retry - 1))
                 try:
                     r = await client.send(request)
-                except httpx.TransportError as exc:
+                except httpx.RequestError as exc:
                     _logger.warning(f'Failed req for chunk {chunkno}: '
                                     f'{type(exc).__name__}: {exc}')
                     if retry >= retries:
-                        raise
+                        raise _connection_error(exc, request.url,
+                                                retries + 1) from exc
                     continue
                 _logger.debug(f'Finished req for chunk {chunkno}: '
                               f'status {r.status_code}')
@@ -460,10 +463,11 @@ class CensusBulkGeocoder:
                                 f'status_code={r.status_code}')
                 if retry >= retries:
                     # Don't silently return results missing this chunk.
-                    r.raise_for_status()
-                    raise httpx.HTTPStatusError(
-                        f'Unexpected status {r.status_code} for chunk {chunkno}',
-                        request=r.request, response=r)
+                    raise CensusHTTPError(
+                        f'{r.status_code} {r.reason_phrase} for chunk '
+                        f'{chunkno} after {retries + 1} attempts: '
+                        f'{r.text.strip()[:500]}',
+                        url=str(r.request.url), response=r)
 
         _logger.debug(f'Processing {len(reqs)} requests')
         for done in asyncio.as_completed(

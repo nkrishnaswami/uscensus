@@ -19,6 +19,7 @@ import pandas as pd
 
 from uscensus.data.model import USCensusBaseModel, Variable
 from uscensus.data.specialvalues import special_values
+from uscensus.util.errors import CensusError
 from uscensus.util.webcache import afetch, fetch
 
 if TYPE_CHECKING:
@@ -30,13 +31,14 @@ if TYPE_CHECKING:
 _logger = logging.getLogger(__name__)
 
 
-class NoMatchingGeoLevelError(ExceptionGroup, ValueError):
+class NoMatchingGeoLevelError(ExceptionGroup, ValueError, CensusError):
     """No geography level matches the requested "for" and "in"
     geographies.  The `exceptions` attribute holds the reason each
     candidate level was rejected.
 
-    This is both an `ExceptionGroup` and a `ValueError`, so it can be
-    caught along with the builders' other validation errors.
+    This is an `ExceptionGroup`, a `ValueError` (so it can be caught
+    along with the builders' other validation errors) and a
+    `uscensus.util.CensusError`.
     """
 
 
@@ -511,7 +513,7 @@ class QueryBuilderBase(ABC):
                 dataset, e.g. no fields, a missing required variable,
                 or geographies no level accepts
                 (`NoMatchingGeoLevelError`).
-            httpx.HTTPStatusError: The API rejected the query; the
+            uscensus.util.CensusHTTPError: The API rejected the query; the
                 message includes its explanation.
         """
         return self._with_geography(self._combine([

@@ -17,6 +17,7 @@ from uscensus.geocode.bulk import (
     parse_lonlat,
     to_geodataframe,
 )
+from uscensus.util.errors import CensusConnectionError, CensusHTTPError
 
 _logger = logging.getLogger(__name__)
 
@@ -291,10 +292,12 @@ async def test_geocode_raises_after_retries(no_sleep):
     service = MockGeocoder(failures=10)
     async with httpx.AsyncClient(transport=httpx.MockTransport(service)) as client:
         with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
-            with pytest.raises(httpx.HTTPStatusError):
+            with pytest.raises(CensusHTTPError) as exc_info:
                 await CensusBulkGeocoder(pers).async_geocode_rows(
                     ADDRESSES, client=client, retries=2)
     assert service.failures == 7  # the first try plus two retries
+    assert exc_info.value.status_code >= 500
+    assert 'after 3 attempts' in str(exc_info.value)
 
 
 @pytest.mark.asyncio
@@ -315,10 +318,11 @@ async def test_geocode_raises_transport_error_after_retries(no_sleep):
     service = MockGeocoder(failures=10, error=httpx.ConnectTimeout)
     async with httpx.AsyncClient(transport=httpx.MockTransport(service)) as client:
         with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
-            with pytest.raises(httpx.ConnectTimeout):
+            with pytest.raises(CensusConnectionError) as exc_info:
                 await CensusBulkGeocoder(pers).async_geocode_rows(
                     ADDRESSES, client=client, retries=2)
     assert service.failures == 7
+    assert type(exc_info.value.__cause__) is httpx.ConnectTimeout
 
 
 @pytest.mark.parametrize('timeout', [bulk.DEFAULT_TIMEOUT, 12.5])
