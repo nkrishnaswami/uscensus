@@ -66,6 +66,12 @@ pandas DataFrame of addresses in batches, with retries, saving each
 batch's results to files or a database as it goes. It sends 1,000
 addresses per batch by default (`chunksize`).
 
+For one address or point, `geocode_address` and `geocode_point` use the
+single-request services: `geocode_point` gives the Census geographies
+(tract, block group, county, place, ...) containing a point, for the
+current geographies or a given census's or ACS year's. They take exactly
+one address or point per call, so the shared service isn't flooded.
+
 ## TIGERweb REST services
 [TIGERweb](https://www.census.gov/data/developers/data-sets/TIGERweb-map-service.html)
 serves the boundaries of Census geographies (states, counties, tracts,
