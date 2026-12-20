@@ -21,6 +21,7 @@ MODULES = [
     'uscensus.geo.tigerweb',
     'uscensus.geo.boundaries',
     'uscensus.geo.codes',
+    'uscensus.geo.counties',
     'uscensus.geo.names',
     'uscensus.geo.zcta',
     'uscensus.geocode',

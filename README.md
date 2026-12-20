@@ -138,6 +138,11 @@ pass `prefer`; `find_names` lists the candidates.
 with the most of their ZIP Code Tabulation Area's land, and
 `get_zcta_relationships` lists every overlap.
 
+`recode_counties` puts county data on a later year's counties (e.g.
+Connecticut's 2021 counties on its 2022 planning regions), splitting count
+columns by population where a county split; `county_changes` lists the
+changes since 1990.
+
 ## Development
 Run the tests with `uv run pytest`. Tests that call live Census services
 (real boundary file downloads and the geocoder) are marked `network` and skipped by

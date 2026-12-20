@@ -6,6 +6,8 @@
    the cartographic boundary files.
  * `uscensus.geo.codes`: county subdivision and place codes, and GNIS
    feature IDs with their Census codes.
+ * `uscensus.geo.counties`: county code changes since 1990, and
+   recoding county data to a later year's counties.
  * `uscensus.geo.names`: matching names, as people write them, to
    those codes.
  * `uscensus.geo.zcta`: how ZIP Code Tabulation Areas overlap counties,
@@ -20,6 +22,11 @@ from uscensus.geo.codes import (
     get_place_codes,
 )
 from uscensus.geo.names import find_names, match_names, normalize_name
+from uscensus.geo.counties import (
+    county_changes,
+    county_crosswalk,
+    recode_counties,
+)
 from uscensus.geo.boundaries import (
     aget_county_boundaries,
     aget_county_codes,
@@ -68,6 +75,8 @@ __all__ = [
     'alist_layers',
     'aquery_features',
     'assign_zips',
+    'county_changes',
+    'county_crosswalk',
     'find_layer',
     'find_names',
     'geoid',
@@ -85,4 +94,5 @@ __all__ = [
     'normalize_name',
     'normalize_zip',
     'query_features',
+    'recode_counties',
 ]
