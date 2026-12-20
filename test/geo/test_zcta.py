@@ -10,7 +10,6 @@ from uscensus.geo.zcta import (
     get_zcta_relationships,
     normalize_zip,
 )
-from uscensus.util.datastores import AsyncNopDataStore, SyncNopDataStore
 from uscensus.util.webcache import make_client
 
 # ---------------------------------------------------------------------------
@@ -90,13 +89,12 @@ def server() -> FakeRelationshipServerSync:
 
 @pytest.fixture
 def client(server) -> httpx.Client:
-    return make_client(cache=SyncNopDataStore(), transport=server, sync=True)
+    return make_client(transport=server, sync=True)
 
 
 @pytest.fixture
 def aclient() -> httpx.AsyncClient:
-    return make_client(cache=AsyncNopDataStore(),
-                       transport=FakeRelationshipServerAsync(), sync=False)
+    return make_client(transport=FakeRelationshipServerAsync(), sync=False)
 
 
 # ---------------------------------------------------------------------------
@@ -205,7 +203,7 @@ async def test_async_twins_match_sync(client, aclient):
 
 @pytest.mark.network
 def test_live_assign_zips():
-    client = make_client(cache=SyncNopDataStore(), sync=True)
+    client = make_client(sync=True)
     result = assign_zips(client, ['57770', '02138', '10118'])
     assert list(result.GEOID[:2]) == ['46102', '25017']
     assert pd.isna(result.GEOID[2])

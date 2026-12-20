@@ -15,14 +15,12 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
-    "aiosqlite~=0.20",
     "geopandas~=1.1",
     "httpx~=0.28",
-    "httpx-caching>=0.1a4,<0.2",
     "numpy>=1.26",
     "pandas>=2.2.3",
     "shapely~=2.0",
-    "sqlalchemy[asyncio]~=2.0",
+    "sqlalchemy~=2.0",
     "pydantic~=2.10",
     "async-property~=0.2",
 ]

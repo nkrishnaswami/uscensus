@@ -35,12 +35,16 @@ uv build
 - **No network in unit tests:** use `httpx.MockTransport` or a fake service class, as in `FakeTigerWeb` (`test/geo/test_tigerweb.py`), `FakeBoundaryServer` (`test/geo/test_boundaries.py`, which writes a small boundary-file geodatabase at test time), `FakeReferenceServer` (`test/geo/test_codes.py`), `FakeRelationshipServer` (`test/geo/test_zcta.py`), `FakeServer` (`test/geo/test_crosswalk.py`, relationship files plus block populations from the Census Data API) `MockGeocoder` (`test/geocode/test_bulk.py`) and `FakeGeocoder` (`test/geocode/test_single.py`). Use separate sync and async transports: one object that implements both makes the caching client treat it as async.
 - **Sample data:** `test/sample_data/` holds real API documents (catalog `data.json`, ACS `variables.json`/`groups.json`, geography, microdata). `test/conftest.py` serves them through mock-transport clients (e.g. `httpx_client_full_sync` and `httpx_client_full_async`).
 - **pytest-asyncio:** it runs in strict mode, so async tests need `@pytest.mark.asyncio`.
-- **No stray files:** tests mustn't write into the working tree. Use `tmp_path` or in-memory SQLite (`sqlite://`). `test_boundaries.py` caches downloads in `testing.db`, which is gitignored.
+- **No stray files:** tests mustn't write into the working tree. Use `tmp_path` or an in-memory cache (`':memory:'`). `test_boundaries.py` caches downloads in `testing.db`, which is gitignored.
 
 ## Architecture
 
 **HTTP and caching (`uscensus/util/webcache.py`):**
-- `make_client(cache=..., key=...)` builds an httpx client with httpx-caching on a datastore from `uscensus.util.datastores`: SQLAlchemy (sync or async) or a no-op store (the default). The client is sync or async to match the store; `sync=` is only needed without one.
+- `make_client(cache=..., key=..., sync=...)` builds a plain `httpx.Client` (or `httpx.AsyncClient` with `sync=False`). `cache` is a path, `':memory:'`, a `Cache` or None.
+- **Cache (`uscensus/util/cache.py`):** the package's own cache, not an HTTP-caching library. Transport wrappers (`_CachingTransport`, `_AsyncCachingTransport`) share one `_Policy`:
+  - It keeps 200 responses to GETs for `cache_days`, skipping `no-store`, and ignores the servers' other caching headers. The Census Data API and TIGERweb send no usable lifetimes or validators.
+  - Cache keys are the URL without the API key, so the key is never stored. Keep it that way.
+  - Storage is a `Cache` (`SqliteCache`: `sqlite3` with a lock); async clients call it through `asyncio.to_thread`.
 - All requests go through `fetch(client, url, ...)` and `afetch`. These retry, and raise `CensusHTTPError` with the server's explanation from the response body, leaving the key out of messages and logs, or `CensusConnectionError` (from the httpx error) once the retries are used up. The Census Data API answers data queries without a valid key by redirecting to `missing_key.html` or `invalid_key.html`, which raises `CensusKeyError`.
 - **Errors (`uscensus/util/errors.py`):** everything raised about a service is a `CensusError`; argument mistakes stay `ValueError`/`TypeError`. Don't let httpx errors escape or subclass them: raise a `CensusError` `from` the httpx error, so httpx stays an implementation detail.
 - The API key is sent only to `api.census.gov`; `_build_request` strips it for other hosts.

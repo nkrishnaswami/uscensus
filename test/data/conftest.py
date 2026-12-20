@@ -59,22 +59,22 @@ class FakeHttpxTransportAsync(FakeHttpxTransport, httpx.AsyncBaseTransport):
 
 
 @pytest.fixture
-def udata_httpx_client_sync(request, sync_cache):
+def udata_httpx_client_sync(request):
     transport = FakeHttpxTransportSync(read_file('apr'),
                                        read_file('examples'),
                                        read_file('geography'),
                                        read_file('groups'),
                                        read_file('variables'),
                                        read_file(request.param))
-    return make_client(cache=sync_cache, transport=transport, sync=True)
+    return make_client(transport=transport, sync=True)
 
 
 @pytest.fixture
-def udata_httpx_client_async(request, async_cache):
+def udata_httpx_client_async(request):
     transport = FakeHttpxTransportAsync(read_file('apr'),
                                         read_file('examples'),
                                         read_file('geography'),
                                         read_file('groups'),
                                         read_file('variables'),
                                         read_file(request.param))
-    return make_client(cache=async_cache, transport=transport, sync=False)
+    return make_client(transport=transport, sync=False)

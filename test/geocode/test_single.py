@@ -10,7 +10,6 @@ from uscensus.geocode.single import (
     geocode_address,
     geocode_point,
 )
-from uscensus.util.datastores import AsyncNopDataStore, SyncNopDataStore
 from uscensus.util.errors import CensusHTTPError
 from uscensus.util.webcache import make_client
 
@@ -76,12 +75,12 @@ def server() -> FakeGeocoderSync:
 
 @pytest.fixture
 def client(server) -> httpx.Client:
-    return make_client(cache=SyncNopDataStore(), transport=server, sync=True)
+    return make_client(transport=server, sync=True)
 
 
 @pytest.fixture
 def aclient() -> httpx.AsyncClient:
-    return make_client(cache=AsyncNopDataStore(), transport=FakeGeocoderAsync(),
+    return make_client(transport=FakeGeocoderAsync(),
                        sync=False)
 
 
@@ -224,7 +223,7 @@ async def test_async_twins_match_sync(client, aclient):
 
 @pytest.mark.network
 def test_live_geocode_point_and_address():
-    client = make_client(cache=SyncNopDataStore(), sync=True)
+    client = make_client(sync=True)
     found = geocode_point(client, -77.0365, 38.8977,
                           vintage='Census2020_Current',
                           layers='Census Tracts')

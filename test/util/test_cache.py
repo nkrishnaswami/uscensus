@@ -1,0 +1,240 @@
+import gzip
+import sqlite3
+import threading
+import time
+
+import httpx
+import pytest
+
+from uscensus.util import cache as cache_module
+from uscensus.util.cache import Cache, SqliteCache
+from uscensus.util.errors import CensusHTTPError
+from uscensus.util.webcache import afetch, fetch, make_client
+
+API_URL = 'https://api.census.gov/data/2021/acs/acs5'
+
+
+class Server:
+    """Answers each request with `status` (and `headers`), counting the
+    requests per URL (without the key).
+    """
+
+    def __init__(self, status=200, headers=(), body=b'{"ok": true}'):
+        self.status = status
+        self.headers = list(headers)
+        self.body = body
+        self.calls: dict[str, int] = {}
+
+    def respond(self, request):
+        url = str(request.url.copy_remove_param('key'))
+        self.calls[url] = self.calls.get(url, 0) + 1
+        return httpx.Response(self.status, headers=self.headers,
+                              content=self.body, request=request)
+
+
+class SyncServer(Server, httpx.BaseTransport):
+    def handle_request(self, request):
+        return self.respond(request)
+
+
+class AsyncServer(Server, httpx.AsyncBaseTransport):
+    async def handle_async_request(self, request):
+        return self.respond(request)
+
+
+def total(server):
+    return sum(server.calls.values())
+
+
+# ---- What's cached
+
+
+def test_repeat_answered_from_cache():
+    server = SyncServer(headers=[('content-type', 'application/json')])
+    client = make_client(cache=':memory:', transport=server)
+    first = fetch(client, API_URL, params={'get': 'NAME'})
+    second = fetch(client, API_URL, params={'get': 'NAME'})
+    assert total(server) == 1
+    assert not first.extensions.get('from_cache')
+    assert second.extensions['from_cache']
+    assert second.json() == first.json() == {'ok': True}
+    assert second.headers['content-type'] == 'application/json'
+    assert second.request.url.params['get'] == 'NAME'
+    # Other parameters are another request.
+    fetch(client, API_URL, params={'get': 'B01001_001E'})
+    assert total(server) == 2
+
+
+@pytest.mark.asyncio
+async def test_async_repeat_answered_from_cache():
+    server = AsyncServer()
+    async with make_client(cache=':memory:', sync=False, transport=server) as client:
+        await afetch(client, API_URL)
+        second = await afetch(client, API_URL)
+    assert total(server) == 1
+    assert second.extensions['from_cache']
+    assert second.json() == {'ok': True}
+
+
+def test_key_not_stored_or_part_of_cache_key(tmp_path):
+    path = tmp_path / 'cache.db'
+    server = SyncServer()
+    with make_client(cache=path, key='SECRETKEY', transport=server) as client:
+        assert fetch(client, API_URL).request.url.params['key'] == 'SECRETKEY'
+    # Another key gets the cached response.
+    with make_client(cache=path, key='OTHERKEY', transport=server) as client:
+        assert fetch(client, API_URL).extensions['from_cache']
+    assert total(server) == 1
+    with sqlite3.connect(path) as db:
+        rows = db.execute('SELECT key, value FROM responses').fetchall()
+    assert rows and all(b'SECRETKEY' not in key.encode() + value
+                        for key, value in rows)
+
+
+@pytest.mark.parametrize('status,headers', [
+    (404, []),
+    (500, []),
+    (200, [('cache-control', 'private, no-store')]),
+])
+def test_not_cached(status, headers):
+    server = SyncServer(status=status, headers=headers)
+    client = make_client(cache=':memory:', transport=server)
+    for _ in range(2):
+        if status == 200:
+            fetch(client, API_URL)
+        else:
+            with pytest.raises(CensusHTTPError):
+                fetch(client, API_URL, retries=1)
+    assert total(server) == 2
+
+
+def test_redirect_not_cached():
+    # Like the Census Data API's redirect for a missing key: the page
+    # it redirects to may be cached, but not the redirect itself.
+    calls = []
+
+    def respond(request):
+        calls.append(request.url.path)
+        if request.url.path.endswith('.html'):
+            return httpx.Response(200, text='<html>page</html>', request=request)
+        return httpx.Response(302, headers={'location': '/data/other.html'},
+                              request=request)
+
+    client = make_client(cache=':memory:', transport=httpx.MockTransport(respond))
+    for _ in range(2):
+        client.get(API_URL)
+    assert calls == ['/data/2021/acs/acs5', '/data/other.html',
+                     '/data/2021/acs/acs5']
+
+
+def test_post_not_cached():
+    server = SyncServer()
+    client = make_client(cache=':memory:', transport=server)
+    for _ in range(2):
+        client.post('https://geocoding.geo.census.gov/geocoder/x', content=b'a')
+    assert total(server) == 2
+
+
+def test_server_lifetime_ignored():
+    # TIGERweb says max-age=0; cache anyway.
+    server = SyncServer(headers=[('cache-control', 'max-age=0,must-revalidate')])
+    client = make_client(cache=':memory:', transport=server)
+    fetch(client, 'https://tigerweb.geo.census.gov/arcgis/rest/services')
+    fetch(client, 'https://tigerweb.geo.census.gov/arcgis/rest/services')
+    assert total(server) == 1
+
+
+def test_expired_responses_refetched(monkeypatch):
+    now = [1_000_000.0]
+
+    class Clock:
+        @staticmethod
+        def time():
+            return now[0]
+
+    # Only the cache module's clock: time.time itself is left alone.
+    monkeypatch.setattr(cache_module, 'time', Clock)
+    server = SyncServer()
+    client = make_client(cache=':memory:', cache_days=1, transport=server)
+    fetch(client, API_URL)
+    now[0] += 23 * 3600
+    fetch(client, API_URL)
+    assert total(server) == 1
+    now[0] += 2 * 3600
+    fetch(client, API_URL)
+    assert total(server) == 2
+    # The new response restarts the clock.
+    now[0] += 23 * 3600
+    fetch(client, API_URL)
+    assert total(server) == 2
+
+
+def test_compressed_response_replayed_decoded():
+    body = b'{"rows": ' + b'1' * 1000 + b'}'
+    server = SyncServer(headers=[('content-encoding', 'gzip')],
+                        body=gzip.compress(body))
+    client = make_client(cache=':memory:', transport=server)
+    assert fetch(client, API_URL).content == body
+    cached = fetch(client, API_URL)
+    assert cached.extensions['from_cache']
+    assert cached.content == body
+    assert 'content-encoding' not in cached.headers
+    assert cached.headers['content-length'] == str(len(body))
+
+
+# ---- Storage
+
+
+def test_sqlite_cache_persists_in_file(tmp_path):
+    path = tmp_path / 'dir' / 'cache.db'
+    first = SqliteCache(path)
+    first.set('k', b'value')
+    first.close()
+    second = SqliteCache(str(path))
+    value, stored = second.get('k')
+    assert value == b'value' and stored > 0
+    assert second.get('missing') is None
+    second.set('k', b'new')
+    assert second.get('k')[0] == b'new'
+    second.clear()
+    assert second.get('k') is None
+
+
+def test_sqlite_cache_threads():
+    cache = SqliteCache()
+
+    def work(n):
+        for i in range(50):
+            cache.set(f'{n}-{i}', bytes([i]))
+            assert cache.get(f'{n}-{i}')[0] == bytes([i])
+
+    threads = [threading.Thread(target=work, args=(n,)) for n in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert cache.get('7-49')[0] == bytes([49])
+
+
+class DictCache(Cache):
+    def __init__(self):
+        self.values = {}
+
+    def get(self, key):
+        return self.values.get(key)
+
+    def set(self, key, value):
+        self.values[key] = (value, time.time())
+
+    def clear(self):
+        self.values.clear()
+
+
+def test_custom_cache():
+    cache = DictCache()
+    server = SyncServer()
+    client = make_client(cache=cache, transport=server)
+    fetch(client, API_URL)
+    fetch(client, API_URL)
+    assert total(server) == 1
+    assert list(cache.values) == [f'GET {API_URL}']

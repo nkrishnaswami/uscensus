@@ -6,12 +6,6 @@ from typing import Any
 import httpx
 import pytest
 
-from uscensus.util.datastores import (
-    AsyncDataStore,
-    AsyncNopDataStore,
-    SyncDataStore,
-    SyncNopDataStore,
-)
 from uscensus.util.webcache import make_client
 
 _logger = logging.getLogger(__name__)
@@ -149,30 +143,20 @@ def httpx_transport_full_async(catalog, examples, geography,
 
 
 @pytest.fixture
-def async_cache() -> AsyncDataStore:
-    return AsyncNopDataStore()
+def httpx_client_single_sync(httpx_transport_single_sync) -> httpx.Client:
+    return make_client(transport=httpx_transport_single_sync, sync=True)
 
 
 @pytest.fixture
-def sync_cache() -> SyncDataStore:
-    return SyncNopDataStore()
+def httpx_client_full_sync(httpx_transport_full_sync) -> httpx.Client:
+    return make_client(transport=httpx_transport_full_sync, sync=True)
 
 
 @pytest.fixture
-def httpx_client_single_sync(sync_cache, httpx_transport_single_sync) -> httpx.Client:
-    return make_client(cache=sync_cache, transport=httpx_transport_single_sync, sync=True)
+def httpx_client_single_async(httpx_transport_single_async) -> httpx.AsyncClient:
+    return make_client(transport=httpx_transport_single_async, sync=False)
 
 
 @pytest.fixture
-def httpx_client_full_sync(sync_cache, httpx_transport_full_sync) -> httpx.Client:
-    return make_client(cache=sync_cache, transport=httpx_transport_full_sync, sync=True)
-
-
-@pytest.fixture
-def httpx_client_single_async(async_cache, httpx_transport_single_async) -> httpx.AsyncClient:
-    return make_client(cache=async_cache, transport=httpx_transport_single_async, sync=False)
-
-
-@pytest.fixture
-def httpx_client_full_async(async_cache, httpx_transport_full_async) -> httpx.AsyncClient:
-    return make_client(cache=async_cache, transport=httpx_transport_full_async, sync=False)
+def httpx_client_full_async(httpx_transport_full_async) -> httpx.AsyncClient:
+    return make_client(transport=httpx_transport_full_async, sync=False)
