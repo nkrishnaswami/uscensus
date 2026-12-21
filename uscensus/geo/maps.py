@@ -34,7 +34,12 @@ import pandas as pd
 import shapely
 from shapely import affinity
 
-from uscensus.geo.containment import GEOID_PARTS, LAYERS, LEVEL_ALIASES
+from uscensus.geo.containment import (
+    EQUAL_AREA,
+    GEOID_PARTS,
+    LAYERS,
+    LEVEL_ALIASES,
+)
 from uscensus.geo.tigerweb import (
     Layer,
     afind_layer,
@@ -66,10 +71,6 @@ _DEFAULT_SIMPLIFY = 0.0001
 # The most GEOIDs to list in one TIGERweb query; a state with more is
 # fetched whole, with a state filter, instead.
 _MAX_GEOIDS = 100
-
-# The projection for national maps: CONUS Albers equal-area, whose
-# coordinates `shift_states` returns.
-EQUAL_AREA = 'EPSG:5070'
 
 # TIGERweb's water bodies (current boundaries only), for `erase_water`.
 _WATER = Layer('TIGERweb/Hydro', 1, 'Areal Hydrography')

@@ -98,10 +98,11 @@ GEOID_PARTS: dict[str, tuple[tuple[str, int], ...]] = {
     'combined statistical area': (('combined statistical area', 3),),
 }
 
-# An equal-area projection (CONUS Albers) for comparing areas.  Albers
-# preserves area everywhere, so shares are right outside the
-# contiguous states too, though shapes there are distorted.
-_EQUAL_AREA = 'EPSG:5070'
+# An equal-area projection (CONUS Albers), for comparing areas and for
+# national maps (`uscensus.geo.maps` uses it too).  Albers preserves
+# area everywhere, so shares are right outside the contiguous states
+# too, though shapes there are distorted.
+EQUAL_AREA = 'EPSG:5070'
 
 # The fields to get from TIGERweb: only the geometry is needed besides.
 _FIELDS = ('GEOID', 'NAME')
@@ -182,11 +183,11 @@ class _Request:
         children of each parent GEOID in `children`.
         """
         frames = []
-        projected = parents.to_crs(_EQUAL_AREA)
+        projected = parents.to_crs(EQUAL_AREA)
         for parent_geoid, kids in children.items():
             if kids.empty:
                 continue
-            kids = kids.drop_duplicates('GEOID').to_crs(_EQUAL_AREA)
+            kids = kids.drop_duplicates('GEOID').to_crs(EQUAL_AREA)
             parent = shapely.make_valid(projected.geometry[parent_geoid])
             geometry = shapely.make_valid(kids.geometry.values)
             area = shapely.area(geometry)
