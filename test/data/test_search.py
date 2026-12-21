@@ -9,7 +9,7 @@ from uscensus.data import filters, model, search, search_variables_across, wrapp
 def _planning_dataset(client):
     catalog = wrappers.Catalog.get_catalog(client)
     return filters.filter_datasets(
-        catalog.dataset, vintages=[2022], title='Planning')[1]
+        catalog.dataset, vintage=2022, title='Planning')[1]
 
 
 def _dataset(title, path, vintage, description='', keyword=()):
@@ -285,7 +285,7 @@ def test_search_variables_across(httpx_client_full_sync):
 async def test_search_with_async_client(httpx_client_full_async):
     catalog = await wrappers.Catalog.aget_catalog(httpx_client_full_async)
     ds = filters.filter_datasets(
-        catalog.dataset, vintages=[2022], title='Planning')[1]
+        catalog.dataset, vintage=2022, title='Planning')[1]
     assert not catalog.search('planning database', vintage=2022).empty
     await ds.aload()
     results = ds.search_variables('poverty families social security')

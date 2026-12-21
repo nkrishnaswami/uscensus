@@ -90,7 +90,7 @@ uv build
 - `CensusBulkGeocoder` chunks addresses and posts the chunks concurrently.
 - It retries error responses and transport errors, and saves each chunk's results through a `Persister` (`FilePersister` or `SqlAlchemyPersister`).
 - The service is slow (about 10–20s per 1,000 addresses), hence `DEFAULT_TIMEOUT`'s long read timeout.
-- The sync methods are generated from the `async_` methods by `_sync_variant`.
+- The blocking methods send chunks from a `ThreadPoolExecutor` with an `httpx.Client`, never `asyncio.run` (so they work in Jupyter); the async ones use `asyncio.as_completed`. Both save each chunk on the calling thread (an in-memory SQLite database is per connection, so worker threads would each see an empty one) and share `_requests`, `_outcome` and `_check_arguments`.
 
 ## Conventions
 

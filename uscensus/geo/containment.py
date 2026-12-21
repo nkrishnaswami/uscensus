@@ -5,8 +5,8 @@ Many geographies don't nest: tracts nest in counties, but not in cities
 in Providence" isn't a Census Data API query; it needs the tracts whose
 area lies (mostly) inside the city.  `contained_within` finds them from
 TIGERweb's full-resolution boundaries for a vintage: each candidate's
-share of its area inside the parent, keeping those at or above a
-threshold.  `QueryBuilder.set_geo_within` (`uscensus.data`) queries data
+share of its area inside the parent, keeping those with at least
+`min_share`.  `QueryBuilder.set_geo_within` (`uscensus.data`) queries data
 for them.
 
 Shares are of total area, land and water: a coastal tract whose water
@@ -36,6 +36,10 @@ if TYPE_CHECKING:
     import httpx
 
     from uscensus.geo.tigerweb import Layer
+
+# Short names accepted for Census Data API geography levels, as by
+# `uscensus.geo.get_crosswalk`.
+LEVEL_ALIASES = {'zcta': 'zip code tabulation area'}
 
 # The TIGERweb layers of each Census Data API geography level.  Places
 # and core-based statistical areas each span two layers.  Names are
@@ -120,7 +124,9 @@ class _Request:
     """A validated `contained_within` request."""
 
     def __init__(self, level: str, within: str, geoids: tuple[str, ...],
-                 threshold: float) -> None:
+                 min_share: float) -> None:
+        level = LEVEL_ALIASES.get(level, level)
+        within = LEVEL_ALIASES.get(within, within)
         for name in (level, within):
             if name not in LAYERS:
                 raise ValueError(
@@ -131,12 +137,12 @@ class _Request:
         for geoid in geoids:
             if not re.fullmatch(r'[0-9A-Za-z]+', geoid):
                 raise ValueError(f'Invalid GEOID {geoid!r}')
-        if not 0 <= threshold <= 1:
-            raise ValueError(f'threshold must be from 0 to 1, not {threshold}')
+        if not 0 <= min_share <= 1:
+            raise ValueError(f'min_share must be from 0 to 1, not {min_share}')
         self.level = level
         self.within = within
         self.geoids = tuple(dict.fromkeys(geoids))
-        self.threshold = threshold
+        self.min_share = min_share
 
     def parent_where(self) -> str:
         return 'GEOID IN ({})'.format(
@@ -198,7 +204,7 @@ class _Request:
         if not frames:
             return pd.DataFrame(columns=_COLUMNS)
         out = pd.concat(frames, ignore_index=True)
-        out = out[(out['SHARE'] > 0) & (out['SHARE'] >= self.threshold)]
+        out = out[(out['SHARE'] > 0) & (out['SHARE'] >= self.min_share)]
         return out.sort_values(['WITHIN', 'GEOID'], ignore_index=True)[_COLUMNS]
 
 
@@ -217,24 +223,24 @@ def contained_within(
         within: str,
         *geoids: str,
         vintage: int | str = 'current',
-        threshold: float = 0.5,
+        min_share: float = 0.5,
 ) -> pd.DataFrame:
     """Find the geographies of one level inside others, by area.
 
     Each geography of `level` that overlaps a `within` geography gets
     its share of area inside it, from TIGERweb's full-resolution
-    boundaries; those with at least `threshold` are kept.
+    boundaries; those with at least `min_share` are kept.
 
     Args:
         client: A sync client from `uscensus.util.make_client`.
         level: The geographies to find, as a Census Data API level, e.g.
-            `'tract'`; one of `LAYERS`.
+            `'tract'`; one of `LAYERS` (or `'zcta'`, for short).
         within: The level of the containing geographies, e.g. `'place'`.
         *geoids: The GEOIDs of the containing geographies, e.g.
             `'4459000'` (Providence, RI).
         vintage: Whose boundaries, as for `uscensus.geo.list_layers`:
             e.g. the year of the data you'll join to.
-        threshold: The smallest share of a geography's area inside a
+        min_share: The smallest share of a geography's area inside a
             containing one for it to count: 0.5 (the default) gives each
             geography to the one holding most of it; 1 only wholly
             contained ones (allowing for rounding, use e.g. 0.99); 0
@@ -247,8 +253,8 @@ def contained_within(
         `GEOID`.
 
     Raises:
-        ValueError: An unsupported level, no or invalid GEOIDs, a
-            threshold outside 0 to 1, or a GEOID TIGERweb doesn't have.
+        ValueError: An unsupported level, no or invalid GEOIDs,
+            `min_share` outside 0 to 1, or a GEOID TIGERweb doesn't have.
         uscensus.geo.TigerWebError: TIGERweb reported an error.
 
     Example:
@@ -258,9 +264,9 @@ def contained_within(
         inside[['GEOID', 'SHARE']].head()
         ```
     """
-    request = _Request(level, within, geoids, threshold)
-    parent_layers = [find_layer(client, name, vintage) for name in LAYERS[within]]
-    child_layers = [find_layer(client, name, vintage) for name in LAYERS[level]]
+    request = _Request(level, within, geoids, min_share)
+    parent_layers = [find_layer(client, name, vintage) for name in LAYERS[request.within]]
+    child_layers = [find_layer(client, name, vintage) for name in LAYERS[request.level]]
     parents = request.check_parents(_concat([
         query_features(client, layer, where=request.parent_where(),
                        fields=_FIELDS) for layer in parent_layers]))
@@ -279,15 +285,15 @@ async def acontained_within(
         within: str,
         *geoids: str,
         vintage: int | str = 'current',
-        threshold: float = 0.5,
+        min_share: float = 0.5,
 ) -> pd.DataFrame:
     """See `contained_within`."""
-    request = _Request(level, within, geoids, threshold)
+    request = _Request(level, within, geoids, min_share)
     layers: list[Layer] = await asyncio.gather(*(
         afind_layer(client, name, vintage)
-        for name in LAYERS[within] + LAYERS[level]))
-    parent_layers = layers[:len(LAYERS[within])]
-    child_layers = layers[len(LAYERS[within]):]
+        for name in LAYERS[request.within] + LAYERS[request.level]))
+    parent_layers = layers[:len(LAYERS[request.within])]
+    child_layers = layers[len(LAYERS[request.within]):]
     parents = request.check_parents(_concat(await asyncio.gather(*(
         aquery_features(client, layer, where=request.parent_where(),
                         fields=_FIELDS) for layer in parent_layers))))

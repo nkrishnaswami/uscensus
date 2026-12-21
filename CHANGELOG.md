@@ -10,7 +10,7 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   geographies of one level inside others by area, for those that don't
   nest, e.g. the tracts or ZCTAs in a city.  Each gets its share of area
   inside, from TIGERweb's full-resolution boundaries for the vintage, and
-  those at or above `threshold` (by default 0.5) are kept.
+  those with at least `min_share` (by default 0.5) are kept.
 - Maps (`uscensus.geo.maps`):
   - `with_geometry` (and `awith_geometry`) attaches each row's boundary,
     from TIGERweb for the data's vintage, to Census Data API results;
@@ -24,8 +24,27 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `QueryBuilder.set_geo_within`: query data for those geographies
   directly, e.g. `.set_geo_within('tract', 'place', '4459000')`, adding
   `WITHIN` and `SHARE` columns.
+- `uscensus.geocode` exports `Persister`, the base class for your own
+  persisters.
 
 ### Changed
+- The bulk geocoder's blocking methods (`geocode_rows`, `geocode_cols`,
+  `geocode_df`) no longer run the async ones with `asyncio.run`: they
+  send chunks from a pool of threads with an `httpx.Client`, so they
+  also work where an event loop is running, as in Jupyter.  Every
+  method takes `retries=` and `client=` (an `httpx.Client` for the
+  blocking methods, an `httpx.AsyncClient` for the async ones), and
+  refuses the other kind of client.
+- Renamed arguments, for consistency:
+
+  | Before | Now |
+  |---|---|
+  | `filter_datasets(vintages=[2022])` | `filter_datasets(vintage=2022)` (or a list of years, as for `Catalog.search`) |
+  | `filter_datasets(tags=...)` | `filter_datasets(tag=...)` |
+  | `geoid(data=...)` | `geoid(df=...)` |
+
+- `simplify=0` means full resolution in every function that takes it
+  (`query_features` and `get_boundaries` used to send it to TIGERweb).
 - Clients from `make_client` use the package's own cache, replacing
   httpx-caching (an unmaintained alpha):
   - Successful (200) responses to GETs are kept for `cache_days` days,

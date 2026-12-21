@@ -545,11 +545,11 @@ class _Within:
     """The arguments of `QueryBuilder.set_geo_within`."""
 
     def __init__(self, level: str, within: str, geoids: tuple[str, ...],
-                 threshold: float, vintage: int | str) -> None:
+                 min_share: float, vintage: int | str) -> None:
         self.level = level
         self.within = within
         self.geoids = geoids
-        self.threshold = threshold
+        self.min_share = min_share
         self.vintage = vintage
 
 
@@ -669,7 +669,7 @@ class QueryBuilder(QueryBuilderBase):
                        level: str,
                        within: str,
                        *geoids: str,
-                       threshold: float = 0.5,
+                       min_share: float = 0.5,
                        vintage: int | str | None = None,
                        ) -> Self:
         """Get data for the geographies of a level inside others, by
@@ -681,15 +681,16 @@ class QueryBuilder(QueryBuilderBase):
         result has its usual columns plus `WITHIN` (the containing
         geography's GEOID) and `SHARE` (the share of the geography's
         area inside it); a geography inside more than one containing
-        geography (with a low threshold) has a row for each.
+        geography (with a low `min_share`) has a row for each.
 
         Args:
-            level: The geographies to get data for, e.g. `'tract'`.
+            level: The geographies to get data for, e.g. `'tract'` (or
+                `'zcta'`, for `'zip code tabulation area'`).
             within: The level of the containing geographies, e.g.
                 `'place'`.
             *geoids: The containing geographies' GEOIDs, e.g.
                 `'4459000'` (Providence, RI).
-            threshold: As for `uscensus.geo.contained_within`.
+            min_share: As for `uscensus.geo.contained_within`.
             vintage: Whose boundaries (as for `uscensus.geo.list_layers`);
                 by default the dataset's vintage.
 
@@ -711,15 +712,17 @@ class QueryBuilder(QueryBuilderBase):
         # Imported here: uscensus.data doesn't otherwise need geopandas.
         from uscensus.geo.containment import _Request
 
-        if level not in self.dataset.geography.levels:
-            raise ValueError(f'Invalid geography "{level}" for this dataset')
+        # Check the arguments now rather than when the query is run.
+        request = _Request(level, within, geoids, min_share)
+        if request.level not in self.dataset.geography.levels:
+            raise ValueError(
+                f'Invalid geography "{request.level}" for this dataset')
         if vintage is None:
             vintage = self.dataset.c_vintage
             if vintage is None:
                 raise ValueError('The dataset has no vintage; pass vintage')
-        # Check the arguments now rather than when the query is run.
-        _Request(level, within, geoids, threshold)
-        self.within = _Within(level, within, geoids, threshold, vintage)
+        self.within = _Within(request.level, request.within, geoids,
+                              min_share, vintage)
         return self
 
     def _within_builders(self, inside: pd.DataFrame) -> list[QueryBuilder]:
@@ -797,7 +800,7 @@ class QueryBuilder(QueryBuilderBase):
             inside = contained_within(
                 cast('httpx.Client', self.dataset.client), self.within.level,
                 self.within.within, *self.within.geoids,
-                vintage=self.within.vintage, threshold=self.within.threshold)
+                vintage=self.within.vintage, min_share=self.within.min_share)
             df = self._within_result(
                 inside, [b.query() for b in self._within_builders(inside)])
         if self.geometry is None:
@@ -817,7 +820,7 @@ class QueryBuilder(QueryBuilderBase):
             inside = await acontained_within(
                 cast('httpx.AsyncClient', self.dataset.client),
                 self.within.level, self.within.within, *self.within.geoids,
-                vintage=self.within.vintage, threshold=self.within.threshold)
+                vintage=self.within.vintage, min_share=self.within.min_share)
             frames = await asyncio.gather(
                 *(b.aquery() for b in self._within_builders(inside)))
             df = self._within_result(inside, list(frames))

@@ -408,7 +408,7 @@ def _query_features(layer: Layer, *, where: str | None, state: str | None,
         'f': 'geojson',
         **_spatial_params(point, bbox),
     }
-    if simplify is not None:
+    if simplify:
         params['maxAllowableOffset'] = str(float(simplify))
     features: list[dict[str, Any]] = []
     while True:
@@ -481,7 +481,8 @@ def query_features(
         geometry: Whether to return geometry; without it (the geometry
             column is then empty) queries are much faster.
         simplify: Let the server generalize geometry, keeping it within
-            this many degrees of the original (e.g. 0.001, about 100 m).
+            this many degrees of the original (e.g. 0.001, about 100 m);
+            None or 0 (the default) for full resolution.
         page_size: Features per request; by default 1000.
 
     Returns:
@@ -607,7 +608,7 @@ async def aget_boundaries(
     return _index_by_geoid(gdf, layer)
 
 
-def geoid(data: pd.DataFrame, columns: Sequence[str] | None = None
+def geoid(df: pd.DataFrame, columns: Sequence[str] | None = None
           ) -> pd.Series:
     """Compute the GEOID of each row of Census Data API results,
     matching TIGERweb's GEOID field (e.g. '36061007600' for a tract).
@@ -617,30 +618,30 @@ def geoid(data: pd.DataFrame, columns: Sequence[str] | None = None
     are concatenated.
 
     Args:
-        data: Results from `QueryBuilder.query`.
+        df: Results from `QueryBuilder.query`.
         columns: The geography code columns to concatenate, outermost
             first (e.g. `['state', 'county', 'tract']`); by default
-            those `QueryBuilder` recorded in `data.attrs['geography']`.
+            those `QueryBuilder` recorded in `df.attrs['geography']`.
 
     Returns:
-        The GEOIDs, with `data`'s index.
+        The GEOIDs, with `df`'s index.
 
     Raises:
         ValueError: There's no GEO_ID or ucgid column and no geography
-            columns to use, or `columns` names columns `data` lacks.
+            columns to use, or `columns` names columns `df` lacks.
     """
     for column in ('GEO_ID', 'ucgid'):
-        if column in data.columns:
-            ids = data[column].astype(str)
+        if column in df.columns:
+            ids = df[column].astype(str)
             if ids.str.contains('US').all():
                 return ids.str.split('US', n=1).str[1].rename('GEOID')
     if columns is None:
-        columns = data.attrs.get('geography')
+        columns = df.attrs.get('geography')
     if not columns:
         raise ValueError('No GEO_ID or ucgid column, and no geography '
                          'columns given or recorded; pass columns')
-    missing = [c for c in columns if c not in data.columns]
+    missing = [c for c in columns if c not in df.columns]
     if missing:
-        raise ValueError(f'Geography columns not in data: {missing}')
-    ids = data[list(columns)].astype(str).agg(''.join, axis=1)
+        raise ValueError(f'Geography columns missing from df: {missing}')
+    ids = df[list(columns)].astype(str).agg(''.join, axis=1)
     return ids.rename('GEOID')

@@ -38,24 +38,24 @@ def _make_filter_eq_fn(
 def filter_datasets(
         datasets: Iterable[Dataset],
         *,
-        vintages: Iterable[int] = (),
+        vintage: int | Iterable[int] | None = None,
         title: Callable[[str], bool] | re.Pattern | str = '',
         description: Callable[[str], bool] | re.Pattern | str = '',
         variable: Callable[[str], bool] | re.Pattern | str = '',
         group: Callable[[str], bool] | re.Pattern | str = '',
-        tags: Callable[[str], bool] | re.Pattern | str = '',
+        tag: Callable[[str], bool] | re.Pattern | str = '',
         geography: Callable[[str], bool] | re.Pattern | str = '',
 ) -> list[Dataset]:
     """Select the datasets matching every given criterion exactly.
 
     For ranked, fuzzier matching use `Catalog.search`.  Each criterion
-    other than `vintages` may be a string, which matches as a substring
+    other than `vintage` may be a string, which matches as a substring
     (`geography`: the whole level name); a compiled regex, which is
     searched for (`geography`: must match fully); or a callable taking
     each candidate string and returning whether it matches.
 
-    The `vintages`, `title` and `description` filters only use the
-    catalog and are applied first.  The `variable`, `group`, `tags` and
+    The `vintage`, `title` and `description` filters only use the
+    catalog and are applied first.  The `variable`, `group`, `tag` and
     `geography` filters fetch a document per remaining dataset (cached,
     but over a thousand requests for the whole catalog), so narrow the
     list with the cheap filters first.  With an async client,
@@ -64,22 +64,22 @@ def filter_datasets(
 
     Args:
         datasets: The datasets to filter, e.g. `catalog.dataset`.
-        vintages: Years to keep.
+        vintage: The year, or years, to keep.
         title: Matched against the title.
         description: Matched against the description.
         variable: Matched against each variable's name and label.
         group: Matched against each group's name, description and
             universe.
-        tags: Matched against each tag.
+        tag: Matched against each tag.
         geography: Matched against each geography level's name, e.g.
             `'tract'`.
 
     Returns:
         The matching datasets, in their original order.
     """
-    if vintages:
+    if vintage is not None:
         datasets = list(filter_datasets_vintages(
-            datasets, vintages))
+            datasets, [vintage] if isinstance(vintage, int) else vintage))
     if title:
         datasets = list(filter_datasets_title(
             datasets, title))
@@ -92,9 +92,9 @@ def filter_datasets(
     if group:
         datasets = list(filter_datasets_groups(
             datasets, group))
-    if tags:
+    if tag:
         datasets = list(filter_datasets_tags(
-            datasets, tags))
+            datasets, tag))
     if geography:
         datasets = list(filter_datasets_geography(
             datasets, geography))

@@ -34,7 +34,7 @@ import pandas as pd
 import shapely
 from shapely import affinity
 
-from uscensus.geo.containment import GEOID_PARTS, LAYERS
+from uscensus.geo.containment import GEOID_PARTS, LAYERS, LEVEL_ALIASES
 from uscensus.geo.tigerweb import (
     Layer,
     afind_layer,
@@ -89,29 +89,30 @@ class _GeometryRequest:
     results.
     """
 
-    def __init__(self, data: pd.DataFrame, level: str | None,
+    def __init__(self, df: pd.DataFrame, level: str | None,
                  vintage: int | str | None, simplify: float | None) -> None:
-        if 'geometry' in data.columns:
-            raise ValueError('data already has a geometry column')
-        name = level or data.attrs.get('level')
+        if 'geometry' in df.columns:
+            raise ValueError('df already has a geometry column')
+        name = level or df.attrs.get('level')
         if not name:
             raise ValueError('No geography level given or recorded in '
-                             "data.attrs['level']; pass level")
+                             "df.attrs['level']; pass level")
+        name = LEVEL_ALIASES.get(name, name)
         if name not in LAYERS:
             raise ValueError(
                 f'No boundaries for geography level {name!r}: expected '
                 f'one of {", ".join(map(repr, LAYERS))}')
         self.level: str = name
-        found = vintage or data.attrs.get('vintage')
+        found = vintage or df.attrs.get('vintage')
         if found is None:
             raise ValueError("No vintage given or recorded in "
-                             "data.attrs['vintage']; pass vintage")
+                             "df.attrs['vintage']; pass vintage")
         self.vintage: int | str = found
         if simplify is None:
             simplify = _SIMPLIFY.get(self.level, _DEFAULT_SIMPLIFY)
-        self.simplify = simplify or None
-        self.data = data
-        self.geoids = geoid(data)
+        self.simplify = simplify
+        self.df = df
+        self.geoids = geoid(df)
 
     def queries(self) -> list[dict[str, Any]]:
         """The `query_features` arguments, other than the layer."""
@@ -143,16 +144,16 @@ class _GeometryRequest:
             _logger.warning('No boundary for %d of %d rows', missing,
                             len(geometry))
         out = gpd.GeoDataFrame(
-            self.data.copy(),
-            geometry=gpd.GeoSeries(geometry, index=self.data.index,
+            self.df.copy(),
+            geometry=gpd.GeoSeries(geometry, index=self.df.index,
                                    crs='EPSG:4326'))
-        out.attrs = dict(self.data.attrs)
+        out.attrs = dict(self.df.attrs)
         return out
 
 
 def with_geometry(
         client: httpx.Client,
-        data: pd.DataFrame,
+        df: pd.DataFrame,
         *,
         level: str | None = None,
         vintage: int | str | None = None,
@@ -166,26 +167,27 @@ def with_geometry(
 
     Args:
         client: A sync client from `uscensus.util.make_client`.
-        data: Results from `QueryBuilder.query`, or any DataFrame with
+        df: Results from `QueryBuilder.query`, or any DataFrame with
             a GEO_ID or ucgid column or geography code columns.
         level: The data's geography level, one of
-            `uscensus.geo.containment.LAYERS`; by default
-            `data.attrs['level']`.
+            `uscensus.geo.containment.LAYERS` (or `'zcta'`); by default
+            `df.attrs['level']`.
         vintage: Whose boundaries, as for `uscensus.geo.list_layers`; by
-            default `data.attrs['vintage']`.
+            default `df.attrs['vintage']`.
         simplify: How far, in degrees, TIGERweb may simplify the
             boundaries; by default about 500 m for states, 100 m for
             counties, congressional districts and metropolitan areas,
-            and 10 m for the rest.  0 for full resolution.
+            and 10 m for the rest (None, the default).  0 for full
+            resolution.
 
     Returns:
-        A copy of `data`, with its index and `attrs`, as a GeoDataFrame
+        A copy of `df`, with its index and `attrs`, as a GeoDataFrame
         in longitude and latitude (EPSG:4326).  Rows with no boundary
         (logged as a warning) have no geometry.
 
     Raises:
         ValueError: No level or vintage given or recorded, a level
-            without boundaries, or `data` already has a geometry column.
+            without boundaries, or `df` already has a geometry column.
         uscensus.geo.TigerWebError: TIGERweb reported an error.
 
     Example:
@@ -194,7 +196,7 @@ def with_geometry(
         counties.plot(column='B25064_001E')
         ```
     """
-    request = _GeometryRequest(data, level, vintage, simplify)
+    request = _GeometryRequest(df, level, vintage, simplify)
     layers = [find_layer(client, name, request.vintage)
               for name in LAYERS[request.level]]
     return request.result([
@@ -204,14 +206,14 @@ def with_geometry(
 
 async def awith_geometry(
         client: httpx.AsyncClient,
-        data: pd.DataFrame,
+        df: pd.DataFrame,
         *,
         level: str | None = None,
         vintage: int | str | None = None,
         simplify: float | None = None,
 ) -> gpd.GeoDataFrame:
     """See `with_geometry`."""
-    request = _GeometryRequest(data, level, vintage, simplify)
+    request = _GeometryRequest(df, level, vintage, simplify)
     layers = await asyncio.gather(*(
         afind_layer(client, name, request.vintage)
         for name in LAYERS[request.level]))
@@ -364,7 +366,7 @@ class _WaterRequest:
             'bbox': (xmin, ymin, xmax, ymax),
             'where': f'AREAWATER >= {float(min_area)}',
             'fields': ['AREAWATER'],
-            'simplify': simplify or None,
+            'simplify': _DEFAULT_SIMPLIFY if simplify is None else simplify,
         }
 
     def result(self, water: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
@@ -385,7 +387,7 @@ def erase_water(
         gdf: gpd.GeoDataFrame,
         *,
         min_area: float = DEFAULT_MIN_WATER_AREA,
-        simplify: float | None = _DEFAULT_SIMPLIFY,
+        simplify: float | None = None,
 ) -> gpd.GeoDataFrame:
     """Remove water from boundaries.
 
@@ -401,7 +403,8 @@ def erase_water(
         min_area: Ignore water bodies smaller than this, in square
             meters: by default 1 km², keeping maps quick; 0 for all.
         simplify: How far, in degrees, TIGERweb may simplify the water's
-            outlines (by default about 10 m); 0 for full resolution.
+            outlines; None (the default) for about 10 m, 0 for full
+            resolution.
 
     Returns:
         A copy of `gdf` (with its `attrs`) with the water removed, in
@@ -421,7 +424,7 @@ async def aerase_water(
         gdf: gpd.GeoDataFrame,
         *,
         min_area: float = DEFAULT_MIN_WATER_AREA,
-        simplify: float | None = _DEFAULT_SIMPLIFY,
+        simplify: float | None = None,
 ) -> gpd.GeoDataFrame:
     """See `erase_water`."""
     request = _WaterRequest(gdf, min_area, simplify)

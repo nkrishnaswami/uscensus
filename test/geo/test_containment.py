@@ -162,7 +162,7 @@ def test_contained_within_shares_and_threshold(client):
 
 def test_contained_within_threshold_zero_keeps_overlaps_only(client):
     inside = contained_within(client, 'tract', 'place', '4400100',
-                              vintage=2023, threshold=0)
+                              vintage=2023, min_share=0)
     # Not the tract that only touches, nor the other state's.
     assert inside['GEOID'].tolist() == [
         '44007000100', '44007000200', '44009000300']
@@ -171,7 +171,7 @@ def test_contained_within_threshold_zero_keeps_overlaps_only(client):
 
 def test_contained_within_wholly(client):
     inside = contained_within(client, 'tract', 'place', '4400100',
-                              vintage=2023, threshold=0.99)
+                              vintage=2023, min_share=0.99)
     assert inside['GEOID'].tolist() == ['44007000100']
     # Not exactly 1: these boxes' edges don't share vertices, so they
     # bend apart when projected (TIGER boundaries share vertices).
@@ -196,16 +196,24 @@ def test_contained_within_several_parents_and_layers(client):
 
 def test_contained_within_children_not_in_states(client, server):
     inside = contained_within(client, 'zip code tabulation area', 'place',
-                              '4400100', vintage=2023, threshold=0)
+                              '4400100', vintage=2023, min_share=0)
     assert inside['GEOID'].tolist() == ['02901', '02902']
     assert inside['SHARE'].tolist() == pytest.approx([0.5, 3 / 8], abs=0.01)
     zcta_queries = [p for n, p in server.queries if n == 2]
     assert all('STATE' not in p['where'] for p in zcta_queries)
 
 
+def test_contained_within_zcta_alias(client):
+    expected = contained_within(client, 'zip code tabulation area', 'place',
+                                '4400100', vintage=2023, min_share=0)
+    got = contained_within(client, 'zcta', 'place', '4400100',
+                           vintage=2023, min_share=0)
+    pd.testing.assert_frame_equal(got, expected)
+
+
 def test_contained_within_nothing_inside(client):
     inside = contained_within(client, 'zip code tabulation area', 'place',
-                              '4400200', vintage=2023, threshold=1)
+                              '4400200', vintage=2023, min_share=1)
     assert inside.empty
     assert list(inside.columns) == ['GEOID', 'NAME', 'WITHIN', 'SHARE']
 
@@ -234,7 +242,7 @@ def test_shares_with_no_children_found():
     (('tract', 'city', '4400100'), {}, 'Unsupported geography'),
     (('tract', 'place'), {}, 'No place GEOIDs'),
     (('tract', 'place', "44' OR '1'='1"), {}, 'Invalid GEOID'),
-    (('tract', 'place', '4400100'), {'threshold': 1.5}, 'threshold'),
+    (('tract', 'place', '4400100'), {'min_share': 1.5}, 'min_share'),
 ])
 def test_contained_within_invalid_arguments(client, args, kwargs, message):
     with pytest.raises(ValueError, match=message):
@@ -244,9 +252,9 @@ def test_contained_within_invalid_arguments(client, args, kwargs, message):
 @pytest.mark.asyncio
 async def test_acontained_within_matches_sync(client, aclient):
     expected = contained_within(client, 'tract', 'place', '4400200',
-                                '4400100', vintage=2023, threshold=0)
+                                '4400100', vintage=2023, min_share=0)
     got = await acontained_within(aclient, 'tract', 'place', '4400200',
-                                  '4400100', vintage=2023, threshold=0)
+                                  '4400100', vintage=2023, min_share=0)
     pd.testing.assert_frame_equal(got, expected)
 
 
@@ -308,7 +316,7 @@ def test_contained_within_live():
     # Ann Arbor, MI: its tracts don't all follow the city line.
     client = make_client()
     inside = contained_within(client, 'tract', 'place', '2603000',
-                              vintage=2023, threshold=0)
+                              vintage=2023, min_share=0)
     assert inside['GEOID'].str.startswith('26161').all()
     assert (inside['SHARE'] < 0.5).any() and (inside['SHARE'] > 0.99).any()
     most = inside[inside['SHARE'] >= 0.5]
