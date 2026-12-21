@@ -1,13 +1,14 @@
 [project]
 name = "uscensus"
-version = "0.6.0"
-description = "This module fetches metadata for the Census Data API to make it easier to find relevant data sets and variables to query, and returns data as a Pandas dataframe."
+version = "1.0.0"
+description = "Census Bureau web services (the Census Data API, TIGERweb boundaries and the geocoder) as pandas DataFrames and GeoDataFrames."
 authors = [{ name = "Natarajan Krishnaswami", email = "nkrish@acm.org" }]
 requires-python = ">=3.11,<4"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE.txt"]
 classifiers = [
+    "Development Status :: 5 - Production/Stable",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -51,11 +52,6 @@ exclude_also = [
 
 [tool.ruff]
 target-version = "py311"
-
-[tool.mypy]
-[[tool.mypy.overrides]]
-module = ["async_property.*"]
-ignore_missing_imports = true
 
 [project.optional-dependencies]
 # For uscensus.geo.plot_map.
