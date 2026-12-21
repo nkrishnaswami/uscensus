@@ -54,7 +54,8 @@ exclude_also = [
 target-version = "py311"
 
 [tool.ruff.lint]
-extend-select = ["TID251"]
+# PLC0415: imports go at the top of the file.  TID251: see banned-api.
+extend-select = ["PLC0415", "TID251"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "__future__.annotations".msg = "Python 3.14 supersedes it; quote the annotations that need it."

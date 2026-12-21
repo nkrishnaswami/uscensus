@@ -97,6 +97,7 @@ uv build
 These match the existing code:
 - **Quotes:** single quotes for strings, double for docstrings (enforced by ruff).
 - **Docstrings:** Google style (`Args:`, `Returns:`, `Raises:`, `Example:` with fenced ```` ```python ```` blocks) and Markdown, for doc generators such as pdoc (`--docformat google`) or Sphinx with napoleon. Constructor arguments go in the class docstring; async twins say "See `name`."; implementations of an abstract method inherit its docstring.
+- **Imports:** at the top of the file (ruff's `PLC0415`), except optional dependencies (matplotlib, in `plot_map`).
 - **Annotations:** don't use `from __future__ import annotations` (ruff bans it; Python 3.14's lazy annotations supersede it). Import what annotations use normally. Only imports that would be circular (`wrappers.Dataset` and `Group` in `query.py`, `search.py` and `specialvalues.py`) or optional (matplotlib) go under `if TYPE_CHECKING:`, with their annotations quoted, as are references to classes defined later; use `Self` for a class's own type.
 - **Multi-line signatures:** one parameter per line, with the closing `) -> T:` dedented.
 - **Constants:** a comment above each explaining its value.

@@ -1,3 +1,4 @@
+import io
 import zipfile
 
 import geopandas as gpd
@@ -337,7 +338,6 @@ def test_missing_vintage_raises(client):
 
 
 def test_zip_without_geodatabase():
-    import io
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, 'w') as zf:
         zf.writestr('README.txt', 'no geodatabase here')

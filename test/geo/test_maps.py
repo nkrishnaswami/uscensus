@@ -7,6 +7,7 @@ from urllib.parse import parse_qs
 import geopandas as gpd
 import httpx
 import matplotlib
+import matplotlib.pyplot as plt
 import pandas as pd
 import pytest
 import shapely
@@ -151,7 +152,6 @@ def aclient(server):
 @pytest.fixture(autouse=True)
 def close_figures():
     yield
-    import matplotlib.pyplot as plt
     plt.close('all')
 
 
@@ -407,8 +407,6 @@ def test_plot_map_scheme_fractions(client):
 
 
 def test_plot_map_shapes_and_given_axes(client):
-    import matplotlib.pyplot as plt
-
     counties = with_geometry(client, _counties('44007'))
     _, ax = plt.subplots()
     assert plot_map(counties, ax=ax, crs=None, outline=counties) is ax

@@ -24,6 +24,15 @@ from uscensus.data.model import (
     VariableValues,
 )
 from uscensus.data.specialvalues import special_values
+from uscensus.geo.containment import (
+    GEOID_PARTS,
+    _data_requests,
+    _join_data,
+    _Request,
+    acontained_within,
+    contained_within,
+)
+from uscensus.geo.maps import awith_geometry, with_geometry
 from uscensus.util.errors import CensusError
 from uscensus.util.webcache import afetch, fetch
 
@@ -710,9 +719,6 @@ class QueryBuilder(QueryBuilderBase):
                       .query())
             ```
         """
-        # Imported here: uscensus.data doesn't otherwise need geopandas.
-        from uscensus.geo.containment import _Request
-
         # Check the arguments now rather than when the query is run.
         request = _Request(level, within, geoids, min_share)
         if request.level not in self.dataset.geography.levels:
@@ -730,8 +736,6 @@ class QueryBuilder(QueryBuilderBase):
         """A copy of the builder for each request `set_geo_within`'s
         geographies need.
         """
-        from uscensus.geo.containment import _data_requests
-
         if self.geo_for_level or self.geo_in or 'ucgid' in self.predicates:
             raise ValueError('set_geo_within replaces set_geo_for, '
                              'add_geo_in and set_ucgid; use one or the other')
@@ -750,8 +754,6 @@ class QueryBuilder(QueryBuilderBase):
 
     def _within_result(self, inside: pd.DataFrame,
                        frames: list[pd.DataFrame]) -> pd.DataFrame:
-        from uscensus.geo.containment import GEOID_PARTS, _join_data
-
         assert self.within is not None
         if frames:
             data = pd.concat(frames, ignore_index=True)
@@ -796,8 +798,6 @@ class QueryBuilder(QueryBuilderBase):
         if self.within is None:
             df = super().query()
         else:
-            from uscensus.geo.containment import contained_within
-
             inside = contained_within(
                 cast('httpx.Client', self.dataset.client), self.within.level,
                 self.within.within, *self.within.geoids,
@@ -806,8 +806,6 @@ class QueryBuilder(QueryBuilderBase):
                 inside, [b.query() for b in self._within_builders(inside)])
         if self.geometry is None:
             return df
-        from uscensus.geo.maps import with_geometry
-
         return with_geometry(cast('httpx.Client', self.dataset.client), df,
                              vintage=self._geometry_vintage(), **self.geometry)
 
@@ -816,8 +814,6 @@ class QueryBuilder(QueryBuilderBase):
         if self.within is None:
             df = await super().aquery()
         else:
-            from uscensus.geo.containment import acontained_within
-
             inside = await acontained_within(
                 cast('httpx.AsyncClient', self.dataset.client),
                 self.within.level, self.within.within, *self.within.geoids,
@@ -827,8 +823,6 @@ class QueryBuilder(QueryBuilderBase):
             df = self._within_result(inside, list(frames))
         if self.geometry is None:
             return df
-        from uscensus.geo.maps import awith_geometry
-
         return await awith_geometry(
             cast('httpx.AsyncClient', self.dataset.client), df,
             vintage=self._geometry_vintage(), **self.geometry)

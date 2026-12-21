@@ -38,6 +38,8 @@ from collections.abc import Hashable, Iterable, Sequence
 
 import pandas as pd
 
+from uscensus.geo.tigerweb import _STATE_FIPS
+
 # The default similarity (difflib's ratio, 0 to 1) for a fuzzy match.
 # 0.85 accepts a letter or two's difference in a typical name
 # ("enosburgh"/"enosburg" is 0.94, "moultonboro"/"moultonborough" 0.88)
@@ -333,8 +335,6 @@ def _state_fips(value: object) -> str | None:
     """A state's FIPS code from its code or postal abbreviation; ''
     for an invalid one.
     """
-    from uscensus.geo.tigerweb import _STATE_FIPS
-
     if _missing(value):
         return None
     text = str(value).strip()

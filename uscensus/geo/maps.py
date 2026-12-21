@@ -538,7 +538,7 @@ def plot_map(
         ```
     """
     try:
-        import matplotlib.pyplot as plt
+        import matplotlib.pyplot as plt  # noqa: PLC0415
     except ImportError as e:
         raise ImportError("plot_map needs matplotlib: install "
                           "'uscensus[maps]'") from e
