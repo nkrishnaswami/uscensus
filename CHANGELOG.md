@@ -3,6 +3,29 @@
 All notable changes to this project are documented here. The format is based
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.0.1] - 2026-12-21
+
+### Security
+- A client from `make_client(key=...)` adds the Census Data API key only
+  as it sends a request, and only to `https://api.census.gov`.  The key
+  used to be a default parameter of the client, so it was:
+  - in the URLs httpx logs at INFO level;
+  - sent to other hosts by requests not made with `fetch` or `afetch`,
+    including the geocoder's when `CensusBulkGeocoder` was given such a
+    client;
+  - sent unencrypted if an `http:` URL was requested; and
+  - in the request attached to responses and errors, and in some of the
+    bulk geocoder's error messages.
+
+  If you may have shared logs with the key in them, request a new one.
+- Error messages leave out an API key that a server's response repeats.
+- `with_geometry` ignores values that can't be GEOIDs, which could have
+  changed its TIGERweb query.
+
+### Fixed
+- `FilePersister` takes its paths literally: with `[`, `*` or `?` in
+  them, it could delete or merge files in other directories.
+
 ## [1.0.0] - 2026-12-21
 
 ### Added

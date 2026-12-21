@@ -80,7 +80,7 @@ def test_key_not_stored_or_part_of_cache_key(tmp_path):
     path = tmp_path / 'cache.db'
     server = SyncServer()
     with make_client(cache=path, key='SECRETKEY', transport=server) as client:
-        assert fetch(client, API_URL).request.url.params['key'] == 'SECRETKEY'
+        fetch(client, API_URL)
     # Another key gets the cached response.
     with make_client(cache=path, key='OTHERKEY', transport=server) as client:
         assert fetch(client, API_URL).extensions['from_cache']
@@ -89,6 +89,13 @@ def test_key_not_stored_or_part_of_cache_key(tmp_path):
         rows = db.execute('SELECT key, value FROM responses').fetchall()
     assert rows and all(b'SECRETKEY' not in key.encode() + value
                         for key, value in rows)
+
+
+def test_key_passed_as_a_parameter_not_stored():
+    cache = DictCache()
+    client = make_client(cache=cache, transport=SyncServer())
+    fetch(client, API_URL, params={'get': 'NAME', 'key': 'SECRETKEY'})
+    assert list(cache.values) == [f'GET {API_URL}?get=NAME']
 
 
 @pytest.mark.parametrize('status,headers', [

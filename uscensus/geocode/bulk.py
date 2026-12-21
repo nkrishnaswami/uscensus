@@ -167,12 +167,18 @@ class FilePersister(Persister):
             if directory := os.path.dirname(filename):
                 os.makedirs(directory, exist_ok=True)
 
+    def _parts(self) -> list[str]:
+        """The files matching the template, whose own characters are
+        literal (a directory named "run[1]" isn't a pattern).
+        """
+        return glob.glob(glob.escape(self.temp).format('*'))
+
     def prepare(self, cols: list[str], dtypes: Mapping[str, type[str]]) -> None:
         self.cols = cols
         self.dtypes = dtypes
         # Remove chunks left by an earlier run, which finish
         # would otherwise merge into this run's output.
-        for stale in glob.glob(self.temp.format('*')):
+        for stale in self._parts():
             os.remove(stale)
         self.idx = 0
 
@@ -186,7 +192,7 @@ class FilePersister(Persister):
         with open(self.final, 'w') as f:
             f.write(','.join(self.cols))
             f.write('\n')
-            for fn in sorted(glob.glob(self.temp.format('*'))):
+            for fn in sorted(self._parts()):
                 # csv.DictWriter ends every row, so the parts join
                 # cleanly.
                 with open(fn) as part:

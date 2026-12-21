@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import TYPE_CHECKING, Any
 
 import geopandas as gpd
@@ -117,7 +118,10 @@ class _GeometryRequest:
 
     def queries(self) -> list[dict[str, Any]]:
         """The `query_features` arguments, other than the layer."""
-        wanted = list(dict.fromkeys(self.geoids.dropna()))
+        # Anything but letters and digits can't be a GEOID (so has no
+        # boundary), and could change the meaning of the query.
+        wanted = [value for value in dict.fromkeys(self.geoids.dropna())
+                  if re.fullmatch(r'[0-9A-Za-z]+', value)]
         by_state: dict[str | None, list[str]] = {}
         nested = GEOID_PARTS[self.level][0][0] == 'state'
         for value in wanted:

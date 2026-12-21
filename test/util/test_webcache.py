@@ -54,20 +54,87 @@ async def test_afetch():
     assert r.request.url == 'https://fake.invalid'
 
 
-def test_fetch_sends_client_key():
-    session = make_client(key='KEY', sync=True,
-                          transport=MockSyncTransport())
-    r = fetch(session, 'https://api.census.gov/data', params={'get': 'NAME'})
-    assert r.request.url.params['key'] == 'KEY'
-    assert r.request.url.params['get'] == 'NAME'
+class RecordingTransport(httpx.MockTransport):
+    """Answers every request with `status`, recording the URLs sent."""
+
+    def __init__(self, status=200, headers=None):
+        self.urls = []
+        super().__init__(lambda request: (
+            self.urls.append(request.url),
+            httpx.Response(status, headers=headers, text='body'))[1])
+
+
+def test_fetch_sends_client_key(caplog):
+    caplog.set_level(logging.DEBUG)
+    transport = RecordingTransport()
+    with make_client(key='SECRETKEY', transport=transport) as client:
+        r = fetch(client, 'https://api.census.gov/data', params={'get': 'NAME'})
+    [sent] = transport.urls
+    assert sent.params['key'] == 'SECRETKEY'
+    assert sent.params['get'] == 'NAME'
+    # The client's request, which httpx logs, doesn't have it.
+    assert r.request.url == 'https://api.census.gov/data?get=NAME'
+    assert 'HTTP Request: GET https://api.census.gov/data' in caplog.text
+    assert 'SECRETKEY' not in caplog.text
 
 
 @pytest.mark.asyncio
-async def test_afetch_sends_client_key():
-    session = make_client(key='KEY', sync=False,
-                          transport=MockAsyncTransport())
-    r = await afetch(session, 'https://api.census.gov/data')
-    assert r.request.url.params['key'] == 'KEY'
+async def test_afetch_sends_client_key(caplog):
+    caplog.set_level(logging.DEBUG)
+    transport = RecordingTransport()
+    async with make_client(key='SECRETKEY', sync=False,
+                           transport=transport) as client:
+        r = await afetch(client, 'https://api.census.gov/data')
+    assert [url.params['key'] for url in transport.urls] == ['SECRETKEY']
+    assert 'key' not in r.request.url.params
+    assert 'SECRETKEY' not in caplog.text
+
+
+@pytest.mark.parametrize('url', [
+    'https://example.org/x', 'https://tigerweb.geo.census.gov/arcgis',
+    'http://api.census.gov/data'])
+def test_key_only_sent_to_the_api_over_https(url):
+    transport = RecordingTransport()
+    client = make_client(key='KEY', transport=transport)
+    client.get(url)
+    client.post(url, content=b'a')
+    fetch(client, url)
+    assert transport.urls == [url] * 3
+
+
+def test_request_with_its_own_key():
+    transport = RecordingTransport()
+    client = make_client(key='KEY', transport=transport)
+    fetch(client, 'https://api.census.gov/data', params={'key': 'OTHER'})
+    assert transport.urls == ['https://api.census.gov/data?key=OTHER']
+
+
+def test_other_clients_key_not_sent_to_other_hosts():
+    transport = RecordingTransport()
+    client = httpx.Client(params={'key': 'KEY'}, transport=transport)
+    fetch(client, 'https://www2.census.gov/x')
+    assert 'key' not in transport.urls[0].params
+
+
+@pytest.mark.parametrize('text, redacted', [
+    ('bad url /data?key=SECRETKEY&get=X', 'bad url /data?key=[redacted]&get=X'),
+    ('<a href="/data?get=X&KEY=SECRETKEY">',
+     '<a href="/data?get=X&KEY=[redacted]">'),
+    ('next=%2Fdata%3Fkey%3DSECRETKEY', 'next=%2Fdata%3Fkey%3D[redacted]'),
+])
+def test_key_repeated_by_the_server_redacted(text, redacted):
+    client = make_client(transport=httpx.MockTransport(
+        lambda request: httpx.Response(400, text=text)))
+    with pytest.raises(CensusHTTPError) as exc_info:
+        fetch(client, 'https://api.census.gov/data')
+    assert str(exc_info.value).endswith(redacted)
+
+
+def test_key_not_in_errors_request():
+    client = make_client(key='SECRETKEY', transport=RecordingTransport(400))
+    with pytest.raises(CensusHTTPError) as exc_info:
+        fetch(client, 'https://api.census.gov/data')
+    assert 'SECRETKEY' not in str(exc_info.value.response.request.url)
 
 
 class StatusTransport(httpx.BaseTransport):
