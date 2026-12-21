@@ -295,6 +295,11 @@ def test_query_features_attributes_only(client, server):
     assert q['resultRecordCount'] == '100000'
 
 
+def test_query_features_simplify_zero_is_full_resolution(client, server):
+    query_features(client, TRACTS, simplify=0)
+    assert 'maxAllowableOffset' not in server.queries[-1]
+
+
 def test_query_features_validation(client):
     with pytest.raises(ValueError, match="Unknown fields.*'POP'"):
         query_features(client, TRACTS, fields=['GEOID', 'POP'])
@@ -358,7 +363,7 @@ def test_geoid_from_columns():
     data.attrs['geography'] = ['state', 'county', 'tract']
     assert geoid(data).tolist() == ['36061007600', '36047000100']
     assert geoid(data, ['state', 'county']).tolist() == ['36061', '36047']
-    with pytest.raises(ValueError, match=r"not in data: \['place'\]"):
+    with pytest.raises(ValueError, match=r"missing from df: \['place'\]"):
         geoid(data, ['state', 'place'])
 
 

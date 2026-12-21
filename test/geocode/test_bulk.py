@@ -1,3 +1,4 @@
+import asyncio
 import csv
 import glob
 import logging
@@ -217,6 +218,7 @@ def no_sleep(monkeypatch):
     async def sleep(seconds):
         pass
     monkeypatch.setattr(bulk.asyncio, 'sleep', sleep)
+    monkeypatch.setattr(bulk.time, 'sleep', lambda seconds: None)
 
 
 def _check_results(out: pd.DataFrame) -> None:
@@ -228,118 +230,150 @@ def _check_results(out: pd.DataFrame) -> None:
     assert pd.isna(out.loc['K4', 'TRACT'])
 
 
-@pytest.mark.asyncio
-async def test_geocode_multiple_chunks(persister):
+@pytest.fixture(params=['sync', 'async'])
+def geocode(request):
+    """Run a geocoder method, blocking or async, against a service:
+    `geocode(geocoder, 'rows', *args, service=..., **kwargs)` calls
+    `geocode_rows` or `ageocode_rows` with a client for `service`.
+    """
+    def run(geocoder, method, *args, service, **kwargs):
+        transport = httpx.MockTransport(service)
+        if request.param == 'sync':
+            with httpx.Client(transport=transport) as client:
+                return getattr(geocoder, f'geocode_{method}')(
+                    *args, client=client, **kwargs)
+
+        async def arun():
+            async with httpx.AsyncClient(transport=transport) as client:
+                return await getattr(geocoder, f'ageocode_{method}')(
+                    *args, client=client, **kwargs)
+        return asyncio.run(arun())
+    return run
+
+
+def test_geocode_multiple_chunks(persister, geocode):
     service = MockGeocoder()
-    async with httpx.AsyncClient(transport=httpx.MockTransport(service)) as client:
-        out = await CensusBulkGeocoder(persister, chunksize=2).ageocode_rows(
-            ADDRESSES, client=client)
+    out = geocode(CensusBulkGeocoder(persister, chunksize=2), 'rows',
+                  ADDRESSES, service=service)
     assert sorted(len(rows) for rows in service.requests) == [1, 2, 2]
     _check_results(out)
 
 
-def test_geocode_multiple_chunks_sync(persister, monkeypatch):
-    service = MockGeocoder()
+@pytest.mark.parametrize('sync', [True, False])
+def test_geocode_creates_and_closes_client(persister, monkeypatch, sync):
     clients = []
+    base = httpx.Client if sync else httpx.AsyncClient
 
-    class Client(httpx.AsyncClient):
-        def __init__(self, **kwargs):
-            super().__init__(transport=httpx.MockTransport(service), **kwargs)
-            clients.append(self)
-
-    monkeypatch.setattr(bulk.httpx, 'AsyncClient', Client)
-    out = CensusBulkGeocoder(persister, chunksize=2).geocode_rows(ADDRESSES)
-    _check_results(out)
-    # The geocoder closes the client it created.
-    assert len(clients) == 1
-    assert clients[0].is_closed
-
-
-@pytest.mark.asyncio
-async def test_geocode_leaves_caller_client_open():
-    async with httpx.AsyncClient(
-            transport=httpx.MockTransport(MockGeocoder())) as client:
-        with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
-            await CensusBulkGeocoder(pers).ageocode_rows(
-                ADDRESSES[:1], client=client)
-        assert not client.is_closed
-
-
-@pytest.mark.asyncio
-async def test_geocode_empty_input(persister):
-    async with httpx.AsyncClient(
-            transport=httpx.MockTransport(MockGeocoder())) as client:
-        out = await CensusBulkGeocoder(persister).ageocode_rows(
-            [], client=client)
-    assert out.empty
-    assert list(out.columns) == CENSUS_GEO_COLNAMES
-
-
-@pytest.mark.asyncio
-async def test_geocode_retries_failed_chunk(no_sleep):
-    service = MockGeocoder(failures=2)
-    async with httpx.AsyncClient(transport=httpx.MockTransport(service)) as client:
-        with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
-            out = await CensusBulkGeocoder(pers).ageocode_rows(
-                ADDRESSES, client=client)
-    # The retried request still carries its upload.
-    assert [len(rows) for rows in service.requests] == [5]
-    _check_results(out)
-
-
-@pytest.mark.asyncio
-async def test_geocode_raises_after_retries(no_sleep):
-    service = MockGeocoder(failures=10)
-    async with httpx.AsyncClient(transport=httpx.MockTransport(service)) as client:
-        with (SqlAlchemyPersister('sqlite://', 'geocoded') as pers,
-              pytest.raises(CensusHTTPError) as exc_info):
-            await CensusBulkGeocoder(pers).ageocode_rows(
-                ADDRESSES, client=client, retries=2)
-    assert service.failures == 7  # the first try plus two retries
-    assert exc_info.value.status_code >= 500
-    assert 'after 3 attempts' in str(exc_info.value)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('error', [httpx.ConnectTimeout, httpx.ReadTimeout,
-                                   httpx.ConnectError])
-async def test_geocode_retries_transport_errors(no_sleep, error):
-    service = MockGeocoder(failures=2, error=error)
-    async with httpx.AsyncClient(transport=httpx.MockTransport(service)) as client:
-        with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
-            out = await CensusBulkGeocoder(pers).ageocode_rows(
-                ADDRESSES, client=client)
-    assert [len(rows) for rows in service.requests] == [5]
-    _check_results(out)
-
-
-@pytest.mark.asyncio
-async def test_geocode_raises_transport_error_after_retries(no_sleep):
-    service = MockGeocoder(failures=10, error=httpx.ConnectTimeout)
-    async with httpx.AsyncClient(transport=httpx.MockTransport(service)) as client:
-        with (SqlAlchemyPersister('sqlite://', 'geocoded') as pers,
-              pytest.raises(CensusConnectionError) as exc_info):
-            await CensusBulkGeocoder(pers).ageocode_rows(
-                ADDRESSES, client=client, retries=2)
-    assert service.failures == 7
-    assert type(exc_info.value.__cause__) is httpx.ConnectTimeout
-
-
-@pytest.mark.parametrize('timeout', [bulk.DEFAULT_TIMEOUT, 12.5])
-def test_geocode_client_timeout(persister, monkeypatch, timeout):
-    clients = []
-
-    class Client(httpx.AsyncClient):
+    class Client(base):
         def __init__(self, **kwargs):
             super().__init__(transport=httpx.MockTransport(MockGeocoder()),
                              **kwargs)
             clients.append(self)
 
-    monkeypatch.setattr(bulk.httpx, 'AsyncClient', Client)
-    CensusBulkGeocoder(persister, timeout=timeout).geocode_rows(ADDRESSES)
-    assert clients[0].timeout == httpx.Timeout(timeout)
+    monkeypatch.setattr(bulk.httpx, base.__name__, Client)
+    geocoder = CensusBulkGeocoder(persister, chunksize=2, concurrency=3,
+                                  timeout=12.5)
+    if sync:
+        out = geocoder.geocode_rows(ADDRESSES)
+    else:
+        out = asyncio.run(geocoder.ageocode_rows(ADDRESSES))
+    _check_results(out)
+    [client] = clients
+    assert client.is_closed
+    assert client.timeout == httpx.Timeout(12.5)
     # Long enough for a full-size chunk, unlike httpx's 5s default.
     assert bulk.DEFAULT_TIMEOUT.read >= 60
+
+
+def test_geocode_sync_doesnt_use_asyncio(persister, monkeypatch):
+    def fail(*args, **kwargs):
+        raise AssertionError('asyncio used')
+
+    monkeypatch.setattr(bulk.asyncio, 'run', fail)
+    monkeypatch.setattr(bulk.asyncio, 'as_completed', fail)
+    service = MockGeocoder()
+    with httpx.Client(transport=httpx.MockTransport(service)) as client:
+        out = CensusBulkGeocoder(persister, chunksize=1).geocode_rows(
+            ADDRESSES, client=client)
+    _check_results(out)
+    assert len(service.requests) == 5
+
+
+def test_geocode_leaves_caller_client_open():
+    transport = httpx.MockTransport(MockGeocoder())
+    with (SqlAlchemyPersister('sqlite://', 'geocoded') as pers,
+          httpx.Client(transport=transport) as client):
+        CensusBulkGeocoder(pers).geocode_rows(ADDRESSES[:1], client=client)
+        assert not client.is_closed
+
+    async def arun():
+        async with httpx.AsyncClient(transport=transport) as client:
+            with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
+                await CensusBulkGeocoder(pers).ageocode_rows(
+                    ADDRESSES[:1], client=client)
+            assert not client.is_closed
+    asyncio.run(arun())
+
+
+def test_geocode_empty_input(persister, geocode):
+    out = geocode(CensusBulkGeocoder(persister), 'rows', [],
+                  service=MockGeocoder())
+    assert out.empty
+    assert list(out.columns) == CENSUS_GEO_COLNAMES
+
+
+def test_geocode_retries_failed_chunk(no_sleep, geocode):
+    service = MockGeocoder(failures=2)
+    with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
+        out = geocode(CensusBulkGeocoder(pers), 'rows', ADDRESSES,
+                      service=service)
+    # The retried request still carries its upload.
+    assert [len(rows) for rows in service.requests] == [5]
+    _check_results(out)
+
+
+def test_geocode_raises_after_retries(no_sleep, geocode):
+    service = MockGeocoder(failures=10)
+    with (SqlAlchemyPersister('sqlite://', 'geocoded') as pers,
+          pytest.raises(CensusHTTPError) as exc_info):
+        geocode(CensusBulkGeocoder(pers), 'rows', ADDRESSES,
+                service=service, retries=2)
+    assert service.failures == 7  # the first try plus two retries
+    assert exc_info.value.status_code >= 500
+    assert 'after 3 attempts' in str(exc_info.value)
+
+
+def test_geocode_failure_cancels_waiting_chunks(no_sleep):
+    service = MockGeocoder(failures=100)
+    with (SqlAlchemyPersister('sqlite://', 'geocoded') as pers,
+          httpx.Client(transport=httpx.MockTransport(service)) as client,
+          pytest.raises(CensusHTTPError)):
+        CensusBulkGeocoder(pers, chunksize=1, concurrency=1).geocode_rows(
+            ADDRESSES, client=client, retries=0)
+    # The thread may start the next chunk before the failure is seen,
+    # but the chunks still waiting are cancelled.
+    assert 100 - service.failures <= 2
+
+
+@pytest.mark.parametrize('error', [httpx.ConnectTimeout, httpx.ReadTimeout,
+                                   httpx.ConnectError])
+def test_geocode_retries_transport_errors(no_sleep, geocode, error):
+    service = MockGeocoder(failures=2, error=error)
+    with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
+        out = geocode(CensusBulkGeocoder(pers), 'rows', ADDRESSES,
+                      service=service)
+    assert [len(rows) for rows in service.requests] == [5]
+    _check_results(out)
+
+
+def test_geocode_raises_transport_error_after_retries(no_sleep, geocode):
+    service = MockGeocoder(failures=10, error=httpx.ConnectTimeout)
+    with (SqlAlchemyPersister('sqlite://', 'geocoded') as pers,
+          pytest.raises(CensusConnectionError) as exc_info):
+        geocode(CensusBulkGeocoder(pers), 'rows', ADDRESSES,
+                service=service, retries=2)
+    assert service.failures == 7
+    assert type(exc_info.value.__cause__) is httpx.ConnectTimeout
 
 
 def test_SqlAlchemyPersister_rows_and_extra_fields():
@@ -397,54 +431,53 @@ def test_to_geodataframe_with_unmatched_addresses():
     assert gdf.geometry.isna()[1]
 
 
-@pytest.fixture
-def mock_service(monkeypatch):
-    """Make the geocoder's own clients use a `MockGeocoder`."""
-    service = MockGeocoder()
-
-    class Client(httpx.AsyncClient):
-        def __init__(self, **kwargs):
-            super().__init__(transport=httpx.MockTransport(service), **kwargs)
-
-    monkeypatch.setattr(bulk.httpx, 'AsyncClient', Client)
-    return service
-
-
-@pytest.mark.asyncio
-async def test_geocode_cols(mock_service):
+def test_geocode_cols(geocode):
     with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
-        out = await CensusBulkGeocoder(pers).ageocode_cols(*zip(*ADDRESSES))
+        out = geocode(CensusBulkGeocoder(pers), 'cols', *zip(*ADDRESSES),
+                      service=MockGeocoder())
     _check_results(out)
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize('columns,index', [
     (('k', 'st', 'c', 's', 'z'), None),
     # With four columns, the index is the key.
     (('st', 'c', 's', 'z'), 'k'),
 ])
-async def test_geocode_df(mock_service, columns, index):
+def test_geocode_df(geocode, columns, index):
     df = pd.DataFrame(ADDRESSES, columns=['k', 'st', 'c', 's', 'z'])
     if index:
         df = df.set_index(index)
     with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
-        out = await CensusBulkGeocoder(pers).ageocode_df(df, columns)
+        out = geocode(CensusBulkGeocoder(pers), 'df', df, columns,
+                      service=MockGeocoder())
     _check_results(out)
 
 
-@pytest.mark.asyncio
-async def test_geocode_df_needs_four_or_five_columns():
+def test_geocode_df_needs_four_or_five_columns(geocode):
     df = pd.DataFrame(ADDRESSES, columns=['k', 'st', 'c', 's', 'z'])
     with (SqlAlchemyPersister('sqlite://', 'geocoded') as pers,
           pytest.raises(ValueError, match='neither 4 or 5')):
-        await CensusBulkGeocoder(pers).ageocode_df(df, ('st', 'c', 's'))
+        geocode(CensusBulkGeocoder(pers), 'df', df, ('st', 'c', 's'),
+                service=MockGeocoder())
+
+
+def test_geocode_invalid_arguments(geocode):
+    with (SqlAlchemyPersister('sqlite://', 'geocoded') as pers,
+          pytest.raises(ValueError, match='Invalid retries')):
+        geocode(CensusBulkGeocoder(pers), 'rows', ADDRESSES,
+                service=MockGeocoder(), retries=-1)
 
 
 @pytest.mark.asyncio
-async def test_geocode_negative_retries():
-    with (SqlAlchemyPersister('sqlite://', 'geocoded') as pers,
-          pytest.raises(ValueError, match='Invalid retries')):
-        await CensusBulkGeocoder(pers).ageocode_rows(ADDRESSES, retries=-1)
+async def test_geocode_needs_the_right_client():
+    with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
+        geocoder = CensusBulkGeocoder(pers)
+        async with httpx.AsyncClient() as aclient:
+            with pytest.raises(TypeError, match='needs an httpx.Client'):
+                geocoder.geocode_rows(ADDRESSES, client=aclient)
+        with (httpx.Client() as client,
+              pytest.raises(TypeError, match='needs an httpx.AsyncClient')):
+            await geocoder.ageocode_rows(ADDRESSES, client=client)
 
 
 def test_persisters_need_prepare():
@@ -453,13 +486,3 @@ def test_persisters_need_prepare():
             pers.save_chunk([{'a': '1'}])
         with pytest.raises(ValueError, match='prepare'):
             pers.finish()
-
-
-def test_sync_variant_without_docstring():
-    async def ageocode_nothing(self):
-        return 42
-
-    method = bulk._sync_variant(ageocode_nothing)
-    assert method.__name__ == 'geocode_nothing'
-    assert method.__doc__ is None
-    assert method(None) == 42

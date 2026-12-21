@@ -5,7 +5,7 @@ from uscensus.data import filters, model, wrappers
 
 def _datasets_2022(client):
     catalog = wrappers.Catalog.get_catalog(client)
-    return filters.filter_datasets(catalog.dataset, vintages=[2022])
+    return filters.filter_datasets(catalog.dataset, vintage=2022)
 
 
 def test_filter_title_description(httpx_client_full_sync):
@@ -25,7 +25,7 @@ def test_filter_fetching_filters(httpx_client_full_sync, variables, tags):
     var_name = next(iter(variables['variables']))
     assert filters.filter_datasets(datasets, variable=var_name) == datasets
     assert filters.filter_datasets(datasets, variable='no such variable') == []
-    assert filters.filter_datasets(datasets, tags=tags['tags'][0]) == datasets
+    assert filters.filter_datasets(datasets, tag=tags['tags'][0]) == datasets
     assert filters.filter_datasets(datasets, geography='tract') == datasets
     # Geography matches exactly, not by substring.
     assert filters.filter_datasets(datasets, geography='trac') == []
@@ -48,9 +48,18 @@ def test_filter_description_tags_and_geography_forms(httpx_client_full_sync):
         _datasets_2022(httpx_client_full_sync), title='Planning')
     word = datasets[0].description.split()[0]
     assert filters.filter_datasets(datasets, description=word)
-    assert filters.filter_datasets(datasets, tags='no such tag') == []
+    assert filters.filter_datasets(datasets, tag='no such tag') == []
     assert filters.filter_datasets(
         datasets, geography=re.compile('tr.ct')) == datasets
     assert filters.filter_datasets(datasets, geography=re.compile('tr')) == []
     assert filters.filter_datasets(
         datasets, geography=lambda level: level == 'tract') == datasets
+
+
+def test_filter_one_or_several_vintages(httpx_client_full_sync):
+    catalog = wrappers.Catalog.get_catalog(httpx_client_full_sync)
+    one = filters.filter_datasets(catalog.dataset, vintage=2022)
+    several = filters.filter_datasets(catalog.dataset, vintage=[2021, 2022])
+    assert one and {d.c_vintage for d in one} == {2022}
+    assert set(several) > set(one)
+    assert {d.c_vintage for d in several} == {2021, 2022}

@@ -4,6 +4,7 @@
 from .bulk import (
     CensusBulkGeocoder,
     FilePersister,
+    Persister,
     SqlAlchemyPersister,
     parse_lonlat,
     to_geodataframe,
@@ -18,6 +19,7 @@ from .single import (
 __all__ = [
     'CensusBulkGeocoder',
     'FilePersister',
+    'Persister',
     'SqlAlchemyPersister',
     'ageocode_address',
     'ageocode_point',

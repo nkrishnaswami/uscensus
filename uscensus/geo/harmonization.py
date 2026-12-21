@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING
 import pandas as pd
 
 from uscensus.geo.codes import _aget_table, _get_table
+from uscensus.geo.containment import GEOID_PARTS
 from uscensus.geo.counties import county_changes, county_crosswalk
 from uscensus.geo.crosswalk import (
     _shares,
@@ -64,17 +65,9 @@ CT_TRACT_URL = ('https://www2.census.gov/geo/docs/maps-data/data/rel2022/'
 CT_REGIONS_YEAR = 2022
 
 # The geographies harmonize handles, with their GEOID's parts.
-_LEVELS = {
-    'county': ['state', 'county'],
-    'tract': ['state', 'county', 'tract'],
-    'block group': ['state', 'county', 'tract', 'block group'],
-    'county subdivision': ['state', 'county', 'county subdivision'],
-    'place': ['state', 'place'],
-    ZCTA: [ZCTA],
-}
-# The lengths of those parts.
-_WIDTHS = {'state': 2, 'county': 3, 'tract': 6, 'block group': 1,
-           'county subdivision': 5, 'place': 5, ZCTA: 5}
+_LEVELS = {level: [part for part, _ in GEOID_PARTS[level]]
+           for level in ('county', 'tract', 'block group',
+                         'county subdivision', 'place', ZCTA)}
 
 # Above this many states, the national relationship file is fewer
 # downloads than the states' files.
@@ -358,10 +351,8 @@ def _finish(plan: _Plan, data: pd.DataFrame, data_downloads: dict,
                                counts=counts)
     parts = _LEVELS[plan.level]
     start = 0
-    for part in parts:
-        width = _WIDTHS[part]
-        data.insert(parts.index(part), part,
-                    data['GEOID'].str[start:start + width])
+    for position, (part, width) in enumerate(GEOID_PARTS[plan.level]):
+        data.insert(position, part, data['GEOID'].str[start:start + width])
         start += width
     data = data.drop(columns='GEOID')
     data.attrs.update({'geography': parts, 'level': plan.level,

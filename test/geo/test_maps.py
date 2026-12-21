@@ -215,6 +215,13 @@ def test_with_geometry_places_from_both_layers(client, server):
     assert _queries(server, 28)[0]['maxAllowableOffset'] == '0.0001'
 
 
+def test_with_geometry_zcta_alias():
+    data = pd.DataFrame({'zip code tabulation area': ['02901']})
+    data.attrs['geography'] = ['zip code tabulation area']
+    request = maps_module._GeometryRequest(data, 'zcta', 2023, None)
+    assert request.level == 'zip code tabulation area'
+
+
 def test_with_geometry_full_resolution(client, server):
     with_geometry(client, _counties('44007'), simplify=0)
     assert 'maxAllowableOffset' not in _queries(server, 82)[0]
@@ -313,6 +320,15 @@ def test_erase_water(client, server):
     assert dry.geometry.iloc[1].equals(counties.geometry.iloc[1])
     (query,) = [p for path, p in server.queries if path == f'{HYDRO}/1']
     assert query['where'] == '(AREAWATER >= 1000000.0)'
+    assert query['maxAllowableOffset'] == '0.0001'
+
+
+@pytest.mark.parametrize('simplify, offset', [(0, None), (0.01, '0.01')])
+def test_erase_water_simplify(client, server, simplify, offset):
+    erase_water(client, with_geometry(client, _counties('44007')),
+                simplify=simplify)
+    (query,) = [p for path, p in server.queries if path == f'{HYDRO}/1']
+    assert query.get('maxAllowableOffset') == offset
 
 
 def test_erase_water_min_area(client):

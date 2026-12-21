@@ -12,7 +12,7 @@ def test_tab_query_builder_on_non_microdata_raises(httpx_client_full_sync):
     catalog = wrappers.Catalog.get_catalog(httpx_client_full_sync)
     datasets = filters.filter_datasets(
         catalog.dataset,
-        vintages=[2022],
+        vintage=2022,
         title='Planning')
     ds = datasets[1]
 
@@ -25,7 +25,7 @@ def test_query_builder(httpx_client_full_sync):
     catalog = wrappers.Catalog.get_catalog(httpx_client_full_sync)
     datasets = filters.filter_datasets(
         catalog.dataset,
-        vintages=[2022],
+        vintage=2022,
         title='Planning')
     ds = datasets[1]
 
@@ -48,7 +48,7 @@ def test_query_builder_unknown_field_raises(httpx_client_full_sync):
     catalog = wrappers.Catalog.get_catalog(httpx_client_full_sync)
     datasets = filters.filter_datasets(
         catalog.dataset,
-        vintages=[2022],
+        vintage=2022,
         title='Planning')
     ds = datasets[1]
 
@@ -65,7 +65,7 @@ def test_query_builder_pred_only_field_raises(httpx_client_full_sync):
     catalog = wrappers.Catalog.get_catalog(httpx_client_full_sync)
     datasets = filters.filter_datasets(
         catalog.dataset,
-        vintages=[2022],
+        vintage=2022,
         title='Planning')
     ds = datasets[1]
 
@@ -99,7 +99,7 @@ def test_query_builder_invalid_group_raises(httpx_client_full_sync):
     catalog = wrappers.Catalog.get_catalog(httpx_client_full_sync)
     datasets = filters.filter_datasets(
         catalog.dataset,
-        vintages=[2022],
+        vintage=2022,
         title='Planning')
     ds = datasets[1]
 
@@ -116,7 +116,7 @@ def test_query_builder_invalid_predicate_raises(httpx_client_full_sync):
     catalog = wrappers.Catalog.get_catalog(httpx_client_full_sync)
     datasets = filters.filter_datasets(
         catalog.dataset,
-        vintages=[2022],
+        vintage=2022,
         title='Planning')
     ds = datasets[1]
 
@@ -131,7 +131,7 @@ def test_query_builder_bad_string_predicate_raises(httpx_client_full_sync):
     catalog = wrappers.Catalog.get_catalog(httpx_client_full_sync)
     datasets = filters.filter_datasets(
         catalog.dataset,
-        vintages=[2022],
+        vintage=2022,
         title='Planning')
     ds = datasets[1]
 
@@ -149,7 +149,7 @@ def test_query_builder_bad_int_predicate_raises(httpx_client_full_sync):
     catalog = wrappers.Catalog.get_catalog(httpx_client_full_sync)
     datasets = filters.filter_datasets(
         catalog.dataset,
-        vintages=[2022],
+        vintage=2022,
         title='Planning')
     ds = datasets[1]
 
@@ -164,7 +164,7 @@ def test_query_builder_non_geo_for_raises(httpx_client_full_sync):
     catalog = wrappers.Catalog.get_catalog(httpx_client_full_sync)
     datasets = filters.filter_datasets(
         catalog.dataset,
-        vintages=[2022],
+        vintage=2022,
         title='Planning')
     ds = datasets[1]
 
@@ -179,7 +179,7 @@ def test_query_builder_non_geo_in_raises(httpx_client_full_sync):
     catalog = wrappers.Catalog.get_catalog(httpx_client_full_sync)
     datasets = filters.filter_datasets(
         catalog.dataset,
-        vintages=[2022],
+        vintage=2022,
         title='Planning')
     ds = datasets[1]
 
@@ -194,7 +194,7 @@ def test_query_builder_missing_geo_for_raises(httpx_client_full_sync):
     catalog = wrappers.Catalog.get_catalog(httpx_client_full_sync)
     datasets = filters.filter_datasets(
         catalog.dataset,
-        vintages=[2022],
+        vintage=2022,
         title='Planning')
     ds = datasets[1]
 
@@ -209,7 +209,7 @@ def test_query_builder_bad_geo_for_raises(httpx_client_full_sync):
     catalog = wrappers.Catalog.get_catalog(httpx_client_full_sync)
     datasets = filters.filter_datasets(
         catalog.dataset,
-        vintages=[2022],
+        vintage=2022,
         title='Planning')
     ds = datasets[1]
 
@@ -226,7 +226,7 @@ def test_query_builder_missing_geo_in_raises(httpx_client_full_sync):
     catalog = wrappers.Catalog.get_catalog(httpx_client_full_sync)
     datasets = filters.filter_datasets(
         catalog.dataset,
-        vintages=[2022],
+        vintage=2022,
         title='Planning')
     ds = datasets[1]
 
@@ -554,7 +554,7 @@ def test_udata_query_builder_recode_col_ok(udata_httpx_client_sync):
 def _planning_dataset(client):
     catalog = wrappers.Catalog.get_catalog(client)
     return filters.filter_datasets(
-        catalog.dataset, vintages=[2022], title='Planning')[1]
+        catalog.dataset, vintage=2022, title='Planning')[1]
 
 
 def _udata_dataset(client):
@@ -738,7 +738,7 @@ def test_base_field():
 async def test_aquery(httpx_client_full_async):
     catalog = await wrappers.Catalog.aget_catalog(httpx_client_full_async)
     datasets = filters.filter_datasets(
-        catalog.dataset, vintages=[2022], title='Planning')
+        catalog.dataset, vintage=2022, title='Planning')
     ds = datasets[1]
 
     with pytest.raises(CensusError, match='await "avariables"'):
@@ -960,7 +960,7 @@ def test_datetime_predicates():
 async def test_aquery_chunked(httpx_client_full_async, monkeypatch):
     catalog = await wrappers.Catalog.aget_catalog(httpx_client_full_async)
     ds = filters.filter_datasets(
-        catalog.dataset, vintages=[2022], title='Planning')[1]
+        catalog.dataset, vintage=2022, title='Planning')[1]
     await ds.aload()
     _set_geography(ds, {'state': [model.GeographyLevel(name='state')]})
     for i in range(60):
@@ -1088,7 +1088,7 @@ def test_fields_overlapping_group_rejected(httpx_client_full_sync):
 async def test_fields_overlapping_group_rejected_async(httpx_client_full_async):
     catalog = await wrappers.Catalog.aget_catalog(httpx_client_full_async)
     ds = filters.filter_datasets(
-        catalog.dataset, vintages=[2022], title='Planning')[1]
+        catalog.dataset, vintage=2022, title='Planning')[1]
     await ds.aload()
     qb = _tract_query(ds).set_group('B17015').set_fields('B17015_001E')
     # aquery loads the group's variables itself, so this is the overlap
@@ -1172,8 +1172,8 @@ def fake_contained_within(monkeypatch):
         'GEOID': ['36001000100', '36005000200', '36005000100'],
         'NAME': '', 'WITHIN': '3651000', 'SHARE': [1.0, 0.75, 0.5]})
 
-    def fake(client, level, within, *geoids, vintage, threshold):
-        calls.append((level, within, geoids, vintage, threshold))
+    def fake(client, level, within, *geoids, vintage, min_share):
+        calls.append((level, within, geoids, vintage, min_share))
         return inside
 
     async def afake(client, *args, **kwargs):
@@ -1188,7 +1188,7 @@ def test_set_geo_within(geo_filtering_client, fake_contained_within):
     ds = _planning_dataset(geo_filtering_client)
     df = (query.QueryBuilder(ds)
           .set_fields('pct_US_Cit_Nat_ACSMOE_16_20')
-          .set_geo_within('tract', 'place', '3651000', threshold=0.4)
+          .set_geo_within('tract', 'place', '3651000', min_share=0.4)
           .query())
     assert fake_contained_within == [
         ('tract', 'place', ('3651000',), 2022, 0.4)]
@@ -1201,6 +1201,13 @@ def test_set_geo_within(geo_filtering_client, fake_contained_within):
     assert df.attrs['level'] == 'tract'
 
 
+def test_set_geo_within_zcta_alias(httpx_client_full_sync,
+                                   fake_contained_within):
+    ds = _planning_dataset(httpx_client_full_sync)
+    builder = query.QueryBuilder(ds).set_geo_within('tract', 'zcta', '02901')
+    assert builder.within.within == 'zip code tabulation area'
+
+
 def test_set_geo_within_requests(httpx_client_full_sync,
                                  fake_contained_within):
     from uscensus.geo import containment
@@ -1210,7 +1217,7 @@ def test_set_geo_within_requests(httpx_client_full_sync,
                .set_fields('pct_US_Cit_Nat_ACSMOE_16_20')
                .set_geo_within('tract', 'place', '3651000'))
     inside = containment.contained_within(None, 'tract', 'place', '3651000',
-                                          vintage=2022, threshold=0.5)
+                                          vintage=2022, min_share=0.5)
     params = [b._prepare_fetch_args()[0]['params']
               for b in builder._within_builders(inside)]
     assert [(p['for'], p['in']) for p in params] == [
@@ -1225,7 +1232,7 @@ async def test_set_geo_within_async(ageo_filtering_client,
                                     fake_contained_within):
     catalog = await wrappers.Catalog.aget_catalog(ageo_filtering_client)
     ds = filters.filter_datasets(
-        catalog.dataset, vintages=[2022], title='Planning')[1]
+        catalog.dataset, vintage=2022, title='Planning')[1]
     await ds.aload()
     df = await (query.QueryBuilder(ds)
                 .set_fields('pct_US_Cit_Nat_ACSMOE_16_20')
@@ -1260,8 +1267,8 @@ def test_set_geo_within_invalid(httpx_client_full_sync,
         builder.set_geo_within('place', 'county', '36061')
     with pytest.raises(ValueError, match='Unsupported geography'):
         builder.set_geo_within('tract', 'city', '3651000')
-    with pytest.raises(ValueError, match='threshold'):
-        builder.set_geo_within('tract', 'place', '3651000', threshold=2)
+    with pytest.raises(ValueError, match='min_share'):
+        builder.set_geo_within('tract', 'place', '3651000', min_share=2)
     builder.set_geo_within('tract', 'place', '3651000').set_geo_for(
         'tract', '*')
     with pytest.raises(ValueError, match='replaces set_geo_for'):
@@ -1320,7 +1327,7 @@ def test_with_geometry_after_set_geo_within(
 async def test_with_geometry_async(ageo_filtering_client, fake_with_geometry):
     catalog = await wrappers.Catalog.aget_catalog(ageo_filtering_client)
     ds = filters.filter_datasets(
-        catalog.dataset, vintages=[2022], title='Planning')[1]
+        catalog.dataset, vintage=2022, title='Planning')[1]
     await ds.aload()
     df = await (query.QueryBuilder(ds)
                 .set_fields('pct_US_Cit_Nat_ACSMOE_16_20')

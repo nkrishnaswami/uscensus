@@ -15,17 +15,17 @@ Attributes:
 """
 import asyncio
 import csv
-import functools
 import glob
-import inspect
 import logging
 import os
 import os.path
+import time
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Coroutine, Iterable, Mapping
+from collections.abc import Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from io import BytesIO, StringIO
 from itertools import islice
-from typing import Any, Concatenate, ParamSpec, TypeVar
+from typing import Any
 
 import geopandas as gpd
 import httpx
@@ -93,39 +93,6 @@ def _select_columns(df: pd.DataFrame, columns: Row4 | Row5) -> Iterable[Any]:
     elif len(columns) == 5:
         return df.loc[:, list(columns)].itertuples(index=False)
     raise ValueError('len(columns) is neither 4 or 5')
-
-
-P = ParamSpec('P')
-R = TypeVar('R')
-
-
-def _sync_variant(
-    async_method: Callable[Concatenate[Any, P], Coroutine[Any, Any, R]],
-) -> Callable[Concatenate[Any, P], R]:
-    """Derive a blocking counterpart from an async instance method,
-    named without its `async_` prefix, with its docstring and a note
-    on running it.
-
-    Runs the coroutine to completion via `asyncio.run`, so the
-    resulting method cannot be called from a thread that already has a
-    running event loop.
-    """
-    @functools.wraps(async_method)
-    def wrapper(self, *args: P.args, **kwargs: P.kwargs) -> R:
-        return asyncio.run(async_method(self, *args, **kwargs))
-
-    async_name = async_method.__name__
-    name = async_name.removeprefix('a')
-    wrapper.__name__ = name
-    wrapper.__qualname__ = async_method.__qualname__.replace(async_name, name)
-    if async_method.__doc__:
-        summary, _, rest = inspect.cleandoc(async_method.__doc__).partition('\n')
-        wrapper.__doc__ = (
-            f'{summary.replace(" asynchronously", "")}\n{rest}\n\n'
-            f'This method runs `{async_name}` with `asyncio.run`, so it can\'t\n'
-            'be called where an event loop is already running, such as in a\n'
-            f'Jupyter notebook: `await` `{async_name}` there instead.\n')
-    return wrapper
 
 
 class Persister(ABC):
@@ -376,47 +343,52 @@ class CensusBulkGeocoder:
             CENSUS_GEO_DTYPES,
         )
 
-    def _generate_requests(
+    def _requests(
         self,
         rows: Iterable[Iterable[Any]],
-        client: httpx.AsyncClient,
-    ):
+        client: httpx.Client | httpx.AsyncClient,
+    ) -> list[httpx.Request]:
+        """A batch request for each chunk of `rows`."""
+        requests = []
         for idx, chunk in enumerate(chunker(self.chunksize, rows)):
-            _logger.debug(f'Processing chunk #{idx}: geocoding {len(chunk)} ' +
-                          'addresses')
+            _logger.debug('Chunk %d: geocoding %d addresses', idx, len(chunk))
             sio = StringIO()
             csv.writer(sio).writerows(chunk)
-            req = sio.getvalue().rstrip().encode('utf-8')
-            params = {
-                'benchmark': self.benchmark,
-                'vintage': self.vintage,
-            }
-            files = {
-                'addressFile': ('Addresses.csv', BytesIO(req), 'text/csv'),
-            }
-            yield client.build_request(
+            body = sio.getvalue().rstrip().encode('utf-8')
+            requests.append(client.build_request(
                 'POST',
                 self.endpoint,
-                params=params,
-                files=files)
+                params={'benchmark': self.benchmark, 'vintage': self.vintage},
+                files={'addressFile': ('Addresses.csv', BytesIO(body),
+                                       'text/csv')}))
+        return requests
 
-    async def ageocode_rows(self,
-                                  rows: Iterable[Iterable[Any]],
-                                  *,
-                                  retries: int = 3,
-                                  client: None | httpx.AsyncClient = None) -> pd.DataFrame:
-        """Geocode addresses given as rows asynchronously.
+    def _client_settings(self) -> dict[str, Any]:
+        """The settings of a client the geocoder creates."""
+        return {'limits': httpx.Limits(max_connections=self.concurrency),
+                'timeout': self.timeout}
 
-        Failed chunks, whether from an error response or a transport
-        error such as a timeout, are retried up to `retries` times,
-        waiting 1, 3, 9, ... seconds between tries.
+    def geocode_rows(
+            self,
+            rows: Iterable[Iterable[Any]],
+            *,
+            retries: int = 3,
+            client: httpx.Client | None = None,
+    ) -> pd.DataFrame:
+        """Geocode addresses given as rows.
+
+        Up to `concurrency` chunks are sent at once, from a pool of
+        threads; each chunk's results are saved (on the calling thread)
+        as it finishes.  Failed chunks, whether from an error response
+        or a transport error such as a timeout, are retried up to
+        `retries` times, waiting 1, 3, 9, ... seconds between tries.
 
         Args:
             rows: Each address as (key, street, city, state, ZIP), where
                 the key is a unique identifier and the ZIP code a string
                 (it may be empty).
             retries: How many times to retry a failed chunk.
-            client: An `httpx.AsyncClient` to use, which keeps its own
+            client: An `httpx.Client` to use, which keeps its own
                 timeouts and stays open.  By default the geocoder
                 creates one with the constructor's `timeout` and closes
                 it when done.
@@ -432,75 +404,71 @@ class CensusBulkGeocoder:
                 usable answer (it failed to connect or timed out) after
                 `retries` retries.
             ValueError: `retries` is negative.
+            TypeError: `client` isn't an `httpx.Client`.
         """
-        if retries < 0:
-            raise ValueError(f'Invalid retries value {retries}')
+        _check_arguments(retries, client, httpx.Client, 'geocode_rows')
         if client is not None:
-            return await self._geocode_rows(rows, retries=retries, client=client)
+            return self._geocode_rows(rows, retries, client)
         # Close the client we create; a caller's client is theirs to close.
-        async with httpx.AsyncClient(
-                limits=httpx.Limits(max_connections=self.concurrency),
-                timeout=self.timeout) as owned:
-            return await self._geocode_rows(rows, retries=retries, client=owned)
+        with httpx.Client(**self._client_settings()) as owned:
+            return self._geocode_rows(rows, retries, owned)
 
-    async def _geocode_rows(self,
-                            rows: Iterable[Iterable[Any]],
-                            *,
-                            retries: int,
-                            client: httpx.AsyncClient) -> pd.DataFrame:
-        reqs = list(self._generate_requests(rows, client))
-
-        async def send_chunk(chunkno: int, request: httpx.Request) -> None:
-            for retry in range(retries + 1):
-                if retry:
-                    _logger.info(f'Retrying chunk {chunkno}... '
-                                 f'{retry} of {retries}')
-                    await asyncio.sleep(3**(retry - 1))
-                try:
-                    r = await client.send(request)
-                except httpx.RequestError as exc:
-                    _logger.warning(f'Failed req for chunk {chunkno}: '
-                                    f'{type(exc).__name__}: {exc}')
-                    if retry >= retries:
-                        raise _connection_error(exc, request.url,
-                                                retries + 1) from exc
-                    continue
-                _logger.debug(f'Finished req for chunk {chunkno}: '
-                              f'status {r.status_code}')
-                if r.is_success:
-                    rdr = csv.DictReader(
-                        StringIO(r.text),
-                        fieldnames=CENSUS_GEO_COLNAMES)
-                    self.persister.save_chunk(rdr)
-                    return
-                _logger.warning(f'Failed req for chunk {chunkno}: '
-                                f'status_code={r.status_code}')
-                if retry >= retries:
-                    # Don't silently return results missing this chunk.
-                    raise CensusHTTPError(
-                        f'{r.status_code} {r.reason_phrase} for chunk '
-                        f'{chunkno} after {retries + 1} attempts: '
-                        f'{r.text.strip()[:500]}',
-                        url=str(r.request.url), response=r)
-            raise AssertionError('unreachable: the last attempt returns or raises')
-
-        _logger.debug(f'Processing {len(reqs)} requests')
-        for done in asyncio.as_completed(
-                [send_chunk(chunkno, req) for chunkno, req in enumerate(reqs)]):
-            await done
-        _logger.debug(f'Processed {len(reqs)} responses')
-
+    def _geocode_rows(self, rows: Iterable[Iterable[Any]], retries: int,
+                      client: httpx.Client) -> pd.DataFrame:
+        requests = self._requests(rows, client)
+        with ThreadPoolExecutor(max_workers=self.concurrency) as pool:
+            futures = [pool.submit(_send_chunk, client, chunkno, request,
+                                   retries)
+                       for chunkno, request in enumerate(requests)]
+            try:
+                for done in as_completed(futures):
+                    self.persister.save_chunk(done.result())
+            except BaseException:
+                # Don't send the chunks still waiting for a thread.
+                pool.shutdown(cancel_futures=True)
+                raise
         return self.persister.finish()
 
-    async def ageocode_cols(
-        self,
-        key: Iterable[str] | Iterable[int],
-        street: Iterable[str],
-        city: Iterable[str],
-        state: Iterable[str],
-        zip_code: Iterable[str],
+    async def ageocode_rows(
+            self,
+            rows: Iterable[Iterable[Any]],
+            *,
+            retries: int = 3,
+            client: httpx.AsyncClient | None = None,
     ) -> pd.DataFrame:
-        """Geocode addresses given as separate columns asynchronously.
+        """Geocode addresses given as rows asynchronously.
+
+        See `geocode_rows`; `client` is an `httpx.AsyncClient`, and the
+        chunks are sent concurrently on the event loop.
+        """
+        _check_arguments(retries, client, httpx.AsyncClient, 'ageocode_rows')
+        if client is not None:
+            return await self._ageocode_rows(rows, retries, client)
+        async with httpx.AsyncClient(**self._client_settings()) as owned:
+            return await self._ageocode_rows(rows, retries, owned)
+
+    async def _ageocode_rows(self, rows: Iterable[Iterable[Any]],
+                             retries: int,
+                             client: httpx.AsyncClient) -> pd.DataFrame:
+        requests = self._requests(rows, client)
+        for done in asyncio.as_completed(
+                [_asend_chunk(client, chunkno, request, retries)
+                 for chunkno, request in enumerate(requests)]):
+            self.persister.save_chunk(await done)
+        return self.persister.finish()
+
+    def geocode_cols(
+            self,
+            key: Iterable[str] | Iterable[int],
+            street: Iterable[str],
+            city: Iterable[str],
+            state: Iterable[str],
+            zip_code: Iterable[str],
+            *,
+            retries: int = 3,
+            client: httpx.Client | None = None,
+    ) -> pd.DataFrame:
+        """Geocode addresses given as separate columns.
 
         Args:
             key: Unique identifiers.
@@ -508,34 +476,151 @@ class CensusBulkGeocoder:
             city: City names.
             state: State abbreviations.
             zip_code: ZIP codes, as strings.
+            retries: As for `geocode_rows`.
+            client: As for `geocode_rows`.
 
         Returns:
-            The results, as for `ageocode_rows`.
+            The results, as for `geocode_rows`.
         """
-        return await self.ageocode_rows(
-            zip(key, street, city, state, zip_code, strict=False))
+        return self.geocode_rows(
+            zip(key, street, city, state, zip_code, strict=False),
+            retries=retries, client=client)
 
-    async def ageocode_df(self, df: pd.DataFrame, columns: Row4 | Row5) -> pd.DataFrame:
-        """Geocode the addresses in a DataFrame asynchronously.
+    async def ageocode_cols(
+            self,
+            key: Iterable[str] | Iterable[int],
+            street: Iterable[str],
+            city: Iterable[str],
+            state: Iterable[str],
+            zip_code: Iterable[str],
+            *,
+            retries: int = 3,
+            client: httpx.AsyncClient | None = None,
+    ) -> pd.DataFrame:
+        """See `geocode_cols`."""
+        return await self.ageocode_rows(
+            zip(key, street, city, state, zip_code, strict=False),
+            retries=retries, client=client)
+
+    def geocode_df(
+            self,
+            df: pd.DataFrame,
+            columns: Row4 | Row5,
+            *,
+            retries: int = 3,
+            client: httpx.Client | None = None,
+    ) -> pd.DataFrame:
+        """Geocode the addresses in a DataFrame.
 
         Args:
             df: The addresses.
             columns: The names of 5 columns: unique key, street, city,
                 state and ZIP code (as strings); or of 4, without the
                 key, to use the index as the key.
+            retries: As for `geocode_rows`.
+            client: As for `geocode_rows`.
 
         Returns:
-            The results, as for `ageocode_rows`.
+            The results, as for `geocode_rows`.
 
         Raises:
             ValueError: `columns` doesn't name 4 or 5 columns.
         """
-        return await self.ageocode_rows(_select_columns(df, columns))
+        return self.geocode_rows(_select_columns(df, columns),
+                                 retries=retries, client=client)
 
-    # Blocking versions of the methods above, run with `asyncio.run`.
-    geocode_rows = _sync_variant(ageocode_rows)
-    geocode_cols = _sync_variant(ageocode_cols)
-    geocode_df = _sync_variant(ageocode_df)
+    async def ageocode_df(
+            self,
+            df: pd.DataFrame,
+            columns: Row4 | Row5,
+            *,
+            retries: int = 3,
+            client: httpx.AsyncClient | None = None,
+    ) -> pd.DataFrame:
+        """See `geocode_df`."""
+        return await self.ageocode_rows(_select_columns(df, columns),
+                                        retries=retries, client=client)
+
+
+# Sending a chunk, shared by the blocking and async methods.
+
+def _check_arguments(retries: int, client: object, client_type: type,
+                     method: str) -> None:
+    if retries < 0:
+        raise ValueError(f'Invalid retries value {retries}')
+    if client is not None and not isinstance(client, client_type):
+        raise TypeError(f'{method} needs an {client_type.__module__}.'
+                        f'{client_type.__name__}')
+
+
+def _log_attempt(chunkno: int, attempt: int, retries: int) -> None:
+    if attempt:
+        _logger.info('Retrying chunk %d... %d of %d', chunkno, attempt,
+                     retries)
+
+
+def _outcome(result: httpx.Response | httpx.RequestError,
+             request: httpx.Request, chunkno: int, attempt: int,
+             retries: int) -> list[dict[str, Any]] | None:
+    """Decide what to do with attempt `attempt` (from 0) to send chunk
+    `chunkno`: return its rows to save, raise its error after the last
+    retry, or return None to retry after 3**attempt seconds.
+    """
+    if isinstance(result, httpx.RequestError):
+        _logger.warning('Failed request for chunk %d: %s: %s', chunkno,
+                        type(result).__name__, result)
+        if attempt >= retries:
+            raise _connection_error(result, request.url,
+                                    retries + 1) from result
+        return None
+    _logger.debug('Finished request for chunk %d: status %d', chunkno,
+                  result.status_code)
+    if result.is_success:
+        return list(csv.DictReader(StringIO(result.text),
+                                   fieldnames=CENSUS_GEO_COLNAMES))
+    _logger.warning('Failed request for chunk %d: status_code=%d', chunkno,
+                    result.status_code)
+    if attempt >= retries:
+        # Don't silently return results missing this chunk.
+        raise CensusHTTPError(
+            f'{result.status_code} {result.reason_phrase} for chunk '
+            f'{chunkno} after {retries + 1} attempts: '
+            f'{result.text.strip()[:500]}',
+            url=str(result.request.url), response=result)
+    return None
+
+
+def _send_chunk(client: httpx.Client, chunkno: int, request: httpx.Request,
+                retries: int) -> list[dict[str, Any]]:
+    for attempt in range(retries + 1):
+        _log_attempt(chunkno, attempt, retries)
+        result: httpx.Response | httpx.RequestError
+        try:
+            result = client.send(request)
+        except httpx.RequestError as exc:
+            result = exc
+        if (rows := _outcome(result, request, chunkno, attempt,
+                             retries)) is not None:
+            return rows
+        time.sleep(3**attempt)
+    raise AssertionError('unreachable: the last attempt returns or raises')
+
+
+async def _asend_chunk(client: httpx.AsyncClient, chunkno: int,
+                       request: httpx.Request,
+                       retries: int) -> list[dict[str, Any]]:
+    for attempt in range(retries + 1):
+        _log_attempt(chunkno, attempt, retries)
+        result: httpx.Response | httpx.RequestError
+        try:
+            result = await client.send(request)
+        except httpx.RequestError as exc:
+            result = exc
+        if (rows := _outcome(result, request, chunkno, attempt,
+                             retries)) is not None:
+            return rows
+        await asyncio.sleep(3**attempt)
+    raise AssertionError('unreachable: the last attempt returns or raises')
 
 
 def _to_point(x: Any) -> Any:
