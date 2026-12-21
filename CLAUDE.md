@@ -25,7 +25,7 @@ uv build
 ```
 
 - **Lockfile:** CI runs `uv sync --locked` on Python 3.11–3.14, so after changing dependencies run `uv lock` and commit `uv.lock`.
-- **CI:** `.github/workflows/ci.yml` runs ruff, mypy and the offline tests with coverage, failing below 100% line and branch coverage (summary on the 3.13 job). Cover new code with offline tests; exclude only typing overloads and `raise AssertionError('unreachable...')` after loops whose last pass returns or raises (`[tool.coverage.report] exclude_also`). The pre-commit hooks run the locked ruff and mypy through `uv run`, so they match CI; don't pin separate tool versions there.
+- **CI:** `.github/workflows/ci.yml` runs ruff, mypy and the offline tests with coverage, failing below 100% line and branch coverage (summary on the 3.13 job). Cover new code with offline tests; exclude only typing overloads and `raise AssertionError('unreachable...')` after loops whose last pass returns or raises (`[tool.coverage.report] exclude_also`). Branch protection on `main` requires the `lint` and `test (3.11)`–`test (3.14)` checks to pass before merging; if the Python matrix changes, update the required checks too. The pre-commit hooks run the locked ruff and mypy through `uv run`, so they match CI; don't pin separate tool versions there.
 - **Packaging:** `pyproject.toml`, with the uv build backend.
 - **API docs:** `docs/build.py` runs pdoc over the modules in its `MODULES` list (add new public submodules there); `.github/workflows/docs.yml` publishes them to GitHub Pages (https://nkrishnaswami.github.io/uscensus/) on pushes to `main`.
 
