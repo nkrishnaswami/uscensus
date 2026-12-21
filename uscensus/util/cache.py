@@ -23,8 +23,6 @@ Responses are stored in a `Cache`: `SqliteCache` keeps them in an SQLite
 database, in a file or in memory.  To store them elsewhere, subclass
 `Cache`.
 """
-from __future__ import annotations
-
 import asyncio
 import json
 import os

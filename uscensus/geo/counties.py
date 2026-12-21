@@ -24,16 +24,11 @@ Only changes of codes are covered.  Boundary changes that kept both
 counties' codes (e.g. Virginia's annexations by independent cities)
 aren't, so data for those counties isn't adjusted.
 """
-from __future__ import annotations
-
-from typing import TYPE_CHECKING
+from collections.abc import Sequence
 
 import pandas as pd
 
 from uscensus.geo.crosswalk import apply_crosswalk
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
 
 # The changes: (first year, effective date, from GEOID, from name, to
 # GEOID, to name, population moving, from county's population, kind).

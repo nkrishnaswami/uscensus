@@ -20,12 +20,7 @@ them; mistakes in the arguments to a function are `ValueError` or
 The package makes its requests with httpx, but doesn't raise httpx's
 errors: where one caused the error, it's the `__cause__`.
 """
-from __future__ import annotations
-
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    import httpx
+import httpx
 
 
 class CensusError(Exception):

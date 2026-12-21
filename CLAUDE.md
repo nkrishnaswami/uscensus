@@ -77,7 +77,7 @@ uv build
 - **`harmonization.py`:** `harmonize` (named so the module isn't shadowed by the function `uscensus.geo` exports) chains steps worked out from results' `attrs`: Connecticut regions back, county codes back to the source census's (merges checked against the census crosswalk's GEOIDs), the census crosswalk, county codes forward, Connecticut regions forward.
   - `census_geography` encodes which census's tracts and ZCTAs a vintage uses (ACS: tracts 2010 for 2010–2019, 2020 from 2020; ZCTAs 2010 through 2020, 2020 from 2021), checked against the live API. Places and ZCTAs are never recoded by county prefix.
 - **`containment.py`:** `contained_within` finds geographies of one level inside others by area share (e.g. tracts in a place), from TIGERweb's full-resolution boundaries, projected to an equal-area CRS. `LAYERS` maps Census Data API levels to TIGERweb layer names (places and CBSAs span two layers) and `GEOID_PARTS` splits GEOIDs into `for`/`in` codes.
-  - `QueryBuilder.set_geo_within` runs it, then queries copies of the builder, one per enclosing geography (a wildcard above `MAX_CODES` codes), and joins on the GEOID, adding `WITHIN` and `SHARE`. `uscensus.data` imports it lazily.
+  - `QueryBuilder.set_geo_within` runs it, then queries copies of the builder, one per enclosing geography (a wildcard above `MAX_CODES` codes), and joins on the GEOID, adding `WITHIN` and `SHARE`.
 - **`maps.py`:** `with_geometry` (TIGERweb boundaries for results, by GEOID, from `attrs['level']`/`attrs['vintage']`; GEOID lists of up to `_MAX_GEOIDS`, else whole states; simplified by level), `shift_states` (Alaska, Hawaii, Puerto Rico and the Virgin Islands moved by location, each in its own projection, into `EQUAL_AREA` coordinates; Pacific territories dropped), `erase_water` (TIGERweb's `Hydro` areal water, current only) and `plot_map`.
   - matplotlib and mapclassify are the optional `maps` extra (and dev dependencies): import matplotlib only inside `plot_map`. `QueryBuilder.with_geometry` calls `with_geometry` after the query (once, after any `set_geo_within` join).
 - **`zcta.py`:** ZCTA relationships (2020 `rel2020/zcta520/` files) with land shares, and `assign_zips` (largest land share; for places, the part outside every place, with no `GEOID`, is never chosen).
@@ -97,7 +97,7 @@ uv build
 These match the existing code:
 - **Quotes:** single quotes for strings, double for docstrings (enforced by ruff).
 - **Docstrings:** Google style (`Args:`, `Returns:`, `Raises:`, `Example:` with fenced ```` ```python ```` blocks) and Markdown, for doc generators such as pdoc (`--docformat google`) or Sphinx with napoleon. Constructor arguments go in the class docstring; async twins say "See `name`."; implementations of an abstract method inherit its docstring.
-- **Type-only imports:** under `if TYPE_CHECKING:`, with `from __future__ import annotations`.
+- **Annotations:** don't use `from __future__ import annotations` (ruff bans it; Python 3.14's lazy annotations supersede it). Import what annotations use normally. Only imports that would be circular (`wrappers.Dataset` and `Group` in `query.py`, `search.py` and `specialvalues.py`) or optional (matplotlib) go under `if TYPE_CHECKING:`, with their annotations quoted, as are references to classes defined later; use `Self` for a class's own type.
 - **Multi-line signatures:** one parameter per line, with the closing `) -> T:` dedented.
 - **Constants:** a comment above each explaining its value.
 - **Module sections:** separated by `# ----` banner comments.

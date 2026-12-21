@@ -5,8 +5,6 @@ records; `TabulationQueryBuilder` has the API tabulate microdata.  Both
 check the query against the dataset's metadata before sending it, and
 return a pandas DataFrame.
 """
-from __future__ import annotations
-
 import asyncio
 import copy
 import json
@@ -16,17 +14,20 @@ from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, Self, cast
 
+import httpx
 import pandas as pd
 
-from uscensus.data.model import USCensusBaseModel, Variable
+from uscensus.data.model import (
+    GeographyLevel,
+    USCensusBaseModel,
+    Variable,
+    VariableValues,
+)
 from uscensus.data.specialvalues import special_values
 from uscensus.util.errors import CensusError
 from uscensus.util.webcache import afetch, fetch
 
 if TYPE_CHECKING:
-    import httpx
-
-    from uscensus.data.model import GeographyLevel, VariableValues
     from uscensus.data.wrappers import Dataset
 
 _logger = logging.getLogger(__name__)
@@ -76,11 +77,11 @@ MAX_GET_VARIABLES = 50
 _GEOGRAPHY_VARIABLES = frozenset({'for', 'in', 'ucgid'})
 
 
-def _has_implicit_variables(dataset: Dataset) -> bool:
+def _has_implicit_variables(dataset: 'Dataset') -> bool:
     return not dataset.c_isMicrodata and not dataset.c_isTimeseries
 
 
-def _lookup_variable(dataset: Dataset, field: str) -> tuple[str, Variable] | None:
+def _lookup_variable(dataset: 'Dataset', field: str) -> tuple[str, Variable] | None:
     """Find the variable describing `field`, preferring an exact match
     over the estimate variable from `_base_field`.
 
@@ -97,7 +98,7 @@ def _lookup_variable(dataset: Dataset, field: str) -> tuple[str, Variable] | Non
     return None
 
 
-def _with_annotations(dataset: Dataset, fields: Iterable[str]) -> list[str]:
+def _with_annotations(dataset: 'Dataset', fields: Iterable[str]) -> list[str]:
     """Add the annotation field (e.g. B19013_001EA) after each estimate
     or margin of error field that has one, per the estimate variable's
     `attributes`.  Fields already requested are not repeated.
@@ -196,7 +197,7 @@ class QueryBuilderBase(ABC):
     geography, predicates and running the query.
     """
 
-    def __init__(self, dataset: Dataset) -> None:
+    def __init__(self, dataset: 'Dataset') -> None:
         if not dataset.api_url:
             raise ValueError('No API URL found')
         self.dataset = dataset
@@ -588,7 +589,7 @@ class QueryBuilder(QueryBuilderBase):
         ```
     """
 
-    def __init__(self, dataset: Dataset, *,
+    def __init__(self, dataset: 'Dataset', *,
                  special_values_as_na: bool = True) -> None:
         super().__init__(dataset)
         self.fields: list[str] = []
@@ -725,7 +726,7 @@ class QueryBuilder(QueryBuilderBase):
                               min_share, vintage)
         return self
 
-    def _within_builders(self, inside: pd.DataFrame) -> list[QueryBuilder]:
+    def _within_builders(self, inside: pd.DataFrame) -> list[Self]:
         """A copy of the builder for each request `set_geo_within`'s
         geographies need.
         """
@@ -1058,7 +1059,7 @@ class TabulationQueryBuilder(QueryBuilderBase):
         ```
     """
 
-    def __init__(self, dataset: Dataset) -> None:
+    def __init__(self, dataset: 'Dataset') -> None:
         if not dataset.c_isMicrodata:
             raise TypeError(
                 'Cannot make tabulation query for non-microdata dataset')

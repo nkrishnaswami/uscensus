@@ -23,22 +23,16 @@ different products.
 Each download is cached for the client; `get_crosswalk` has an async
 twin, `aget_crosswalk`, which queries the counties concurrently.
 """
-from __future__ import annotations
-
 import asyncio
-from typing import TYPE_CHECKING
+from collections.abc import Sequence
 
+import httpx
 import numpy as np
 import pandas as pd
 
 from uscensus.geo.codes import _aget_table, _get_table
 from uscensus.geo.tigerweb import _STATE_FIPS, _state_code
 from uscensus.util.webcache import afetch, fetch
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
-
-    import httpx
 
 RELATIONSHIP_URL = 'https://www2.census.gov/geo/docs/maps-data/data/rel2020/'
 

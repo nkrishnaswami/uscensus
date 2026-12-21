@@ -1,13 +1,8 @@
 """Helpers to filter a list of datasets in some convenient ways."""
-from __future__ import annotations
-
 import re
-from typing import TYPE_CHECKING
+from collections.abc import Callable, Generator, Iterable
 
-if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterable
-
-    from uscensus.data.wrappers import Dataset
+from uscensus.data.wrappers import Dataset
 
 
 def _skip_none(fn: Callable[[str], bool]) -> Callable[[str | None], bool]:

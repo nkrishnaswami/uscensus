@@ -14,28 +14,22 @@ lies outside a city counts that water against its share.
 
 Each function has an `a`-prefixed async twin for async clients.
 """
-from __future__ import annotations
-
 import asyncio
 import re
-from typing import TYPE_CHECKING
 
 import geopandas as gpd
+import httpx
 import numpy as np
 import pandas as pd
 import shapely
 
 from uscensus.geo.tigerweb import (
+    Layer,
     afind_layer,
     aquery_features,
     find_layer,
     query_features,
 )
-
-if TYPE_CHECKING:
-    import httpx
-
-    from uscensus.geo.tigerweb import Layer
 
 # Short names accepted for Census Data API geography levels, as by
 # `uscensus.geo.get_crosswalk`.

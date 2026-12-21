@@ -17,8 +17,6 @@ with `uscensus.geo.names`.
 Each download is cached for the client; each function has an
 `a`-prefixed async twin for async clients.
 """
-from __future__ import annotations
-
 import io
 import zipfile
 from functools import cache
