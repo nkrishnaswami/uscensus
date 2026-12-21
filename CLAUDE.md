@@ -47,7 +47,7 @@ uv build
   - Storage is a `Cache` (`SqliteCache`: `sqlite3` with a lock); async clients call it through `asyncio.to_thread`.
 - All requests go through `fetch(client, url, ...)` and `afetch`. These retry, and raise `CensusHTTPError` with the server's explanation from the response body, leaving the key out of messages and logs, or `CensusConnectionError` (from the httpx error) once the retries are used up. The Census Data API answers data queries without a valid key by redirecting to `missing_key.html` or `invalid_key.html`, which raises `CensusKeyError`.
 - **Errors (`uscensus/util/errors.py`):** everything raised about a service is a `CensusError`; argument mistakes stay `ValueError`/`TypeError`. Don't let httpx errors escape or subclass them: raise a `CensusError` `from` the httpx error, so httpx stays an implementation detail.
-- The API key is sent only to `api.census.gov`; `_build_request` strips it for other hosts.
+- The API key is added by `_KeyTransport`/`_AsyncKeyTransport` as a request is sent, only for `https://api.census.gov`. Never put it in the client's params or a request the client sees: httpx logs those URLs at INFO, and they're reachable from responses and errors. `_build_request` still strips a `key` from other clients' params for other hosts.
 - The sync and async paths share helpers (`_prepare`, `_attempts`, `_outcome`). Keep them paired rather than duplicating the logic.
 
 **Census Data API (`uscensus/data/`):**

@@ -215,6 +215,15 @@ def test_with_geometry_places_from_both_layers(client, server):
     assert _queries(server, 28)[0]['maxAllowableOffset'] == '0.0001'
 
 
+def test_with_geometry_ignores_values_that_arent_geoids(client, server):
+    data = pd.DataFrame({'GEO_ID': ['0500000US44007',
+                                    "0500000US44009') OR ('1'='1"]})
+    gdf = with_geometry(client, data, level='county', vintage=2023)
+    assert list(gdf.geometry.isna()) == [False, True]
+    (query,) = _queries(server, 82)
+    assert query['where'] == "(GEOID IN ('44007'))"
+
+
 def test_with_geometry_zcta_alias():
     data = pd.DataFrame({'zip code tabulation area': ['02901']})
     data.attrs['geography'] = ['zip code tabulation area']

@@ -35,14 +35,14 @@ To install a [GitHub release](https://github.com/nkrishnaswami/uscensus/releases
 (which may be newer than PyPI's), or the latest development version from the
 `main` branch, install from GitHub:
 ```bash
-pip install git+https://github.com/nkrishnaswami/uscensus@v1.0.0   # a release
+pip install git+https://github.com/nkrishnaswami/uscensus@v1.0.1   # a release
 pip install git+https://github.com/nkrishnaswami/uscensus           # main
 pip install "uscensus[maps] @ git+https://github.com/nkrishnaswami/uscensus"   # main, with maps
 ```
 
 ## API Key
 You will need an API key to invoke the census APIs.  You can request one here:  
-  http://api.census.gov/data/key_signup.html
+  https://api.census.gov/data/key_signup.html
 
 The example notebooks read an API key from a config file, `~/.census`, using `ConfigParser`.
 

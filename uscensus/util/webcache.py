@@ -8,6 +8,7 @@ a client from `make_client`, which caches responses (see
 import asyncio
 import logging
 import os
+import re
 import time
 from typing import Literal, overload
 
@@ -35,7 +36,7 @@ def _redacted_url(url: httpx.URL) -> httpx.URL:
     return url.copy_remove_param('key') if 'key' in url.params else url
 
 
-# The host the API key (a client default param) is meant for.
+# The host the API key is meant for.
 API_HOST = 'api.census.gov'
 
 # The pages the Census Data API redirects a request to when its key is
@@ -49,14 +50,25 @@ _KEY_ERROR_PAGES = {
 def _build_request(client: httpx.Client | httpx.AsyncClient, url: str,
                    **kwargs) -> httpx.Request:
     """Build a GET request.  build_request (unlike constructing
-    httpx.Request directly) merges in the client's default params,
-    such as the Census Data API key; drop the key for other hosts
-    (e.g. TIGERweb or www2.census.gov), which don't need it.
+    httpx.Request directly) merges in the client's default params.  A
+    client from `make_client` adds its key later (`_KeyTransport`), but
+    another client's default params may have one: drop it for other
+    hosts (e.g. TIGERweb or www2.census.gov), which don't need it.
     """
     req = client.build_request('GET', url, **kwargs)
     if req.url.host != API_HOST and 'key' in req.url.params:
         req.url = req.url.copy_remove_param('key')
     return req
+
+
+# An API key in the text of an error response, e.g. in a URL it repeats,
+# which may be percent-encoded.
+_KEY_IN_TEXT = re.compile(r'((?:\b|%3F|%26)key(?:=|%3D))[^&\s"\'<>]+', re.IGNORECASE)
+
+
+def _error_text(r: httpx.Response) -> str:
+    """The start of an error response's text, without any API key."""
+    return _KEY_IN_TEXT.sub(r'\1[redacted]', r.text.strip())[:500]
 
 
 def _is_retryable(r: httpx.Response) -> bool:
@@ -89,9 +101,58 @@ def _check_response(r: httpx.Response) -> httpx.Response:
     if r.is_error:
         raise CensusHTTPError(
             f'{r.status_code} {r.reason_phrase} for url {url}: '
-            f'{r.text.strip()[:500]}',
+            f'{_error_text(r)}',
             url=str(url), response=r)
     return r
+
+
+# ---- The API key
+
+
+def _with_key(request: httpx.Request, key: str) -> httpx.Request:
+    """A copy of `request` with the API key if it's an https request to
+    the Census Data API (and has none of its own), otherwise `request`.
+    """
+    url = request.url
+    if url.scheme != 'https' or url.host != API_HOST or 'key' in url.params:
+        return request
+    return httpx.Request(request.method, url.copy_add_param('key', key),
+                         headers=request.headers, stream=request.stream,
+                         extensions=request.extensions)
+
+
+class _KeyTransport(httpx.BaseTransport):
+    """Adds the API key to requests as they're sent.
+
+    The client's own request never has the key, so it isn't in httpx's
+    logs (which have each request's URL), responses or errors, and isn't
+    sent to other hosts, whoever makes the request.
+    """
+
+    def __init__(self, transport: httpx.BaseTransport, key: str) -> None:
+        self.transport = transport
+        self.key = key
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        return self.transport.handle_request(_with_key(request, self.key))
+
+    def close(self) -> None:
+        self.transport.close()
+
+
+class _AsyncKeyTransport(httpx.AsyncBaseTransport):
+    """See `_KeyTransport`."""
+
+    def __init__(self, transport: httpx.AsyncBaseTransport, key: str) -> None:
+        self.transport = transport
+        self.key = key
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        return await self.transport.handle_async_request(
+            _with_key(request, self.key))
+
+    async def aclose(self) -> None:
+        await self.transport.aclose()
 
 
 # Seconds in a day, for cache_days.
@@ -145,9 +206,9 @@ def make_client(
             clients; or None not to cache.
         key: A Census Data API key
             (https://api.census.gov/data/key_signup.html).  It's added
-            to requests to api.census.gov, and never sent to other
-            hosts (TIGERweb, www2.census.gov, ...) or stored in the
-            cache.  Data queries need one; the metadata documents (the
+            to https requests to api.census.gov as they're sent, and
+            never sent to other hosts (TIGERweb, www2.census.gov, ...),
+            logged or stored in the cache.  Data queries need one; the metadata documents (the
             catalog, variables, ...) don't.
         cache_days: How many days to keep responses.
         max_connections: The most connections open at once.
@@ -182,24 +243,25 @@ def make_client(
         policy = _Policy(cache, cache_days * _DAY, owned=False)
     elif cache is not None:
         policy = _Policy(SqliteCache(cache), cache_days * _DAY, owned=True)
-    params = {'key': key} if key else None
     if sync:
         if transport is None:
             transport = httpx.HTTPTransport(limits=limits)
         elif not isinstance(transport, httpx.BaseTransport):
             raise TypeError('transport is not an httpx.BaseTransport')
+        if key:
+            transport = _KeyTransport(transport, key)
         if policy:
             transport = _CachingTransport(transport, policy)
-        return httpx.Client(follow_redirects=True, params=params,
-                            transport=transport)
+        return httpx.Client(follow_redirects=True, transport=transport)
     if transport is None:
         transport = httpx.AsyncHTTPTransport(limits=limits)
     elif not isinstance(transport, httpx.AsyncBaseTransport):
         raise TypeError('transport is not an httpx.AsyncBaseTransport')
+    if key:
+        transport = _AsyncKeyTransport(transport, key)
     if policy:
         transport = _AsyncCachingTransport(transport, policy)
-    return httpx.AsyncClient(follow_redirects=True, params=params,
-                             transport=transport)
+    return httpx.AsyncClient(follow_redirects=True, transport=transport)
 
 
 def _prepare(client: httpx.Client | httpx.AsyncClient, url: str,

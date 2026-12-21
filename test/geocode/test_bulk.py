@@ -19,6 +19,7 @@ from uscensus.geocode.bulk import (
     to_geodataframe,
 )
 from uscensus.util.errors import CensusConnectionError, CensusHTTPError
+from uscensus.util.webcache import make_client
 
 _logger = logging.getLogger(__name__)
 
@@ -401,6 +402,39 @@ def test_FilePersister_ignores_stale_parts(tmp_path):
     second.prepare(['a'], {'a': str})
     second.save_chunk([{'a': 'new'}])
     assert second.finish()['a'].tolist() == ['new']
+
+
+def test_FilePersister_paths_are_literal(tmp_path):
+    other = tmp_path / 'run1' / 'part-0000.csv'
+    other.parent.mkdir()
+    other.write_text('theirs\n')
+    # As a pattern, "run[1]" would match run1 and not itself.
+    pers = FilePersister(str(tmp_path / 'run[1]' / 'part-{}.csv'),
+                         str(tmp_path / 'final.csv'))
+    pers.prepare(['a'], {'a': str})
+    pers.save_chunk([{'a': 'x'}])
+    assert pers.finish()['a'].tolist() == ['x']
+    assert other.read_text() == 'theirs\n'
+
+
+@pytest.mark.parametrize('sync', [True, False])
+def test_geocode_doesnt_send_the_census_api_key(sync):
+    urls = []
+
+    def service(request):
+        urls.append(request.url)
+        return MockGeocoder()(request)
+
+    client = make_client(key='SECRETKEY', sync=sync,
+                         transport=httpx.MockTransport(service))
+    with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
+        geocoder = CensusBulkGeocoder(pers)
+        if sync:
+            geocoder.geocode_rows(ADDRESSES, client=client)
+        else:
+            asyncio.run(geocoder.ageocode_rows(ADDRESSES, client=client))
+    assert len(urls) == 1
+    assert 'SECRETKEY' not in str(urls)
 
 
 def test_FilePersister_paths_without_directory(tmp_path, monkeypatch):

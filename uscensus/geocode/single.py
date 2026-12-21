@@ -239,6 +239,12 @@ def geocode_address(
     Pass the address on one line (`address`), or in parts: `street`
     with `city` and `state`, or with `zip_code`.
 
+    The service takes the address in the request's URL, so it's also in
+    error messages, and in the logs if httpx's logger is at INFO.  For
+    sensitive addresses, quiet it with
+    `logging.getLogger('httpx').setLevel(logging.WARNING)`, or use
+    `CensusBulkGeocoder`, which sends addresses in the request's body.
+
     Args:
         client: The client to request with.
         address: The whole address, e.g. "101 Independence Ave SE,
