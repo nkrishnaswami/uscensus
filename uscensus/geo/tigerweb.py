@@ -40,8 +40,6 @@ column names (e.g. STATEFP rather than STATE).
 
 Geometry is returned in WGS 84 longitude/latitude (EPSG:4326).
 """
-from __future__ import annotations
-
 import json
 import logging
 import re

@@ -30,18 +30,15 @@ descriptor ("Coloma Township") or the `prefer` argument picks one;
 A county that doesn't match, or a name that isn't in the given county,
 falls back to the whole state; the `scope` column says which was used.
 """
-from __future__ import annotations
-
 import difflib
 import re
 import unicodedata
 from collections import defaultdict
-from typing import TYPE_CHECKING
+from collections.abc import Hashable, Iterable, Sequence
 
 import pandas as pd
 
-if TYPE_CHECKING:
-    from collections.abc import Hashable, Iterable, Sequence
+from uscensus.geo.tigerweb import _STATE_FIPS
 
 # The default similarity (difflib's ratio, 0 to 1) for a fuzzy match.
 # 0.85 accepts a letter or two's difference in a typical name
@@ -338,8 +335,6 @@ def _state_fips(value: object) -> str | None:
     """A state's FIPS code from its code or postal abbreviation; ''
     for an invalid one.
     """
-    from uscensus.geo.tigerweb import _STATE_FIPS
-
     if _missing(value):
         return None
     text = str(value).strip()

@@ -27,20 +27,17 @@ The indexes use SQLite's FTS5 full-text search (in the standard
 library's `sqlite3`).  With an async client, load each dataset's
 metadata with `await dataset.aload()` before searching it.
 """
-from __future__ import annotations
-
 import re
 import sqlite3
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
 
 import pandas as pd
 
+from uscensus.data.model import Variable
 from uscensus.data.query import _GEOGRAPHY_VARIABLES
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
-
-    from uscensus.data.model import Variable
     from uscensus.data.wrappers import Dataset, Group
 
 # The ways to combine a query's words: every word must match ('all'),
@@ -208,7 +205,7 @@ def _path_text(path: Sequence[str]) -> str:
 class DatasetIndex:
     """A search index of datasets, for `Catalog.search`."""
 
-    def __init__(self, datasets: Iterable[Dataset]) -> None:
+    def __init__(self, datasets: Iterable['Dataset']) -> None:
         self.datasets = list(datasets)
         names = [(dataset.title or '', _path_text(dataset.c_dataset or []),
                   ' '.join(dataset.keyword or []))
@@ -278,14 +275,14 @@ class GroupIndex:
     `Dataset.search_groups`.
     """
 
-    def __init__(self, groups: dict[str, Group]) -> None:
+    def __init__(self, groups: dict[str, 'Group']) -> None:
         self.groups = list(groups.values())
         self.index = _TextIndex(
             ('name', 'description', 'universe'), (2, 10, 1),
             [(group.name, group.description or '', group.universe or '')
              for group in self.groups])
 
-    def _hits(self, query: str, match: str) -> list[tuple[float, Group]]:
+    def _hits(self, query: str, match: str) -> list[tuple[float, 'Group']]:
         hits = [(relevance * _group_prior(self.groups[row].name),
                  self.groups[row])
                 for row, relevance in self.index.search(query, match)]
@@ -410,7 +407,7 @@ class VariableIndex:
 
 
 def search_variables_across(
-        datasets: Iterable[Dataset],
+        datasets: Iterable['Dataset'],
         query: str,
         *,
         match: str = 'auto',

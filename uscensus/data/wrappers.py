@@ -10,8 +10,6 @@ awaiting the async property (or `Dataset.aload()`) also fills the
 synchronous property's cache, after which synchronous consumers such
 as the query builders and dataset filters work normally.
 """
-from __future__ import annotations
-
 import asyncio
 import json
 import logging
@@ -277,7 +275,7 @@ class Dataset(_LinkedDocuments):
     def __repr__(self) -> str:
         return f'<{self._model.title}:{self._model.c_vintage}:{self._model.c_dataset}>'
 
-    async def aload(self, *, tags: bool = False) -> Dataset:
+    async def aload(self, *, tags: bool = False) -> Self:
         """Concurrently fetch the geography, variables and groups
         documents (and optionally tags) so that the synchronous
         properties, query builders and filters can be used with an

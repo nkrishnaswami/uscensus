@@ -5,7 +5,9 @@ import pandas as pd
 import pytest
 
 from uscensus.data import filters, model, query, wrappers
+from uscensus.data import specialvalues as sv
 from uscensus.util.errors import CensusError
+from uscensus.util.webcache import make_client
 
 
 def test_tab_query_builder_on_non_microdata_raises(httpx_client_full_sync):
@@ -1043,7 +1045,6 @@ def test_special_values_by_program(httpx_client_full_sync, monkeypatch,
 
 
 def test_special_values_lookup(httpx_client_full_sync, monkeypatch):
-    from uscensus.data import specialvalues as sv
     ds = _as_program(_planning_dataset(httpx_client_full_sync), 'acs')
     values = sv.special_values(ds)
     assert sorted(values) == sorted(int(code) for code in ALL_ACS_CODES)
@@ -1062,7 +1063,6 @@ def test_special_values_lookup(httpx_client_full_sync, monkeypatch):
                          ('query-results-tabulated-weighted',),
                          indirect=True)
 def test_no_special_values_for_microdata(udata_httpx_client_sync):
-    from uscensus.data import specialvalues as sv
     ds = _as_program(_udata_dataset(udata_httpx_client_sync), 'acs')
     assert ds.c_isMicrodata
     assert sv.special_values(ds) == {}
@@ -1147,16 +1147,12 @@ class _AsyncGeoFilteringTransport(httpx.AsyncBaseTransport):
 
 @pytest.fixture
 def geo_filtering_client(httpx_transport_full_sync):
-    from uscensus.util.webcache import make_client
-
     return make_client(
         transport=_GeoFilteringTransport(httpx_transport_full_sync))
 
 
 @pytest.fixture
 def ageo_filtering_client(httpx_transport_full_sync):
-    from uscensus.util.webcache import make_client
-
     return make_client(
         sync=False,
         transport=_AsyncGeoFilteringTransport(httpx_transport_full_sync))
@@ -1165,8 +1161,6 @@ def ageo_filtering_client(httpx_transport_full_sync):
 @pytest.fixture
 def fake_contained_within(monkeypatch):
     """Stub out uscensus.geo.contained_within, recording its calls."""
-    from uscensus.geo import containment
-
     calls = []
     inside = pd.DataFrame({
         'GEOID': ['36001000100', '36005000200', '36005000100'],
@@ -1179,8 +1173,8 @@ def fake_contained_within(monkeypatch):
     async def afake(client, *args, **kwargs):
         return fake(client, *args, **kwargs)
 
-    monkeypatch.setattr(containment, 'contained_within', fake)
-    monkeypatch.setattr(containment, 'acontained_within', afake)
+    monkeypatch.setattr(query, 'contained_within', fake)
+    monkeypatch.setattr(query, 'acontained_within', afake)
     return calls
 
 
@@ -1210,14 +1204,12 @@ def test_set_geo_within_zcta_alias(httpx_client_full_sync,
 
 def test_set_geo_within_requests(httpx_client_full_sync,
                                  fake_contained_within):
-    from uscensus.geo import containment
-
     ds = _planning_dataset(httpx_client_full_sync)
     builder = (query.QueryBuilder(ds)
                .set_fields('pct_US_Cit_Nat_ACSMOE_16_20')
                .set_geo_within('tract', 'place', '3651000'))
-    inside = containment.contained_within(None, 'tract', 'place', '3651000',
-                                          vintage=2022, min_share=0.5)
+    inside = query.contained_within(None, 'tract', 'place', '3651000',
+                                     vintage=2022, min_share=0.5)
     params = [b._prepare_fetch_args()[0]['params']
               for b in builder._within_builders(inside)]
     assert [(p['for'], p['in']) for p in params] == [
@@ -1244,10 +1236,8 @@ async def test_set_geo_within_async(ageo_filtering_client,
 
 
 def test_set_geo_within_nothing_inside(httpx_client_full_sync, monkeypatch):
-    from uscensus.geo import containment
-
     monkeypatch.setattr(
-        containment, 'contained_within', lambda *args, **kwargs:
+        query, 'contained_within', lambda *args, **kwargs:
         pd.DataFrame(columns=['GEOID', 'NAME', 'WITHIN', 'SHARE']))
     ds = _planning_dataset(httpx_client_full_sync)
     df = (query.QueryBuilder(ds)
@@ -1282,8 +1272,6 @@ def test_set_geo_within_invalid(httpx_client_full_sync,
 @pytest.fixture
 def fake_with_geometry(monkeypatch):
     """Stub out uscensus.geo.with_geometry, recording its calls."""
-    from uscensus.geo import maps
-
     calls = []
 
     def fake(client, data, *, vintage, simplify):
@@ -1293,8 +1281,8 @@ def fake_with_geometry(monkeypatch):
     async def afake(client, data, **kwargs):
         return fake(client, data, **kwargs)
 
-    monkeypatch.setattr(maps, 'with_geometry', fake)
-    monkeypatch.setattr(maps, 'awith_geometry', afake)
+    monkeypatch.setattr(query, 'with_geometry', fake)
+    monkeypatch.setattr(query, 'awith_geometry', afake)
     return calls
 
 

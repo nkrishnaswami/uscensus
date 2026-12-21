@@ -15,18 +15,13 @@ files (`uscensus.geo.get_county_boundaries`, TIGERweb's
 
 Each function has an `a`-prefixed async twin.
 """
-from __future__ import annotations
-
 import math
 from numbers import Real
-from typing import TYPE_CHECKING
 
+import httpx
 import pandas as pd
 
 from uscensus.util.webcache import afetch, fetch
-
-if TYPE_CHECKING:
-    import httpx
 
 GEOCODER_URL = 'https://geocoding.geo.census.gov/geocoder/geographies/'
 

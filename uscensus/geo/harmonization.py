@@ -21,11 +21,11 @@ Places keep their codes from year to year, so their data passes through
 unchanged, though their boundaries change; so do counties' and county
 subdivisions' boundaries, except where their codes change.
 """
-from __future__ import annotations
-
 import asyncio
-from typing import TYPE_CHECKING
+from collections.abc import Sequence
+from typing import Self
 
+import httpx
 import pandas as pd
 
 from uscensus.geo.codes import _aget_table, _get_table
@@ -38,11 +38,6 @@ from uscensus.geo.crosswalk import (
     get_crosswalk,
 )
 from uscensus.geo.tigerweb import geoid as _geoid
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
-
-    import httpx
 
 ZCTA = 'zip code tabulation area'
 
@@ -132,7 +127,7 @@ class _Side:
 
     @classmethod
     def of(cls, df: pd.DataFrame, level: str | None, dataset: str | None,
-           vintage: int | None) -> _Side:
+           vintage: int | None) -> Self:
         level = level or df.attrs.get('level')
         dataset = dataset or df.attrs.get('dataset')
         vintage = vintage or df.attrs.get('vintage')
@@ -187,7 +182,7 @@ class _Plan:
                 'to_year': self.dst.census, 'weight': self.weight,
                 'state': state}
 
-    def steps(self, data: dict) -> list[pd.DataFrame | _Rules]:
+    def steps(self, data: dict) -> 'list[pd.DataFrame | _Rules]':
         """The crosswalks to apply in order, from the downloads."""
         src, dst = self.src, self.dst
         if self.level == 'county':

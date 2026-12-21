@@ -21,20 +21,14 @@ city and farmland may have most of its people in the smaller part.
 Each download is cached for the client; each function that downloads
 has an `a`-prefixed async twin.
 """
-from __future__ import annotations
-
 import re
-from typing import TYPE_CHECKING
+from collections.abc import Iterable
 
+import httpx
 import pandas as pd
 
 from uscensus.geo.codes import _aget_table, _get_table
 from uscensus.geo.tigerweb import _state_code
-
-if TYPE_CHECKING:
-    from collections.abc import Iterable
-
-    import httpx
 
 RELATIONSHIP_URL = ('https://www2.census.gov/geo/docs/maps-data/data/rel2020/'
                     'zcta520/')

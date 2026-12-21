@@ -5,8 +5,6 @@ records; `TabulationQueryBuilder` has the API tabulate microdata.  Both
 check the query against the dataset's metadata before sending it, and
 return a pandas DataFrame.
 """
-from __future__ import annotations
-
 import asyncio
 import copy
 import json
@@ -16,17 +14,29 @@ from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, Self, cast
 
+import httpx
 import pandas as pd
 
-from uscensus.data.model import USCensusBaseModel, Variable
+from uscensus.data.model import (
+    GeographyLevel,
+    USCensusBaseModel,
+    Variable,
+    VariableValues,
+)
 from uscensus.data.specialvalues import special_values
+from uscensus.geo.containment import (
+    GEOID_PARTS,
+    _data_requests,
+    _join_data,
+    _Request,
+    acontained_within,
+    contained_within,
+)
+from uscensus.geo.maps import awith_geometry, with_geometry
 from uscensus.util.errors import CensusError
 from uscensus.util.webcache import afetch, fetch
 
 if TYPE_CHECKING:
-    import httpx
-
-    from uscensus.data.model import GeographyLevel, VariableValues
     from uscensus.data.wrappers import Dataset
 
 _logger = logging.getLogger(__name__)
@@ -76,11 +86,11 @@ MAX_GET_VARIABLES = 50
 _GEOGRAPHY_VARIABLES = frozenset({'for', 'in', 'ucgid'})
 
 
-def _has_implicit_variables(dataset: Dataset) -> bool:
+def _has_implicit_variables(dataset: 'Dataset') -> bool:
     return not dataset.c_isMicrodata and not dataset.c_isTimeseries
 
 
-def _lookup_variable(dataset: Dataset, field: str) -> tuple[str, Variable] | None:
+def _lookup_variable(dataset: 'Dataset', field: str) -> tuple[str, Variable] | None:
     """Find the variable describing `field`, preferring an exact match
     over the estimate variable from `_base_field`.
 
@@ -97,7 +107,7 @@ def _lookup_variable(dataset: Dataset, field: str) -> tuple[str, Variable] | Non
     return None
 
 
-def _with_annotations(dataset: Dataset, fields: Iterable[str]) -> list[str]:
+def _with_annotations(dataset: 'Dataset', fields: Iterable[str]) -> list[str]:
     """Add the annotation field (e.g. B19013_001EA) after each estimate
     or margin of error field that has one, per the estimate variable's
     `attributes`.  Fields already requested are not repeated.
@@ -196,7 +206,7 @@ class QueryBuilderBase(ABC):
     geography, predicates and running the query.
     """
 
-    def __init__(self, dataset: Dataset) -> None:
+    def __init__(self, dataset: 'Dataset') -> None:
         if not dataset.api_url:
             raise ValueError('No API URL found')
         self.dataset = dataset
@@ -588,7 +598,7 @@ class QueryBuilder(QueryBuilderBase):
         ```
     """
 
-    def __init__(self, dataset: Dataset, *,
+    def __init__(self, dataset: 'Dataset', *,
                  special_values_as_na: bool = True) -> None:
         super().__init__(dataset)
         self.fields: list[str] = []
@@ -709,9 +719,6 @@ class QueryBuilder(QueryBuilderBase):
                       .query())
             ```
         """
-        # Imported here: uscensus.data doesn't otherwise need geopandas.
-        from uscensus.geo.containment import _Request
-
         # Check the arguments now rather than when the query is run.
         request = _Request(level, within, geoids, min_share)
         if request.level not in self.dataset.geography.levels:
@@ -725,12 +732,10 @@ class QueryBuilder(QueryBuilderBase):
                               min_share, vintage)
         return self
 
-    def _within_builders(self, inside: pd.DataFrame) -> list[QueryBuilder]:
+    def _within_builders(self, inside: pd.DataFrame) -> list[Self]:
         """A copy of the builder for each request `set_geo_within`'s
         geographies need.
         """
-        from uscensus.geo.containment import _data_requests
-
         if self.geo_for_level or self.geo_in or 'ucgid' in self.predicates:
             raise ValueError('set_geo_within replaces set_geo_for, '
                              'add_geo_in and set_ucgid; use one or the other')
@@ -749,8 +754,6 @@ class QueryBuilder(QueryBuilderBase):
 
     def _within_result(self, inside: pd.DataFrame,
                        frames: list[pd.DataFrame]) -> pd.DataFrame:
-        from uscensus.geo.containment import GEOID_PARTS, _join_data
-
         assert self.within is not None
         if frames:
             data = pd.concat(frames, ignore_index=True)
@@ -795,8 +798,6 @@ class QueryBuilder(QueryBuilderBase):
         if self.within is None:
             df = super().query()
         else:
-            from uscensus.geo.containment import contained_within
-
             inside = contained_within(
                 cast('httpx.Client', self.dataset.client), self.within.level,
                 self.within.within, *self.within.geoids,
@@ -805,8 +806,6 @@ class QueryBuilder(QueryBuilderBase):
                 inside, [b.query() for b in self._within_builders(inside)])
         if self.geometry is None:
             return df
-        from uscensus.geo.maps import with_geometry
-
         return with_geometry(cast('httpx.Client', self.dataset.client), df,
                              vintage=self._geometry_vintage(), **self.geometry)
 
@@ -815,8 +814,6 @@ class QueryBuilder(QueryBuilderBase):
         if self.within is None:
             df = await super().aquery()
         else:
-            from uscensus.geo.containment import acontained_within
-
             inside = await acontained_within(
                 cast('httpx.AsyncClient', self.dataset.client),
                 self.within.level, self.within.within, *self.within.geoids,
@@ -826,8 +823,6 @@ class QueryBuilder(QueryBuilderBase):
             df = self._within_result(inside, list(frames))
         if self.geometry is None:
             return df
-        from uscensus.geo.maps import awith_geometry
-
         return await awith_geometry(
             cast('httpx.AsyncClient', self.dataset.client), df,
             vintage=self._geometry_vintage(), **self.geometry)
@@ -1058,7 +1053,7 @@ class TabulationQueryBuilder(QueryBuilderBase):
         ```
     """
 
-    def __init__(self, dataset: Dataset) -> None:
+    def __init__(self, dataset: 'Dataset') -> None:
         if not dataset.c_isMicrodata:
             raise TypeError(
                 'Cannot make tabulation query for non-microdata dataset')

@@ -9,8 +9,6 @@ Programs without an entry have no special values: the economic
 programs (e.g. County Business Patterns), for example, report
 suppression and quality in separate flag fields instead.
 """
-from __future__ import annotations
-
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -67,7 +65,7 @@ SPECIAL_VALUES_BY_PROGRAM: dict[str, tuple[SpecialValue, ...]] = {
 }
 
 
-def special_values(dataset: Dataset) -> dict[int, SpecialValue]:
+def special_values(dataset: 'Dataset') -> dict[int, SpecialValue]:
     """The special values that may appear in `dataset`'s numeric fields,
     by code.  Microdata (e.g. ACS PUMS) has none: its codes are listed
     with each variable's values.

@@ -24,8 +24,6 @@ With an async client, use `Catalog.aget_catalog`,
 `await dataset.aload()` before searching or building queries, and
 `aquery`.
 """
-from __future__ import annotations
-
 from uscensus.data.filters import filter_datasets
 from uscensus.data.query import (
     NoMatchingGeoLevelError,

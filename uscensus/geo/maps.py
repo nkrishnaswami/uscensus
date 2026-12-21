@@ -23,14 +23,13 @@ Example:
     plot_map(shift_states(rent), 'B25064_001E', scheme='quantiles')
     ```
 """
-from __future__ import annotations
-
 import asyncio
 import logging
 import re
 from typing import TYPE_CHECKING, Any
 
 import geopandas as gpd
+import httpx
 import pandas as pd
 import shapely
 from shapely import affinity
@@ -51,7 +50,6 @@ from uscensus.geo.tigerweb import (
 )
 
 if TYPE_CHECKING:
-    import httpx
     from matplotlib.axes import Axes
 
 _logger = logging.getLogger(__name__)
@@ -483,7 +481,7 @@ def plot_map(
         gdf: gpd.GeoDataFrame,
         column: str | None = None,
         *,
-        ax: Axes | None = None,
+        ax: 'Axes | None' = None,
         scheme: str | None = None,
         k: int = 5,
         cmap: str = 'viridis',
@@ -494,7 +492,7 @@ def plot_map(
         missing_color: str = 'lightgray',
         figsize: tuple[float, float] = (10, 7),
         **kwargs: Any,
-) -> Axes:
+) -> 'Axes':
     """Draw a choropleth map of `column`, with matplotlib.
 
     A thin layer over `GeoDataFrame.plot` with defaults for Census data:
@@ -540,7 +538,7 @@ def plot_map(
         ```
     """
     try:
-        import matplotlib.pyplot as plt
+        import matplotlib.pyplot as plt  # noqa: PLC0415
     except ImportError as e:
         raise ImportError("plot_map needs matplotlib: install "
                           "'uscensus[maps]'") from e

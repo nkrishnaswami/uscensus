@@ -1,6 +1,8 @@
 import pandas as pd
 import pytest
 
+from test.geo.test_crosswalk import _api_key
+from uscensus.data import Catalog, QueryBuilder
 from uscensus.geo import harmonization as harmonize_module
 from uscensus.geo.harmonization import (
     CT_BLKGRP_URL,
@@ -10,6 +12,7 @@ from uscensus.geo.harmonization import (
     census_geography,
     harmonize,
 )
+from uscensus.util.webcache import make_client
 
 # ---------------------------------------------------------------------------
 # Fake downloads
@@ -334,10 +337,6 @@ def test_empty_result(downloads):
 
 @pytest.mark.network
 def test_live_harmonize_tracts():
-    from test.geo.test_crosswalk import _api_key
-    from uscensus.data import Catalog, QueryBuilder
-    from uscensus.util.webcache import make_client
-
     client = make_client(key=_api_key(), sync=True)
 
     def tracts(year):
