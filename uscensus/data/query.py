@@ -507,6 +507,14 @@ class QueryBuilderBase(ABC):
             `df.attrs['vintage']` name the data, for
             `uscensus.geo.harmonize`.
 
+            pandas keeps `attrs` through most operations, but not in
+            files such as CSV, nor when merging or concatenating results
+            whose `attrs` differ (e.g. two years' results).  It also
+            doesn't update them: counties summed to states still say
+            `'county'`.  In those cases, pass the level, vintage or
+            columns to functions that use them.  To stack several years,
+            add a column first, e.g. `df.assign(year=2020)`.
+
         Raises:
             ValueError: The query is incomplete or invalid for the
                 dataset, e.g. no fields, a missing required variable,
