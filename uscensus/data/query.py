@@ -205,16 +205,9 @@ class QueryBuilderBase(ABC):
         self.geo_in: dict[str, list[str]] = {}
         self.predicates: dict[str, list[PredicateScalarValue]] = {}
 
-    def _make_params(self) -> dict[str, str]:
-        """Assemble the QueryBuilderBase subclass contents into
-        request query parameters, for a single-request query.
-
-        """
-        raise NotImplementedError
-
+    @abstractmethod
     def _param_sets(self) -> list[dict[str, str]]:
         """The query parameters for each request needed by the query."""
-        return [self._make_common_params() | self._make_params()]
 
     @abstractmethod
     def _make_dataframe(self, data: list) -> pd.DataFrame:
@@ -229,11 +222,9 @@ class QueryBuilderBase(ABC):
         build the query.
         """
 
+    @abstractmethod
     def _combine(self, frames: list[pd.DataFrame]) -> pd.DataFrame:
         """Combine the results of the requests from `_param_sets`."""
-        if len(frames) != 1:
-            raise ValueError(f'Expected one result, got {len(frames)}')
-        return frames[0]
 
     def _response_dataframe(self, resp: httpx.Response,
                             params: dict[str, str]) -> pd.DataFrame:
@@ -415,10 +406,8 @@ class QueryBuilderBase(ABC):
         requirements match the `in` geographies given.
         """
         errors: list[Exception] = []
-        geo_levels = self.dataset.geography.levels.get(self.geo_for_level)
-        if not geo_levels:
-            raise ValueError(f'No levels found for geography {self.geo_for_level}')
-        for geo_level in geo_levels:
+        # set_geo_for only accepts levels the dataset offers.
+        for geo_level in self.dataset.geography.levels[self.geo_for_level]:
             try:
                 self._validate_geo_level(geo_level)
                 return geo_level
@@ -1170,6 +1159,14 @@ class TabulationQueryBuilder(QueryBuilderBase):
 
         self.recodes[new_var] = RecodeValue(b=base_var, d=list(category_defs))
         return self
+
+    def _param_sets(self) -> list[dict[str, str]]:
+        # A tabulation is always a single request.
+        return [self._make_common_params() | self._make_params()]
+
+    def _combine(self, frames: list[pd.DataFrame]) -> pd.DataFrame:
+        [frame] = frames
+        return frame
 
     def _make_params(self) -> dict[str, str]:
         ret = {}

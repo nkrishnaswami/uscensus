@@ -1331,3 +1331,155 @@ async def test_with_geometry_async(ageo_filtering_client, fake_with_geometry):
                 .aquery())
     assert fake_with_geometry == [(len(df), None, None)]
     assert 'geometry' in df.columns
+
+
+# ---------------------------------------------------------------------------
+# Validation and edge cases
+# ---------------------------------------------------------------------------
+
+def test_query_builder_needs_api_url(httpx_client_full_sync):
+    ds = _planning_dataset(httpx_client_full_sync)
+    ds.__dict__['api_url'] = ''
+    with pytest.raises(ValueError, match='No API URL'):
+        query.QueryBuilder(ds)
+
+
+def test_wildcard_with_other_values_raises(httpx_client_full_sync):
+    qb = query.QueryBuilder(_planning_dataset(httpx_client_full_sync))
+    with pytest.raises(ValueError, match='wildcard "for"'):
+        qb.set_geo_for('tract', '*', '000100')
+    with pytest.raises(ValueError, match='wildcard "in"'):
+        qb.add_geo_in('state', '*', '36')
+
+
+def test_predicate_types_checked(httpx_client_full_sync):
+    ds = _planning_dataset(httpx_client_full_sync)
+    ds.variables['F'] = model.Variable(label='f', predicateType='float')
+    ds.variables['U'] = model.Variable(label='u', predicateType='ucgid')
+    ds.variables['T'] = model.Variable(label='t', predicateType='datetime')
+    qb = query.QueryBuilder(ds)
+    with pytest.raises(TypeError, match='requires float values'):
+        qb.add_predicate('F', 'x')
+    with pytest.raises(TypeError, match='requires UCGID values'):
+        qb.add_predicate('U', (1, 2))
+    with pytest.raises(ValueError):
+        qb.add_predicate('T', 'bogus')
+    qb.add_predicate('F', 1.5).add_predicate('T', '2023', 'from 2020 to 2021')
+    assert qb.predicates == {'F': [1.5], 'T': ['2023', 'from 2020 to 2021']}
+
+
+def _county_query(ds, levels):
+    _set_geography(ds, levels)
+    return query.QueryBuilder(ds).set_fields('pct_US_Cit_Nat_ACSMOE_16_20')
+
+
+@pytest.mark.parametrize('geo_for, geo_in, message', [
+    (('county', '001'), [('state', '*')], 'Unexpected wildcard'),
+    (('county', '001'), [('state', '36', '44')], 'Multiple "in"'),
+    (('tract', '*'), [('state', '36', '44'), ('county', '001')],
+     'below multi-valued level'),
+    (('tract', '*'), [('state', '*'), ('county', '001')],
+     'below level with wildcard'),
+])
+def test_geo_combinations_checked(httpx_client_full_sync, geo_for, geo_in,
+                                  message):
+    qb = _county_query(_planning_dataset(httpx_client_full_sync), {
+        'county': [model.GeographyLevel(name='county', requires=['state'])],
+        'tract': [model.GeographyLevel(name='tract',
+                                       requires=['state', 'county'],
+                                       wildcard=['state', 'county'])],
+    })
+    qb.set_geo_for(*geo_for)
+    for level in geo_in:
+        qb.add_geo_in(*level)
+    with pytest.raises(ValueError, match=message):
+        qb._validate_geo()
+
+
+@pytest.mark.parametrize('udata_httpx_client_sync',
+                         ('query-results-tabulated-weighted',),
+                         indirect=True)
+def test_microdata_weight_requested(udata_httpx_client_sync):
+    ds = _udata_dataset(udata_httpx_client_sync)
+    qb = query.QueryBuilder(ds).set_fields('A_AGE', 'A_FNLWGT')
+    assert qb.fields == ['A_AGE', 'A_FNLWGT']
+
+
+def test_set_geo_within_needs_a_vintage(httpx_client_full_sync,
+                                        fake_contained_within):
+    ds = _planning_dataset(httpx_client_full_sync)
+    ds._model = ds._model.model_copy(update={'c_vintage': None})
+    builder = query.QueryBuilder(ds)
+    with pytest.raises(ValueError, match='no vintage'):
+        builder.set_geo_within('tract', 'place', '3651000')
+    builder.set_geo_within('tract', 'place', '3651000', vintage=2020)
+    assert builder.within.vintage == 2020
+
+
+def test_no_content_with_default_geography(httpx_client_full_sync,
+                                           monkeypatch):
+    ds = _planning_dataset(httpx_client_full_sync)
+    _set_geography(ds, {}, has_default=True)
+    monkeypatch.setattr(query, 'fetch', lambda **kwargs: httpx.Response(204))
+    df = query.QueryBuilder(ds).set_fields(
+        'pct_US_Cit_Nat_ACSMOE_16_20').query()
+    assert df.empty
+    assert list(df.columns) == ['pct_US_Cit_Nat_ACSMOE_16_20']
+
+
+def test_combine_needs_shared_columns(httpx_client_full_sync):
+    qb = query.QueryBuilder(_planning_dataset(httpx_client_full_sync))
+    qb.fields = ['A', 'B']
+    with pytest.raises(ValueError, match='No shared columns'):
+        qb._combine([pd.DataFrame({'A': [1]}), pd.DataFrame({'B': [2]})])
+
+
+@pytest.mark.parametrize('udata_httpx_client_sync',
+                         ('query-results-tabulated-weighted',),
+                         indirect=True)
+def test_tabulation_no_content(udata_httpx_client_sync, monkeypatch):
+    ds = _udata_dataset(udata_httpx_client_sync)
+    monkeypatch.setattr(query, 'fetch', lambda **kwargs: httpx.Response(204))
+    df = query.TabulationQueryBuilder(ds).set_rows('A_MARITL').query()
+    assert df.empty
+
+
+@pytest.mark.parametrize('udata_httpx_client_sync',
+                         ('query-results-tabulated-weighted',),
+                         indirect=True)
+def test_tabulation_rows_cols_and_recodes_checked(udata_httpx_client_sync):
+    ds = _udata_dataset(udata_httpx_client_sync)
+    tqb = query.TabulationQueryBuilder(ds)
+    with pytest.raises(ValueError, match='At least one of col or row'):
+        tqb._make_params()
+    tqb.add_recode('UNTYPE', 'A_UNTYPE', [-1], [query.RecodeRange(mn=1, mx=5)])
+    tqb.set_cols('A_LFSR')
+    with pytest.raises(ValueError, match='Unused recode "UNTYPE"'):
+        tqb._make_params()
+    # A recode can be a row.
+    tqb.set_rows('UNTYPE')
+    assert 'recode UNTYPE' in tqb._make_params()
+
+
+def test_recode_values_checked():
+    plain = model.Variable(label='any')
+    assert query._check_valid_recode_values('ANY', plain, [[1.5]])
+    coded = model.Variable(
+        label='coded',
+        values=model.VariableValues(item={'1': 'One'}))
+    with pytest.raises(TypeError, match='Unexpected recode value type: float'):
+        query._check_valid_recode_values('CODED', coded, [[1.5]])
+
+
+def test_value_helpers():
+    assert query._format_predicate_values([(1, 5), 'x', 3]) == '1:5,x,3'
+    assert not query._all_numeric([None], int)
+    assert query._as_number(True) is None
+    assert query._as_number(None) is None
+    assert query._as_number('2.5') == 2.5
+    assert query._base_field('pct_X_2016to2020_16SS') == 'pct_X_2020_16E'
+
+
+def test_annotations_skip_unknown_fields(httpx_client_full_sync):
+    ds = _planning_dataset(httpx_client_full_sync)
+    assert query._with_annotations(ds, ['UNKNOWN']) == ['UNKNOWN']

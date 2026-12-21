@@ -42,6 +42,12 @@ branch = true
 [tool.coverage.report]
 skip_empty = true
 show_missing = true
+# Typing-only overload stubs, and assertions after loops whose last
+# iteration always returns or raises.
+exclude_also = [
+    "@overload",
+    "raise AssertionError\\('unreachable",
+]
 
 [tool.ruff]
 target-version = "py311"

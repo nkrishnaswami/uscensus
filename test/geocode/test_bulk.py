@@ -384,9 +384,82 @@ def test_parse_lonlat_skips_unmatched_addresses():
     assert points[1] is None and points[2] is None
 
 
+def test_to_geodataframe_needs_lon_lat():
+    with pytest.raises(ValueError, match='no LON_LAT column'):
+        to_geodataframe(pd.DataFrame({'KEY': ['K0']}))
+
+
 def test_to_geodataframe_with_unmatched_addresses():
     results = pd.DataFrame({'KEY': ['a', 'b'], 'MATCH_STATUS': ['Match', 'No_Match'],
                             'LON_LAT': ['-77.035,38.899', float('nan')]})
     gdf = to_geodataframe(results)
     assert gdf.geometry[0].x == -77.035
     assert gdf.geometry.isna()[1]
+
+
+@pytest.fixture
+def mock_service(monkeypatch):
+    """Make the geocoder's own clients use a `MockGeocoder`."""
+    service = MockGeocoder()
+
+    class Client(httpx.AsyncClient):
+        def __init__(self, **kwargs):
+            super().__init__(transport=httpx.MockTransport(service), **kwargs)
+
+    monkeypatch.setattr(bulk.httpx, 'AsyncClient', Client)
+    return service
+
+
+@pytest.mark.asyncio
+async def test_geocode_cols(mock_service):
+    with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
+        out = await CensusBulkGeocoder(pers).ageocode_cols(*zip(*ADDRESSES))
+    _check_results(out)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('columns,index', [
+    (('k', 'st', 'c', 's', 'z'), None),
+    # With four columns, the index is the key.
+    (('st', 'c', 's', 'z'), 'k'),
+])
+async def test_geocode_df(mock_service, columns, index):
+    df = pd.DataFrame(ADDRESSES, columns=['k', 'st', 'c', 's', 'z'])
+    if index:
+        df = df.set_index(index)
+    with SqlAlchemyPersister('sqlite://', 'geocoded') as pers:
+        out = await CensusBulkGeocoder(pers).ageocode_df(df, columns)
+    _check_results(out)
+
+
+@pytest.mark.asyncio
+async def test_geocode_df_needs_four_or_five_columns():
+    df = pd.DataFrame(ADDRESSES, columns=['k', 'st', 'c', 's', 'z'])
+    with (SqlAlchemyPersister('sqlite://', 'geocoded') as pers,
+          pytest.raises(ValueError, match='neither 4 or 5')):
+        await CensusBulkGeocoder(pers).ageocode_df(df, ('st', 'c', 's'))
+
+
+@pytest.mark.asyncio
+async def test_geocode_negative_retries():
+    with (SqlAlchemyPersister('sqlite://', 'geocoded') as pers,
+          pytest.raises(ValueError, match='Invalid retries')):
+        await CensusBulkGeocoder(pers).ageocode_rows(ADDRESSES, retries=-1)
+
+
+def test_persisters_need_prepare():
+    with SqlAlchemyPersister('sqlite://', 'test') as pers:
+        with pytest.raises(ValueError, match='prepare'):
+            pers.save_chunk([{'a': '1'}])
+        with pytest.raises(ValueError, match='prepare'):
+            pers.finish()
+
+
+def test_sync_variant_without_docstring():
+    async def ageocode_nothing(self):
+        return 42
+
+    method = bulk._sync_variant(ageocode_nothing)
+    assert method.__name__ == 'geocode_nothing'
+    assert method.__doc__ is None
+    assert method(None) == 42

@@ -41,3 +41,16 @@ def test_filter_groups_missing_universe(httpx_client_full_sync):
     }
     assert filters.filter_datasets([ds], group='zzz') == []
     assert filters.filter_datasets([ds], group='desc') == [ds]
+
+
+def test_filter_description_tags_and_geography_forms(httpx_client_full_sync):
+    datasets = filters.filter_datasets(
+        _datasets_2022(httpx_client_full_sync), title='Planning')
+    word = datasets[0].description.split()[0]
+    assert filters.filter_datasets(datasets, description=word)
+    assert filters.filter_datasets(datasets, tags='no such tag') == []
+    assert filters.filter_datasets(
+        datasets, geography=re.compile('tr.ct')) == datasets
+    assert filters.filter_datasets(datasets, geography=re.compile('tr')) == []
+    assert filters.filter_datasets(
+        datasets, geography=lambda level: level == 'tract') == datasets

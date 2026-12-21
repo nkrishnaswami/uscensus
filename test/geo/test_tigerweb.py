@@ -2,6 +2,7 @@
 import json
 from urllib.parse import parse_qs
 
+import geopandas as gpd
 import httpx
 import pandas as pd
 import pytest
@@ -379,3 +380,21 @@ def test_response_parsing():
     doc = {'features': []}
     assert tigerweb._parse(httpx.Response(
         200, content=json.dumps(doc).encode(), request=request)) == doc
+
+
+def test_empty_response_reported():
+    with pytest.raises(TigerWebError, match='Empty response from TIGERweb '
+                       'for the directory'):
+        tigerweb._required(None, 'the directory')
+
+
+def test_boundaries_need_geoid():
+    gdf = gpd.GeoDataFrame({'NAME': ['A']}, geometry=[Point(0, 0)])
+    with pytest.raises(TigerWebError, match='Census Tracts has no GEOID'):
+        tigerweb._index_by_geoid(gdf, 'Census Tracts')
+
+
+def test_geoid_ignores_columns_without_us():
+    data = pd.DataFrame({'GEO_ID': ['36', '44'], 'state': ['36', '44']})
+    data.attrs['geography'] = ['state']
+    assert geoid(data).tolist() == ['36', '44']

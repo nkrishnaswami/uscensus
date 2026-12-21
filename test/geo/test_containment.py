@@ -2,13 +2,19 @@
 import re
 from urllib.parse import parse_qs
 
+import geopandas as gpd
 import httpx
 import pandas as pd
 import pytest
 from shapely.geometry import box, shape
 
 from uscensus.geo import acontained_within, contained_within
-from uscensus.geo.containment import MAX_CODES, _data_requests, _join_data
+from uscensus.geo.containment import (
+    MAX_CODES,
+    _data_requests,
+    _join_data,
+    _Request,
+)
 from uscensus.util.webcache import make_client
 
 ROOT = '/arcgis/rest/services'
@@ -208,6 +214,19 @@ def test_contained_within_unknown_geoid(client):
     with pytest.raises(ValueError, match=r"No place with GEOID \['4499999'\]"):
         contained_within(client, 'tract', 'place', '4400100', '4499999',
                          vintage=2023)
+
+
+def test_shares_with_no_children_found():
+    # TIGERweb found nothing in the parent's bounding box.
+    request = _Request('tract', 'place', ('4400100',), 0.5)
+    parents = request.check_parents(gpd.GeoDataFrame(
+        {'GEOID': ['4400100'], 'NAME': ['A']}, geometry=[_box(0, 2)],
+        crs='EPSG:4326'))
+    none = gpd.GeoDataFrame({'GEOID': [], 'NAME': []}, geometry=[],
+                            crs='EPSG:4326')
+    shares = request.shares(parents, {'4400100': none})
+    assert shares.empty
+    assert list(shares.columns) == ['GEOID', 'NAME', 'WITHIN', 'SHARE']
 
 
 @pytest.mark.parametrize('args, kwargs, message', [

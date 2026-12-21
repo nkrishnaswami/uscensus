@@ -213,3 +213,19 @@ def test_find_names():
     assert len(find_names(COUSUBS, 'Caro', limit=1)) == 1
     with pytest.raises(ValueError, match='Invalid state'):
         find_names(COUSUBS, 'Caro', state='ZZ')
+
+
+def test_county_name_without_county_names_in_codes():
+    # Without COUNTY_NAME only county FIPS codes narrow the search.
+    codes = COUSUBS.drop(columns='COUNTY_NAME')
+    result = _match([('WI', 'Waushara', 'Poy Sippi'),
+                     ('WI', '137', 'Poy Sippi')], codes=codes)
+    assert list(result.scope) == ['state', 'county']
+    assert set(result.NAME) == {'Poy Sippi town'}
+
+
+def test_find_names_adds_fuzzy_candidates():
+    found = find_names(COUSUBS, 'Coloma', state='MI', cutoff=0.2)
+    assert list(found.NAME[:2]) == ['Coloma city', 'Coloma charter township']
+    assert set(found.match[2:]) == {'fuzzy'}
+    assert find_names(COUSUBS, 'Zzyzx', state='MI').empty
