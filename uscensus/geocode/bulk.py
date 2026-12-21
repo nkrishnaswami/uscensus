@@ -220,11 +220,10 @@ class FilePersister(Persister):
             f.write(','.join(self.cols))
             f.write('\n')
             for fn in sorted(glob.glob(self.temp.format('*'))):
+                # csv.DictWriter ends every row, so the parts join
+                # cleanly.
                 with open(fn) as part:
-                    data = part.read()
-                    f.write(data)
-                    if not data.endswith('\n'):
-                        f.write('\n')
+                    f.write(part.read())
         return pd.read_csv(
             self.final,
             dtype=self.dtypes,
@@ -432,7 +431,10 @@ class CensusBulkGeocoder:
             uscensus.util.CensusConnectionError: A chunk still got no
                 usable answer (it failed to connect or timed out) after
                 `retries` retries.
+            ValueError: `retries` is negative.
         """
+        if retries < 0:
+            raise ValueError(f'Invalid retries value {retries}')
         if client is not None:
             return await self._geocode_rows(rows, retries=retries, client=client)
         # Close the client we create; a caller's client is theirs to close.
@@ -480,6 +482,7 @@ class CensusBulkGeocoder:
                         f'{chunkno} after {retries + 1} attempts: '
                         f'{r.text.strip()[:500]}',
                         url=str(r.request.url), response=r)
+            raise AssertionError('unreachable: the last attempt returns or raises')
 
         _logger.debug(f'Processing {len(reqs)} requests')
         for done in asyncio.as_completed(

@@ -238,3 +238,26 @@ def test_custom_cache():
     fetch(client, API_URL)
     assert total(server) == 1
     assert list(cache.values) == [f'GET {API_URL}']
+
+
+@pytest.mark.asyncio
+async def test_async_not_cached():
+    server = AsyncServer(status=404)
+    async with make_client(cache=':memory:', sync=False, transport=server) as client:
+        for _ in range(2):
+            with pytest.raises(CensusHTTPError):
+                await afetch(client, API_URL, retries=1)
+            await client.post('https://geocoding.geo.census.gov/geocoder/x',
+                              content=b'a')
+    assert total(server) == 4
+
+
+@pytest.mark.asyncio
+async def test_async_custom_cache_left_open():
+    # A cache the caller passed in is theirs to close.
+    cache = SqliteCache(':memory:')
+    server = AsyncServer()
+    async with make_client(cache=cache, sync=False, transport=server) as client:
+        await afetch(client, API_URL)
+    assert cache.get(f'GET {API_URL}') is not None
+    cache.close()

@@ -64,6 +64,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A request retried after a connection error or timeout is logged as a
   warning, rather than as an error with an empty traceback
   (`NoneType: None`).
+- `CensusBulkGeocoder.geocode_rows` (and the other geocoding methods)
+  raise `ValueError` for negative `retries`, which used to skip every
+  chunk and return no results.
 
 ### Security
 - The cache no longer stores the Census Data API key.  httpx-caching

@@ -76,12 +76,14 @@ class _AsyncCachedProperty(Generic[_T]):
 
     async def _value(self, instance: Any) -> _T:
         values = instance.__dict__.setdefault('_async_values', {})
-        if self.name not in values:
-            locks = instance.__dict__.setdefault('_async_locks', {})
-            async with locks.setdefault(self.name, asyncio.Lock()):
-                if self.name not in values:
-                    values[self.name] = await self.func(instance)
-        return values[self.name]
+        if self.name in values:
+            return values[self.name]
+        locks = instance.__dict__.setdefault('_async_locks', {})
+        async with locks.setdefault(self.name, asyncio.Lock()):
+            # Another task may have computed it while this one waited.
+            if self.name not in values:
+                values[self.name] = await self.func(instance)
+            return values[self.name]
 
 
 def _async_cached_property(
