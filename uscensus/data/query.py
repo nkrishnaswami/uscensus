@@ -14,7 +14,7 @@ import logging
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Self, cast
+from typing import TYPE_CHECKING, Any, Self, cast
 
 import pandas as pd
 
@@ -607,6 +607,8 @@ class QueryBuilder(QueryBuilderBase):
         self.descriptive = False
         self.special_values_as_na = special_values_as_na
         self.within: _Within | None = None
+        # with_geometry's arguments, if it was called.
+        self.geometry: dict[str, Any] | None = None
 
     def set_fields(self, *fields: str, annotations: bool = False) -> Self:
         """Set the data fields (variables) to request from the API.
@@ -745,6 +747,7 @@ class QueryBuilder(QueryBuilderBase):
         for geo_in, codes in _data_requests(inside, self.within.level):
             builder = copy.copy(self)
             builder.within = None
+            builder.geometry = None
             builder.geo_in = {}
             builder.set_geo_for(self.within.level, *codes)
             for name, code in geo_in.items():
@@ -771,31 +774,77 @@ class QueryBuilder(QueryBuilderBase):
                 {'get': ','.join(self.fields)}))
         return _join_data(data, inside, self.within.level)
 
+    def with_geometry(self, simplify: float | None = None) -> Self:
+        """Return each row's boundary too, as a GeoDataFrame.
+
+        When the query is run, `uscensus.geo.with_geometry` attaches the
+        boundaries from TIGERweb, for the dataset's vintage.
+
+        Args:
+            simplify: As for `uscensus.geo.with_geometry`.
+
+        Returns:
+            The builder, for chaining.
+
+        Example:
+            ```python
+            counties = (QueryBuilder(acs)
+                        .set_fields('B25064_001E')
+                        .set_geo_for('county', '*')
+                        .with_geometry()
+                        .query())
+            counties.plot(column='B25064_001E')
+            ```
+        """
+        self.geometry = {'simplify': simplify}
+        return self
+
     def query(self) -> pd.DataFrame:
         if self.within is None:
-            return super().query()
-        from uscensus.geo.containment import contained_within
+            df = super().query()
+        else:
+            from uscensus.geo.containment import contained_within
 
-        inside = contained_within(
-            cast('httpx.Client', self.dataset.client), self.within.level, self.within.within,
-            *self.within.geoids, vintage=self.within.vintage,
-            threshold=self.within.threshold)
-        return self._within_result(
-            inside, [b.query() for b in self._within_builders(inside)])
+            inside = contained_within(
+                cast('httpx.Client', self.dataset.client), self.within.level,
+                self.within.within, *self.within.geoids,
+                vintage=self.within.vintage, threshold=self.within.threshold)
+            df = self._within_result(
+                inside, [b.query() for b in self._within_builders(inside)])
+        if self.geometry is None:
+            return df
+        from uscensus.geo.maps import with_geometry
+
+        return with_geometry(cast('httpx.Client', self.dataset.client), df,
+                             vintage=self._geometry_vintage(), **self.geometry)
 
     async def aquery(self) -> pd.DataFrame:
         """See `query`."""
         if self.within is None:
-            return await super().aquery()
-        from uscensus.geo.containment import acontained_within
+            df = await super().aquery()
+        else:
+            from uscensus.geo.containment import acontained_within
 
-        inside = await acontained_within(
-            cast('httpx.AsyncClient', self.dataset.client), self.within.level, self.within.within,
-            *self.within.geoids, vintage=self.within.vintage,
-            threshold=self.within.threshold)
-        frames = await asyncio.gather(
-            *(b.aquery() for b in self._within_builders(inside)))
-        return self._within_result(inside, list(frames))
+            inside = await acontained_within(
+                cast('httpx.AsyncClient', self.dataset.client),
+                self.within.level, self.within.within, *self.within.geoids,
+                vintage=self.within.vintage, threshold=self.within.threshold)
+            frames = await asyncio.gather(
+                *(b.aquery() for b in self._within_builders(inside)))
+            df = self._within_result(inside, list(frames))
+        if self.geometry is None:
+            return df
+        from uscensus.geo.maps import awith_geometry
+
+        return await awith_geometry(
+            cast('httpx.AsyncClient', self.dataset.client), df,
+            vintage=self._geometry_vintage(), **self.geometry)
+
+    def _geometry_vintage(self) -> int | str | None:
+        """Whose boundaries to attach: those `set_geo_within` used, or
+        by default the dataset's vintage.
+        """
+        return self.within.vintage if self.within else None
 
     async def _aprepare(self) -> None:
         if self.group:

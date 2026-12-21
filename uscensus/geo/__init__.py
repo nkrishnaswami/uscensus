@@ -14,6 +14,8 @@
    geographies, by land or population, and moving data with them.
  * `uscensus.geo.harmonization`: moving Census Data API results onto another
    year's geographies, to join them.
+ * `uscensus.geo.maps`: attaching boundaries to Census Data API results,
+   national maps, removing water, and choropleth maps.
  * `uscensus.geo.names`: matching names, as people write them, to
    those codes.
  * `uscensus.geo.zcta`: how ZIP Code Tabulation Areas overlap counties,
@@ -53,6 +55,14 @@ from uscensus.geo.harmonization import (
     census_geography,
     harmonize,
 )
+from uscensus.geo.maps import (
+    aerase_water,
+    awith_geometry,
+    erase_water,
+    plot_map,
+    shift_states,
+    with_geometry,
+)
 from uscensus.geo.names import find_names, match_names, normalize_name
 from uscensus.geo.tigerweb import (
     Layer,
@@ -80,6 +90,7 @@ __all__ = [
     'TigerWebError',
     'aassign_zips',
     'acontained_within',
+    'aerase_water',
     'afind_layer',
     'aget_boundaries',
     'aget_county_boundaries',
@@ -96,10 +107,12 @@ __all__ = [
     'apply_crosswalk',
     'aquery_features',
     'assign_zips',
+    'awith_geometry',
     'census_geography',
     'contained_within',
     'county_changes',
     'county_crosswalk',
+    'erase_water',
     'find_layer',
     'find_names',
     'geoid',
@@ -118,6 +131,9 @@ __all__ = [
     'match_names',
     'normalize_name',
     'normalize_zip',
+    'plot_map',
     'query_features',
     'recode_counties',
+    'shift_states',
+    'with_geometry',
 ]

@@ -235,8 +235,11 @@ def _outcome(result: httpx.Response | httpx.RequestError,
             # httpx gives the errors from sending their request.
             raise _connection_error(
                 result, _redacted_url(result.request.url), retries) from result
-        # Log and drop the exception if we will retry the request.
-        _logger.exception(result)
+        # Log and drop the exception if we will retry the request.  Not
+        # _logger.exception: this isn't in an except block, so there's no
+        # traceback to log.
+        _logger.warning('%s for %s; retrying: %s', type(result).__name__,
+                        _redacted_url(result.request.url), result)
         return None
     if last or not _is_retryable(result):
         return _check_response(result)

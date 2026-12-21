@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 
 import httpx
 import pytest
@@ -214,11 +215,17 @@ both = pytest.mark.parametrize('run_fetch', ['sync', 'async'], indirect=True)
 
 
 @both
-def test_connection_error_retried(run_fetch):
+def test_connection_error_retried(run_fetch, caplog):
     call, transport, delays = run_fetch(httpx.ConnectError('down'), 200)
-    assert call().status_code == 200
+    with caplog.at_level(logging.WARNING, logger='uscensus.util.webcache'):
+        assert call().status_code == 200
     assert transport.calls == 2
     assert delays == [1]
+    # A warning, with no (absent) traceback.
+    (record,) = caplog.records
+    assert record.levelno == logging.WARNING and record.exc_info is None
+    assert record.getMessage() == (
+        'ConnectError for https://api.census.gov/data; retrying: down')
 
 
 @both

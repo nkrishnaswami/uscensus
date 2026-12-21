@@ -10,6 +10,9 @@ The example notebooks show every part of the package:
 * [Geography example.ipynb](Geography%20example.ipynb): boundaries from TIGERweb and the
   cartographic boundary files, code lists, GNIS, and matching names to codes with
   `uscensus.geo`.
+* [Maps example.ipynb](Maps%20example.ipynb): mapping Census Data API results:
+  attaching boundaries, national maps with Alaska, Hawaii and Puerto Rico moved,
+  removing water, and choropleth maps.
 * [Geocoder example.ipynb](Geocoder%20example.ipynb): batch geocoding with
   `uscensus.geocode`.
 
@@ -22,12 +25,19 @@ pip install uscensus
 ```
 It requires Python 3.11 or newer.
 
+`uscensus.geo.plot_map` also needs matplotlib, and mapclassify for classified
+maps; the `maps` extra installs both:
+```bash
+pip install "uscensus[maps]"
+```
+
 To install a [GitHub release](https://github.com/nkrishnaswami/uscensus/releases)
 (which may be newer than PyPI's), or the latest development version from the
 `main` branch, install from GitHub:
 ```bash
 pip install git+https://github.com/nkrishnaswami/uscensus@v0.6.0   # a release
 pip install git+https://github.com/nkrishnaswami/uscensus           # main
+pip install "uscensus[maps] @ git+https://github.com/nkrishnaswami/uscensus"   # main, with maps
 ```
 
 ## API Key

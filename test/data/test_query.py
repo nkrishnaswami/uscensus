@@ -1266,3 +1266,68 @@ def test_set_geo_within_invalid(httpx_client_full_sync,
         'tract', '*')
     with pytest.raises(ValueError, match='replaces set_geo_for'):
         builder.query()
+
+
+# ---------------------------------------------------------------------------
+# with_geometry
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def fake_with_geometry(monkeypatch):
+    """Stub out uscensus.geo.with_geometry, recording its calls."""
+    from uscensus.geo import maps
+
+    calls = []
+
+    def fake(client, data, *, vintage, simplify):
+        calls.append((len(data), vintage, simplify))
+        return data.assign(geometry='shape')
+
+    async def afake(client, data, **kwargs):
+        return fake(client, data, **kwargs)
+
+    monkeypatch.setattr(maps, 'with_geometry', fake)
+    monkeypatch.setattr(maps, 'awith_geometry', afake)
+    return calls
+
+
+def test_with_geometry(httpx_client_full_sync, fake_with_geometry):
+    ds = _planning_dataset(httpx_client_full_sync)
+    df = (query.QueryBuilder(ds)
+          .set_fields('pct_US_Cit_Nat_ACSMOE_16_20')
+          .set_geo_for('tract', '*')
+          .add_geo_in('state', '36')
+          .with_geometry(simplify=0.01)
+          .query())
+    assert fake_with_geometry == [(5411, None, 0.01)]
+    assert (df['geometry'] == 'shape').all()
+
+
+def test_with_geometry_after_set_geo_within(
+        geo_filtering_client, fake_contained_within, fake_with_geometry):
+    ds = _planning_dataset(geo_filtering_client)
+    df = (query.QueryBuilder(ds)
+          .set_fields('pct_US_Cit_Nat_ACSMOE_16_20')
+          .set_geo_within('tract', 'place', '3651000', vintage=2020)
+          .with_geometry()
+          .query())
+    # Once, for the joined result, with set_geo_within's vintage.
+    assert fake_with_geometry == [(3, 2020, None)]
+    assert list(df.columns[-3:]) == ['WITHIN', 'SHARE', 'geometry']
+
+
+@pytest.mark.asyncio
+async def test_with_geometry_async(ageo_filtering_client, fake_with_geometry):
+    catalog = await wrappers.Catalog.aget_catalog(ageo_filtering_client)
+    ds = filters.filter_datasets(
+        catalog.dataset, vintages=[2022], title='Planning')[1]
+    await ds.aload()
+    df = await (query.QueryBuilder(ds)
+                .set_fields('pct_US_Cit_Nat_ACSMOE_16_20')
+                .set_geo_for('tract', '*')
+                .add_geo_in('state', '36')
+                .add_geo_in('county', '001')
+                .with_geometry()
+                .aquery())
+    assert fake_with_geometry == [(len(df), None, None)]
+    assert 'geometry' in df.columns

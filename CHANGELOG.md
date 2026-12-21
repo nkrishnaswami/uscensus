@@ -11,6 +11,16 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   nest, e.g. the tracts or ZCTAs in a city.  Each gets its share of area
   inside, from TIGERweb's full-resolution boundaries for the vintage, and
   those at or above `threshold` (by default 0.5) are kept.
+- Maps (`uscensus.geo.maps`):
+  - `with_geometry` (and `awith_geometry`) attaches each row's boundary,
+    from TIGERweb for the data's vintage, to Census Data API results;
+    `QueryBuilder.with_geometry()` returns a GeoDataFrame from the query.
+  - `shift_states` moves Alaska, Hawaii and Puerto Rico (with the Virgin
+    Islands) under the contiguous states, for national maps.
+  - `erase_water` (and `aerase_water`) removes lakes, rivers and coastal
+    water, which TIGERweb's boundaries include.
+  - `plot_map` draws a choropleth map with sensible defaults. It needs
+    matplotlib (and mapclassify for `scheme`): install `uscensus[maps]`.
 - `QueryBuilder.set_geo_within`: query data for those geographies
   directly, e.g. `.set_geo_within('tract', 'place', '4459000')`, adding
   `WITHIN` and `SHARE` columns.
@@ -49,6 +59,11 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `a`-prefixed properties (`await dataset.avariables`, ...) use a small
   descriptor of the package's own, and type checkers now see the
   awaited value's type.
+
+### Fixed
+- A request retried after a connection error or timeout is logged as a
+  warning, rather than as an error with an empty traceback
+  (`NoneType: None`).
 
 ### Security
 - The cache no longer stores the Census Data API key.  httpx-caching

@@ -51,8 +51,17 @@ target-version = "py311"
 module = ["async_property.*"]
 ignore_missing_imports = true
 
+[project.optional-dependencies]
+# For uscensus.geo.plot_map.
+maps = [
+    "matplotlib>=3.10",
+    "mapclassify>=2.10",
+]
+
 [dependency-groups]
 dev = [
+    "matplotlib>=3.10",
+    "mapclassify>=2.10",
     "pytest~=9.0",
     "pytest-asyncio~=1.4",
     "ruff>=0.17.8",
