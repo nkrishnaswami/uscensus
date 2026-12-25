@@ -1,6 +1,6 @@
 [project]
 name = "uscensus"
-version = "1.0.1"
+version = "1.0.2"
 description = "Census Bureau web services (the Census Data API, TIGERweb boundaries and the geocoder) as pandas DataFrames and GeoDataFrames."
 authors = [{ name = "Natarajan Krishnaswami", email = "nkrish@acm.org" }]
 requires-python = ">=3.11,<4"
