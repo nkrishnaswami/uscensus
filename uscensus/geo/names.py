@@ -369,8 +369,8 @@ def match_names(
             any. A county that doesn't match, or that doesn't have the
             name, is ignored.
         prefer: Descriptors in order of preference, to choose between
-            equally good candidates, e.g. `('city', 'village', 'town',
-            'charter township', 'township')`.
+            equally good candidates, e.g.
+            `('city', 'village', 'town', 'charter township', 'township')`.
         cutoff: The lowest similarity (0 to 1) for a fuzzy match.
 
     Returns:
