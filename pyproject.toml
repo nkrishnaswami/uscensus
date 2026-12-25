@@ -91,7 +91,9 @@ default-groups = "all"
 module-root = ""
 
 [build-system]
-requires = ["uv_build>=0.10.0,<0.11.0"]
+# 0.14 writes sdists as pax tar archives, which PyPI will require (GNU tar
+# sdists are deprecated).
+requires = ["uv_build>=0.14.0,<0.15.0"]
 build-backend = "uv_build"
 
 [tool.ruff.lint.flake8-quotes]
