@@ -19,7 +19,7 @@ The example notebooks show every part of the package:
 See also the [API documentation](https://nkrishnaswami.github.io/uscensus/).
 
 # Installation
-The package is available on PyPi, so you can install the latest version using `pip`:
+The package is on PyPI, so you can install the latest version using `pip`:
 ```bash
 pip install uscensus
 ```
@@ -31,11 +31,10 @@ maps; the `maps` extra installs both:
 pip install "uscensus[maps]"
 ```
 
-To install a [GitHub release](https://github.com/nkrishnaswami/uscensus/releases)
-(which may be newer than PyPI's), or the latest development version from the
-`main` branch, install from GitHub:
+To install a particular [GitHub release](https://github.com/nkrishnaswami/uscensus/releases),
+or the latest development version from the `main` branch, install from GitHub:
 ```bash
-pip install git+https://github.com/nkrishnaswami/uscensus@v1.0.1   # a release
+pip install git+https://github.com/nkrishnaswami/uscensus@v1.0.2   # a release
 pip install git+https://github.com/nkrishnaswami/uscensus           # main
 pip install "uscensus[maps] @ git+https://github.com/nkrishnaswami/uscensus"   # main, with maps
 ```
