@@ -8,6 +8,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 - The `query` docs explain when pandas drops a result's `attrs`, or
   leaves them out of date.
+- The README links to the example notebooks and license with full GitHub
+  URLs, so they work on PyPI as well as GitHub.
 
 ## [1.0.1] - 2026-12-21
 

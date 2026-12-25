@@ -5,15 +5,15 @@ This package fetches metadata for the Census Data API to make it easier to find 
 
 The example notebooks show every part of the package:
 
-* [Data API example.ipynb](Data%20API%20example.ipynb): finding, exploring and querying
+* [Data API example.ipynb](https://github.com/nkrishnaswami/uscensus/blob/main/Data%20API%20example.ipynb): finding, exploring and querying
   datasets with `uscensus.data`, mapping the results, and tabulating microdata.
-* [Geography example.ipynb](Geography%20example.ipynb): boundaries from TIGERweb and the
+* [Geography example.ipynb](https://github.com/nkrishnaswami/uscensus/blob/main/Geography%20example.ipynb): boundaries from TIGERweb and the
   cartographic boundary files, code lists, GNIS, and matching names to codes with
   `uscensus.geo`.
-* [Maps example.ipynb](Maps%20example.ipynb): mapping Census Data API results:
+* [Maps example.ipynb](https://github.com/nkrishnaswami/uscensus/blob/main/Maps%20example.ipynb): mapping Census Data API results:
   attaching boundaries, national maps with Alaska, Hawaii and Puerto Rico moved,
   removing water, and choropleth maps.
-* [Geocoder example.ipynb](Geocoder%20example.ipynb): batch geocoding with
+* [Geocoder example.ipynb](https://github.com/nkrishnaswami/uscensus/blob/main/Geocoder%20example.ipynb): batch geocoding with
   `uscensus.geocode`.
 
 See also the [API documentation](https://nkrishnaswami.github.io/uscensus/).
@@ -183,4 +183,4 @@ Build the API documentation with `uv run docs/build.py` (into `docs/_build`). It
 published to GitHub Pages from `main` by `.github/workflows/docs.yml`.
 
 ## License
-Licensed under the [Apache License, Version 2.0](LICENSE.txt).
+Licensed under the [Apache License, Version 2.0](https://github.com/nkrishnaswami/uscensus/blob/main/LICENSE.txt).
