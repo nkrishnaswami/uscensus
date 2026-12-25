@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. The format is based
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+- The source distribution is a pax tar archive, the format PyPI will
+  require, rather than GNU tar.
+
 ## [1.0.2] - 2026-12-25
 
 ### Changed
