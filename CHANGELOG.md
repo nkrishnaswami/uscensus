@@ -6,6 +6,13 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 [MIGRATING.md](https://github.com/nkrishnaswami/uscensus/blob/main/MIGRATING.md), which describes the changes by task.
 
+## [1.0.4] - 2026-12-25
+
+### Added
+- The package metadata links to the repository, API documentation,
+  changelog, migration guide and issue tracker, which PyPI lists on the
+  project page.
+
 ## [1.0.3] - 2026-12-25
 
 ### Added
