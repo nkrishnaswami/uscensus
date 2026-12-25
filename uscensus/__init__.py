@@ -22,6 +22,8 @@
 Census Data API queries need a key, which you can request at
 https://api.census.gov/data/key_signup.html; pass it to `make_client`.
 Import what you use from those modules; this one exports nothing.
+To upgrade from version 0.2.4, see the
+[migration guide](https://github.com/nkrishnaswami/uscensus/blob/main/MIGRATING.md).
 """
 
 # Nothing: import from the modules above.
