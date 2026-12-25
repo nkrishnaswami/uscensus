@@ -1,0 +1,53 @@
+name: Publish
+
+# Build a release and upload it to PyPI with trusted publishing (no stored
+# token): PyPI trusts this workflow, in the pypi environment, to publish
+# uscensus. Runs when a GitHub release is published, or by hand for an
+# existing release's tag.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish, e.g. v1.0.1
+        required: true
+
+permissions:
+  contents: read
+
+# One upload per tag at a time; never cancel one partway.
+concurrency:
+  group: publish-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/uscensus/
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      # No cache: a release is built from a clean environment.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: '3.13'
+          enable-cache: false
+      - name: Check that the tag matches the package version
+        run: |
+          version="$(uv version --short)"
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::Tag $TAG doesn't match the package version $version"
+            exit 1
+          fi
+      - run: uv build
+      - run: uv publish --trusted-publishing always
