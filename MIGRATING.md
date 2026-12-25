@@ -243,10 +243,24 @@ Mistakes in arguments, such as an unknown variable or geography, raise
 
 ## New in 1.0
 
-Version 1.0 also adds boundaries and maps (`uscensus.geo`), geocoding of
-single addresses and points, code tables and name matching, and tools to
-compare results across census years. The
-[README](https://github.com/nkrishnaswami/uscensus/blob/main/README.md),
-the example notebooks and the
-[API documentation](https://nkrishnaswami.github.io/uscensus/) describe
-them.
+Version 1.0 also provides features for work that previously had to be
+done separately:
+
+| Task | Version 1.0 |
+|---|---|
+| Joining results to boundaries | [`QueryBuilder.with_geometry()`](https://nkrishnaswami.github.io/uscensus/uscensus/data.html#QueryBuilder.with_geometry), [`geoid`](https://nkrishnaswami.github.io/uscensus/uscensus/geo.html#geoid), [`get_boundaries`](https://nkrishnaswami.github.io/uscensus/uscensus/geo.html#get_boundaries) |
+| Selecting geographies within others that do not nest, such as the tracts in a city | [`QueryBuilder.set_geo_within()`](https://nkrishnaswami.github.io/uscensus/uscensus/data.html#QueryBuilder.set_geo_within) |
+| Comparing results across census years or county code changes | [`harmonize`](https://nkrishnaswami.github.io/uscensus/uscensus/geo.html#harmonize), [`get_crosswalk`](https://nkrishnaswami.github.io/uscensus/uscensus/geo.html#get_crosswalk), [`recode_counties`](https://nkrishnaswami.github.io/uscensus/uscensus/geo.html#recode_counties) |
+| Finding place and county subdivision codes from their names | [`match_names`](https://nkrishnaswami.github.io/uscensus/uscensus/geo.html#match_names), [`find_names`](https://nkrishnaswami.github.io/uscensus/uscensus/geo.html#find_names) |
+| Checking variables and geographies before a query | Automatic in [`QueryBuilder`](https://nkrishnaswami.github.io/uscensus/uscensus/data.html#QueryBuilder) |
+| Interpreting special values | [`set_fields(..., annotations=True)`](https://nkrishnaswami.github.io/uscensus/uscensus/data.html#QueryBuilder.set_fields), [`special_values`](https://nkrishnaswami.github.io/uscensus/uscensus/data.html#special_values) |
+| Labeling result columns | [`QueryBuilder.set_descriptive()`](https://nkrishnaswami.github.io/uscensus/uscensus/data.html#QueryBuilder.set_descriptive) |
+| Requesting more than 50 variables | Automatic in [`QueryBuilder`](https://nkrishnaswami.github.io/uscensus/uscensus/data.html#QueryBuilder) |
+| Tabulating microdata | [`TabulationQueryBuilder`](https://nkrishnaswami.github.io/uscensus/uscensus/data.html#TabulationQueryBuilder) |
+| Geocoding one address or point | [`geocode_address`](https://nkrishnaswami.github.io/uscensus/uscensus/geocode.html#geocode_address), [`geocode_point`](https://nkrishnaswami.github.io/uscensus/uscensus/geocode.html#geocode_point) |
+| Drawing maps | [`plot_map`](https://nkrishnaswami.github.io/uscensus/uscensus/geo.html#plot_map), [`shift_states`](https://nkrishnaswami.github.io/uscensus/uscensus/geo.html#shift_states), [`erase_water`](https://nkrishnaswami.github.io/uscensus/uscensus/geo.html#erase_water) |
+
+The [example notebooks](https://github.com/nkrishnaswami/uscensus/blob/main/README.md)
+demonstrate each of these, and the
+[API documentation](https://nkrishnaswami.github.io/uscensus/) describes
+them in full.
