@@ -18,7 +18,8 @@ The example notebooks show every part of the package:
 * [Geocoder example.ipynb](https://github.com/nkrishnaswami/uscensus/blob/main/Geocoder%20example.ipynb): batch geocoding with
   `uscensus.geocode`.
 
-See also the [API documentation](https://nkrishnaswami.github.io/uscensus/).
+See also the [API documentation](https://nkrishnaswami.github.io/uscensus/). To upgrade
+from version 0.2.4, see the [migration guide](https://github.com/nkrishnaswami/uscensus/blob/main/MIGRATING.md).
 
 # Installation
 The package is on PyPI, so you can install the latest version using `pip`:
