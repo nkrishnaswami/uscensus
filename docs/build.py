@@ -3,10 +3,12 @@ directory given.
 
     uv run docs/build.py [OUTPUT_DIR]
 """
+import re
 import sys
 from pathlib import Path
 
 import pdoc
+import pdoc.docstrings
 import pdoc.render
 
 # The modules to document.  pdoc follows `__all__`, which in the
@@ -15,6 +17,7 @@ import pdoc.render
 MODULES = [
     'uscensus',
     'uscensus.data',
+    'uscensus.data.query',
     'uscensus.data.search',
     'uscensus.data.specialvalues',
     'uscensus.geo',
@@ -39,6 +42,24 @@ MODULES = [
 
 # "View source" links point at the code on GitHub's main branch.
 SOURCE_URL = 'https://github.com/nkrishnaswami/uscensus/blob/main/uscensus/'
+
+
+# An argument list entry for `*args` or `**kwargs`, e.g. "    *geoids: ...".
+STAR_ARGUMENT = re.compile(r'^(\s+)(\*{1,2})(?=\w+:)', re.MULTILINE)
+
+_google = pdoc.docstrings.google
+
+
+def google(docstring: str) -> str:
+    """Convert a Google-style docstring as pdoc does, escaping the stars of
+    `*args` and `**kwargs` entries, which pdoc puts in bold (`**name:**`) as
+    they are, so Markdown reads `***geoids:**` as a star and bold text.
+    """
+    return _google(STAR_ARGUMENT.sub(
+        lambda match: match[1] + match[2].replace('*', '\\*'), docstring))
+
+
+pdoc.docstrings.google = google
 
 
 def main() -> None:
