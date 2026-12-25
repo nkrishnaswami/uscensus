@@ -1,6 +1,6 @@
 [project]
 name = "uscensus"
-version = "1.0.3"
+version = "1.0.4"
 description = "Census Bureau web services (the Census Data API, TIGERweb boundaries and the geocoder) as pandas DataFrames and GeoDataFrames."
 authors = [{ name = "Natarajan Krishnaswami", email = "nkrish@acm.org" }]
 requires-python = ">=3.11,<4"
@@ -24,6 +24,13 @@ dependencies = [
     "sqlalchemy~=2.0",
     "pydantic~=2.10",
 ]
+
+[project.urls]
+Homepage = "https://github.com/nkrishnaswami/uscensus"
+Documentation = "https://nkrishnaswami.github.io/uscensus/"
+Changelog = "https://github.com/nkrishnaswami/uscensus/blob/main/CHANGELOG.md"
+"Migration guide" = "https://github.com/nkrishnaswami/uscensus/blob/main/MIGRATING.md"
+Issues = "https://github.com/nkrishnaswami/uscensus/issues"
 
 [tool.pytest.ini_options]
 # Tests that call live Census services are deselected by default; run
