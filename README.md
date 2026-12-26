@@ -71,6 +71,11 @@ For estimates derived from ACS estimates, such as sums across counties,
 proportions and ratios, it approximates their margins of error by
 chapter 8
 ([Calculating Measures of Error for Derived Estimates](https://www.census.gov/content/dam/Census/library/publications/2020/acs/acs_general_handbook_2020_ch08.pdf)).
+`uscensus.data.inflation` converts dollar estimates of different vintages
+to the same year's dollars, by chapter 10
+([Using Dollar-Denominated Data](https://www.census.gov/content/dam/Census/library/publications/2020/acs/acs_general_handbook_2020_ch10.pdf)),
+with price indexes from the Bureau of Labor Statistics. Its R-CPI-U-RS
+spreadsheet needs the `inflation` extra: `pip install uscensus[inflation]`.
 
 For detailed documentation, see the [Census Data API User Guide (PDF)](https://www.census.gov/content/dam/Census/data/developers/api-user-guide/api-guide.pdf).
 

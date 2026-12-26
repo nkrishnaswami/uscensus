@@ -48,14 +48,14 @@ _KEY_ERROR_PAGES = {
 
 
 def _build_request(client: httpx.Client | httpx.AsyncClient, url: str,
-                   **kwargs) -> httpx.Request:
-    """Build a GET request.  build_request (unlike constructing
+                   method: str = 'GET', **kwargs) -> httpx.Request:
+    """Build a request.  build_request (unlike constructing
     httpx.Request directly) merges in the client's default params.  A
     client from `make_client` adds its key later (`_KeyTransport`), but
     another client's default params may have one: drop it for other
     hosts (e.g. TIGERweb or www2.census.gov), which don't need it.
     """
-    req = client.build_request('GET', url, **kwargs)
+    req = client.build_request(method, url, **kwargs)
     if req.url.host != API_HOST and 'key' in req.url.params:
         req.url = req.url.copy_remove_param('key')
     return req
@@ -265,14 +265,15 @@ def make_client(
 
 
 def _prepare(client: httpx.Client | httpx.AsyncClient, url: str,
-             expected: type, mismatch: str, **kwargs) -> httpx.Request:
+             expected: type, mismatch: str, method: str,
+             **kwargs) -> httpx.Request:
     """Check that `client` is an `expected` client, raising
     CensusError(mismatch) otherwise, and build the request.
     """
     _logger.debug(f'Fetching: {url}')
     if not isinstance(client, expected):
         raise CensusError(mismatch)
-    return _build_request(client, url, **kwargs)
+    return _build_request(client, url, method, **kwargs)
 
 
 def _attempts(retries: int) -> range:
@@ -319,11 +320,13 @@ async def afetch(
         client: httpx.AsyncClient,
         url: str,
         *,
+        method: str = 'GET',
         retries: int = 3,
         **kwargs) -> httpx.Response:
-    """Get a URL, retrying failures.
+    """Request a URL, retrying failures.
 
-    The response comes from the client's cache when it has one.
+    The response to a GET comes from the client's cache when it has one;
+    other requests (e.g. POST) are never cached.
     Connection errors, server errors (5xx) and rate limiting (429) are
     retried, waiting 1, 3, 9, ... seconds between attempts; other error
     responses, such as a request for an unknown variable, are raised at
@@ -332,10 +335,11 @@ async def afetch(
     Args:
         client: An `httpx.AsyncClient`, usually from `make_client`,
             which adds the API key and caches responses.
-        url: The URL to get.
+        url: The URL to request.
+        method: The HTTP method, e.g. `'GET'` or `'POST'`.
         retries: How many attempts to make in all.
         **kwargs: More arguments for `httpx.AsyncClient.build_request`,
-            e.g. `params`.
+            e.g. `params`, `json` or `headers`.
 
     Returns:
         The successful response.
@@ -350,7 +354,7 @@ async def afetch(
             request away for a missing or invalid key.
     """
     req = _prepare(client, url, httpx.AsyncClient,
-                   'afetch needs an httpx.AsyncClient', **kwargs)
+                   'afetch needs an httpx.AsyncClient', method, **kwargs)
     for attempt in _attempts(retries):
         _log_attempt(req, attempt, retries)
         result: httpx.Response | httpx.RequestError
@@ -368,15 +372,16 @@ def fetch(
         client: httpx.Client,
         url: str,
         *,
+        method: str = 'GET',
         retries: int = 3,
         **kwargs) -> httpx.Response:
-    """Get a URL, retrying failures.
+    """Request a URL, retrying failures.
 
     The blocking version of `afetch`, which describes the arguments;
     `client` is an `httpx.Client`.
     """
     req = _prepare(client, url, httpx.Client,
-                   'fetch needs an httpx.Client', **kwargs)
+                   'fetch needs an httpx.Client', method, **kwargs)
     for attempt in _attempts(retries):
         _log_attempt(req, attempt, retries)
         result: httpx.Response | httpx.RequestError

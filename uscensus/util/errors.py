@@ -16,6 +16,9 @@ them; mistakes in the arguments to a function are `ValueError` or
    returned an unusable response.
  * `uscensus.data.query.NoMatchingGeoLevelError` (also a `ValueError`):
    no geography level matches a query's geographies.
+ * `uscensus.data.BLSError`: the Bureau of Labor Statistics, the source
+   of the price indexes in `uscensus.data.inflation`, refused a request
+   or returned unreadable data.
 
 The package makes its requests with httpx, but doesn't raise httpx's
 errors: where one caused the error, it's the `__cause__`.

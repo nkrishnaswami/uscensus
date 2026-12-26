@@ -10,6 +10,8 @@
 4. Test differences between ACS estimates, and compute margins of
    error for estimates derived from them (sums, proportions, ratios),
    with `uscensus.data.moe`.
+5. Convert dollar estimates of different vintages to the same year's
+   dollars with `uscensus.data.inflation`.
 
 ```python
 client = make_client(cache='census-cache.db', key=api_key)
@@ -28,6 +30,16 @@ With an async client, use `Catalog.aget_catalog`,
 `aquery`.
 """
 from uscensus.data.filters import filter_datasets
+from uscensus.data.inflation import (
+    C_CPI_U,
+    CPI_U,
+    R_CPI_U_RS,
+    BLSError,
+    adjust_for_inflation,
+    aget_cpi,
+    get_cpi,
+    inflation_factor,
+)
 from uscensus.data.moe import (
     coefficient_of_variation,
     confidence_interval,
@@ -53,6 +65,10 @@ from uscensus.data.specialvalues import SpecialValue, special_values
 from uscensus.data.wrappers import Catalog, Dataset, Group
 
 __all__ = [
+    'CPI_U',
+    'C_CPI_U',
+    'R_CPI_U_RS',
+    'BLSError',
     'Catalog',
     'Dataset',
     'Group',
@@ -61,10 +77,14 @@ __all__ = [
     'RecodeRange',
     'SpecialValue',
     'TabulationQueryBuilder',
+    'adjust_for_inflation',
+    'aget_cpi',
     'coefficient_of_variation',
     'confidence_interval',
     'difference_z_score',
     'filter_datasets',
+    'get_cpi',
+    'inflation_factor',
     'moe_percent_change',
     'moe_product',
     'moe_proportion',

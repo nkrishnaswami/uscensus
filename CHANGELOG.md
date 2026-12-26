@@ -21,6 +21,18 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
   argument for estimates of overlapping multiyear periods, the fraction
   of shared years that `period_overlap` computes; and
   `confidence_interval`, with optional natural limits.
+- `uscensus.data.inflation`: inflation adjustment of dollar estimates,
+  by chapter 10 of the
+  [ACS handbook](https://www.census.gov/content/dam/Census/library/publications/2020/acs/acs_general_handbook_2020_ch10.pdf).
+  `adjust_for_inflation` and `inflation_factor` take any price index's
+  annual averages.  `get_cpi` (and `aget_cpi`) gets them: the R-CPI-U-RS
+  the handbook recommends, from the Bureau of Labor Statistics
+  spreadsheet, which needs a contact email address and the new
+  `inflation` extra (openpyxl); or any series from the BLS API, such as
+  `CPI_U`, with an optional registration key.  BLS errors are
+  `BLSError`.
+- `fetch` and `afetch` take a `method`, e.g. `'POST'`; only GET
+  responses are cached.
 - `QueryBuilder(..., controlled_moe_as_zero=True)` returns 0 for an ACS
   margin of error of -555555555, which marks an estimate controlled to
   an independent estimate, rather than NaN.
