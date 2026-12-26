@@ -589,12 +589,12 @@ class QueryBuilder(QueryBuilderBase):
             each value is kept in the field's annotation column (e.g.
             B19013_001EA is "-" where B19013_001E was -666666666);
             request those with `set_fields(..., annotations=True)`.
-        controlled_moe_as_zero: Replace an ACS margin of error of
-            -555555555 (annotation "*****") with 0.  The code marks an
-            estimate controlled to an independent population or housing
-            estimate, whose margin of error may be treated as zero, so
-            it can be used in the calculations of `uscensus.data.moe`.
-            Otherwise it is a special value like the others.
+            An ACS margin of error of -555555555 (annotation "*****")
+            becomes 0 instead: it marks an estimate controlled to an
+            independent population or housing estimate, whose margin
+            of error may be treated as zero, so it can be used in the
+            calculations of `uscensus.data.moe`.  Without this option,
+            every special value, that one included, stays as returned.
 
     Raises:
         ValueError: The dataset has no JSON API URL.
@@ -610,14 +610,12 @@ class QueryBuilder(QueryBuilderBase):
     """
 
     def __init__(self, dataset: 'Dataset', *,
-                 special_values_as_na: bool = True,
-                 controlled_moe_as_zero: bool = False) -> None:
+                 special_values_as_na: bool = True) -> None:
         super().__init__(dataset)
         self.fields: list[str] = []
         self.group: str | None = None
         self.descriptive = False
         self.special_values_as_na = special_values_as_na
-        self.controlled_moe_as_zero = controlled_moe_as_zero
         self.within: _Within | None = None
         # with_geometry's arguments, if it was called.
         self.geometry: dict[str, Any] | None = None
@@ -938,10 +936,9 @@ class QueryBuilder(QueryBuilderBase):
             variable = self._column_variable(column)
             if variable and variable.predicateType in ('int', 'float'):
                 values = pd.to_numeric(ret[column], errors='coerce')
-                if (self.controlled_moe_as_zero and CONTROLLED_MOE in codes
-                        and column.endswith('M')):
-                    values = values.mask(values == CONTROLLED_MOE, 0)
                 if self.special_values_as_na and codes:
+                    if CONTROLLED_MOE in codes and column.endswith('M'):
+                        values = values.mask(values == CONTROLLED_MOE, 0)
                     values = values.mask(values.isin(codes))
                 ret[column] = values
         if labels:

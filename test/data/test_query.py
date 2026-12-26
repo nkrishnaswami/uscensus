@@ -920,33 +920,30 @@ def test_special_values(httpx_client_full_sync, monkeypatch,
         assert df['V000'].tolist() == [-666666666, 12]
 
 
-
 @pytest.mark.parametrize(
-    ('program', 'special_values_as_na', 'controlled_moe_as_zero', 'expected'),
+    ('program', 'special_values_as_na', 'expected'),
     [
-        # Off by default: the code is a special value like the others.
-        ('acs', True, False, ([None], [None])),
         # Only margins of error become 0; an estimate is still special.
-        ('acs', True, True, ([None], [0])),
-        ('acs', False, True, ([-555555555], [0])),
+        ('acs', True, ([None], [0])),
+        # Without the conversion, every code stays as returned.
+        ('acs', False, ([-555555555], [-555555555])),
         # The decennial census has no such code.
-        ('dec', True, True, ([-555555555], [-555555555])),
+        ('dec', True, ([-555555555], [-555555555])),
     ])
-def test_controlled_moe_as_zero(httpx_client_full_sync, monkeypatch, program,
-                                special_values_as_na, controlled_moe_as_zero,
-                                expected):
+def test_controlled_moe(httpx_client_full_sync, monkeypatch, program,
+                        special_values_as_na, expected):
     ds = _as_program(_state_query_dataset(httpx_client_full_sync), program)
     ds.variables['X_001E'] = model.Variable(label='x', predicateType='int')
     monkeypatch.setattr(query, 'fetch', _fake_fetch(
         {'36': {'X_001E': '-555555555', 'X_001M': '-555555555'}}, []))
     df = query.QueryBuilder(
         ds, special_values_as_na=special_values_as_na,
-        controlled_moe_as_zero=controlled_moe_as_zero,
     ).set_fields('X_001E', 'X_001M').set_geo_for('state', '36').query()
     actual = tuple(
         [None if pd.isna(value) else value for value in df[column]]
         for column in ('X_001E', 'X_001M'))
     assert actual == expected
+
 
 def test_column_typing(httpx_client_full_sync, monkeypatch):
     ds = _state_query_dataset(httpx_client_full_sync)

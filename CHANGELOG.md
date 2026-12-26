@@ -6,7 +6,7 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 [MIGRATING.md](https://github.com/nkrishnaswami/uscensus/blob/main/MIGRATING.md), which describes the changes by task.
 
-## [Unreleased]
+## [1.1.0] - 2026-12-26
 
 ### Added
 - `uscensus.data.moe`: margins of error for estimates derived from ACS
@@ -33,9 +33,15 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
   `BLSError`.
 - `fetch` and `afetch` take a `method`, e.g. `'POST'`; only GET
   responses are cached.
-- `QueryBuilder(..., controlled_moe_as_zero=True)` returns 0 for an ACS
-  margin of error of -555555555, which marks an estimate controlled to
-  an independent estimate, rather than NaN.
+
+### Changed
+- `QueryBuilder` returns an ACS margin of error of -555555555
+  (annotation "*****") as 0 rather than NaN.  The code marks an
+  estimate controlled to an independent estimate, whose margin of error
+  the Census Bureau says may be treated as zero, so sums of margins
+  that include one are no longer NaN.  The annotation column still
+  identifies controlled estimates.  With `special_values_as_na=False`,
+  the code is returned unchanged, as before.
 
 ## [1.0.4] - 2026-12-25
 
