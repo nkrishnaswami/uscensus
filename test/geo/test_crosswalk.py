@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 
 from uscensus.geo.crosswalk import (
+    _chain,
     _Request,
     aget_crosswalk,
     apply_crosswalk,
@@ -361,6 +362,55 @@ def test_apply_crosswalk():
     # D isn't in the crosswalk, so it passes through.
     assert moved['median'].isna().to_dict() == {
         'X': True, 'Y': True, 'Z': False, 'D': False}
+
+
+def test_apply_crosswalk_margins_of_error():
+    crosswalk = pd.DataFrame({
+        'FROM_GEOID': ['A', 'A', 'A', 'B', 'C'],
+        'TO_GEOID': ['X', 'Y', None, 'Y', 'Z'],
+        'WEIGHT': [0.5, 0.3, 0.2, 1.0, 1.0],
+    })
+    df = pd.DataFrame({'geo': ['A', 'B', 'C', 'D'],
+                       'pop': [100.0, 10.0, None, 7.0],
+                       'pop_moe': ['10', '2', None, '3']})
+    moved = apply_crosswalk(df, crosswalk, geoid='geo', counts=['pop'],
+                            moes=['pop_moe']).set_index('geo')
+    assert list(moved.columns) == ['pop', 'pop_moe']
+    # Scaled by the weight; Y's two parts in quadrature.
+    assert moved['pop_moe'].round(6).fillna(-1).to_dict() == {
+        'X': 5.0, 'Y': round(13 ** 0.5, 6), 'Z': -1, 'D': 3.0}
+
+
+def test_apply_crosswalk_column_in_counts_and_moes():
+    crosswalk = pd.DataFrame({'FROM_GEOID': ['A'], 'TO_GEOID': ['X'],
+                              'WEIGHT': [1.0]})
+    df = pd.DataFrame({'GEOID': ['A'], 'pop': [1.0]})
+    with pytest.raises(ValueError, match=r"both counts and moes: \['pop'\]"):
+        apply_crosswalk(df, crosswalk, counts=['pop'], moes=['pop'])
+
+
+def test_chain_crosswalks():
+    first = pd.DataFrame({'FROM_GEOID': ['A', 'A', 'A', 'B'],
+                          'TO_GEOID': ['X', 'Y', None, 'W'],
+                          'WEIGHT': [0.5, 0.3, 0.2, 1.0]})
+    second = pd.DataFrame({'FROM_GEOID': ['X', 'Y', 'Y'],
+                           'TO_GEOID': ['Z', 'Z', None],
+                           'WEIGHT': [1.0, 0.5, 0.5]})
+    chained = _chain(first, second)
+    weights = {(f, t): round(w, 9) for f, t, w in chained.itertuples(index=False)}
+    # A's halves join again in Z; W isn't in the second, so passes
+    # through; what goes nowhere stays nowhere.
+    assert weights[('A', 'Z')] == 0.65
+    assert weights[('B', 'W')] == 1.0
+    nowhere = chained[chained['TO_GEOID'].isna()]
+    assert nowhere.set_index('FROM_GEOID')['WEIGHT'].round(9).to_dict() == {
+        'A': 0.35}
+    # Moving a margin through the chain at once keeps the parts that
+    # rejoin together: Z gets 0.65 of A's margin, not 0.5 and 0.15 of it
+    # in quadrature.
+    df = pd.DataFrame({'GEOID': ['A'], 'moe': [100.0]})
+    moved = apply_crosswalk(df, chained, moes=['moe']).set_index('GEOID')
+    assert moved.loc['Z', 'moe'] == pytest.approx(65.0)
 
 
 # ---------------------------------------------------------------------------

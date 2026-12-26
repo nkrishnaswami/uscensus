@@ -184,7 +184,7 @@ changes since 1990.
 `get_crosswalk` gives the weights between 2010 and 2020 tracts, block
 groups, county subdivisions, places and ZCTAs, by land area or (for tracts
 and block groups) by population, and `apply_crosswalk` moves data with
-them.
+them, including margins of error (`moes=`).
 
 `harmonize` puts these together to join results across years: it moves
 one query's results onto another's geographies, e.g. 2019 ACS tracts (2010
@@ -192,9 +192,15 @@ tracts, in Connecticut's old counties) onto 2023's (2020 tracts, in its
 planning regions):
 
 ```python
-moved = harmonize(client, tracts_2019, tracts_2023, counts=['B01003_001E'])
+moved = harmonize(client, tracts_2019, tracts_2023, counts=['B01003_001E'],
+                  moes=['B01003_001M'])
 joined = moved.merge(tracts_2023, on=['state', 'county', 'tract'])
 ```
+
+For geographies that no relationship file covers, such as school districts
+or areas drawn locally, `area_weights` and `population_weights` build a
+crosswalk from boundaries: by the area of each overlap, or by the census
+population (or housing units) of the blocks in it.
 
 ## Development
 Run the tests with `uv run pytest`. Tests that call live Census services

@@ -32,6 +32,7 @@ from uscensus.geo.codes import _aget_table, _get_table
 from uscensus.geo.containment import GEOID_PARTS
 from uscensus.geo.counties import county_changes, county_crosswalk
 from uscensus.geo.crosswalk import (
+    _chain,
     _shares,
     aget_crosswalk,
     apply_crosswalk,
@@ -338,12 +339,18 @@ def _prepare(
 
 
 def _finish(plan: _Plan, data: pd.DataFrame, data_downloads: dict,
-            counts: Sequence[str]) -> pd.DataFrame:
+            counts: Sequence[str], moes: Sequence[str]) -> pd.DataFrame:
     columns = ['GEOID', *[c for c in data.columns if c != 'GEOID']]
     data = data[columns]
+    # The steps make one crosswalk, applied once, so that a geography
+    # split by one step and put back together by another keeps its
+    # whole margin of error.
+    walk = pd.DataFrame({'FROM_GEOID': data['GEOID'],
+                         'TO_GEOID': data['GEOID'], 'WEIGHT': 1.0})
     for step in plan.steps(data_downloads):
-        data = apply_crosswalk(data, _expand(step, data['GEOID']),
-                               counts=counts)
+        reached = walk['TO_GEOID'].dropna().drop_duplicates()
+        walk = _chain(walk, _expand(step, reached))
+    data = apply_crosswalk(data, walk, counts=counts, moes=moes)
     parts = _LEVELS[plan.level]
     start = 0
     for position, (part, width) in enumerate(GEOID_PARTS[plan.level]):
@@ -362,6 +369,7 @@ def harmonize(
         to: pd.DataFrame | int,
         *,
         counts: Sequence[str] = (),
+        moes: Sequence[str] = (),
         weight: str | None = None,
         level: str | None = None,
         dataset: str | None = None,
@@ -376,8 +384,9 @@ def harmonize(
     regions, and the 2010-2020 census crosswalks
     (`uscensus.geo.get_crosswalk`), by population for tracts and block
     groups.  Only counts can be moved: split and added up, as
-    `uscensus.geo.apply_crosswalk` does.  Other columns are kept only
-    where a geography is one whole source geography.
+    `uscensus.geo.apply_crosswalk` does, with their margins of error.
+    Other columns are kept only where a geography is one whole source
+    geography.
 
     Args:
         client: The client to download crosswalks with; population
@@ -386,6 +395,8 @@ def harmonize(
             subdivisions, places or ZCTAs.
         to: The results to join to, or a year of the same dataset.
         counts: The columns of counts to split and add up.
+        moes: The columns of the counts' margins of error, moved as
+            `uscensus.geo.apply_crosswalk` moves them.
         weight: `'population'` (the default for tracts and block groups)
             or `'land'` (the default, and only choice, for others).
         level: `df`'s geography level, if its attrs don't say.
@@ -420,7 +431,7 @@ def harmonize(
                                             **plan.crosswalk_args(need[1]))
         else:
             downloads[need] = _get_table(client, need[1])
-    return _finish(plan, data, downloads, counts)
+    return _finish(plan, data, downloads, counts, moes)
 
 
 async def aharmonize(
@@ -429,6 +440,7 @@ async def aharmonize(
         to: pd.DataFrame | int,
         *,
         counts: Sequence[str] = (),
+        moes: Sequence[str] = (),
         weight: str | None = None,
         level: str | None = None,
         dataset: str | None = None,
@@ -441,4 +453,4 @@ async def aharmonize(
         aget_crosswalk(client, **plan.crosswalk_args(n[1]))
         if n[0] == 'crosswalk' else _aget_table(client, n[1])
         for n in needs))
-    return _finish(plan, data, dict(zip(needs, results)), counts)
+    return _finish(plan, data, dict(zip(needs, results)), counts, moes)

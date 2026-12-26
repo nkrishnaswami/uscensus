@@ -30,6 +30,7 @@ MODULES = [
     'uscensus.geo.counties',
     'uscensus.geo.crosswalk',
     'uscensus.geo.harmonization',
+    'uscensus.geo.interpolation',
     'uscensus.geo.maps',
     'uscensus.geo.names',
     'uscensus.geo.zcta',

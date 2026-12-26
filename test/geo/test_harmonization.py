@@ -236,6 +236,16 @@ def test_connecticut_across_censuses(downloads):
                              CT_BLKGRP_URL]
 
 
+def test_margins_of_error(downloads):
+    geography = harmonize_module._LEVELS['tract']
+    df = _result([(10.0, 4.0, '09', '120', '010101')], 'tract', 2023,
+                 columns=['pop', 'pop_moe', *geography])
+    moved = harmonize(None, df, 2019, counts=['pop'], moes=['pop_moe'])
+    margins = dict(zip(moved['state'] + moved['county'] + moved['tract'],
+                       moved['pop_moe'].round(6)))
+    assert margins == {'09001010101': 3.6, '25013813102': 0.4}
+
+
 def test_connecticut_county_subdivisions(downloads):
     df = _result([(5.0, 1.0, '09', '001', '08070'),
                   (6.0, 1.0, '09', '001', '04720')], 'county subdivision',
