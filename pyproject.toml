@@ -73,11 +73,16 @@ maps = [
     "matplotlib>=3.10",
     "mapclassify>=2.10",
 ]
+# For the R-CPI-U-RS spreadsheet in uscensus.data.get_cpi.
+inflation = [
+    "openpyxl>=3.1",
+]
 
 [dependency-groups]
 dev = [
     "matplotlib>=3.10",
     "mapclassify>=2.10",
+    "openpyxl>=3.1",
     "pytest~=9.0",
     "pytest-asyncio~=1.4",
     "ruff>=0.17.8",

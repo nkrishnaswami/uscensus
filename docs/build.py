@@ -17,6 +17,7 @@ import pdoc.render
 MODULES = [
     'uscensus',
     'uscensus.data',
+    'uscensus.data.inflation',
     'uscensus.data.moe',
     'uscensus.data.query',
     'uscensus.data.search',
