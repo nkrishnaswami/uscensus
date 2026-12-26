@@ -14,6 +14,8 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
   no relationship file covers, such as school districts or areas drawn
   locally, by the area of each overlap or by the 2010 or 2020 census
   population (or housing units) of the blocks in it, from TIGERweb.
+  `controls=` scales each county's blocks to a year's population
+  estimates, for years between censuses.
 - `apply_crosswalk(..., moes=...)` and `harmonize(..., moes=...)` move
   margins of error of counts: each is scaled by its weight, and a
   target's margin is the square root of the sum of their squares

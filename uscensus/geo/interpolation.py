@@ -34,6 +34,7 @@ Example:
     ```
 """
 import asyncio
+import logging
 from collections.abc import Sequence
 
 import geopandas as gpd
@@ -50,6 +51,8 @@ from uscensus.geo.tigerweb import (
     find_layer,
     query_features,
 )
+
+_logger = logging.getLogger(__name__)
 
 # What `population_weights` can weight by: TIGERweb's block field for
 # each, and the column of the result that holds it.
@@ -148,6 +151,23 @@ def _complete(pieces: pd.DataFrame, ids: np.ndarray,
 # Population weights
 # ---------------------------------------------------------------------------
 
+def _scaled(counties: pd.Series, values: np.ndarray,
+            controls: pd.Series) -> np.ndarray:
+    """`values` scaled so that each county's blocks add up to its
+    control total; counties without one (or without people) as they
+    are.
+    """
+    census = pd.Series(values, index=counties.to_numpy()).groupby(
+        level=0).sum()
+    missing = sorted(set(census.index) - set(controls.index))
+    if missing:
+        _logger.warning('No control totals for counties %s; using their '
+                        'census counts', missing)
+    factor = (controls.reindex(census.index)
+              / census.where(census > 0)).fillna(1.0)
+    return values * counties.map(factor).to_numpy(float)
+
+
 class _Population:
     """A checked `population_weights` request, and the weights from the
     blocks it fetches.
@@ -155,13 +175,26 @@ class _Population:
 
     def __init__(self, source: gpd.GeoDataFrame, target: gpd.GeoDataFrame,
                  year: int, measure: str, source_geoid: str,
-                 target_geoid: str) -> None:
+                 target_geoid: str, controls: pd.Series | None) -> None:
         if year not in CENSUS_YEARS:
             raise ValueError(f'No block populations for {year}: use one of '
                              f'{CENSUS_YEARS}')
         if measure not in MEASURES:
             raise ValueError(f'Unknown measure {measure!r}: use one of '
                              f'{list(MEASURES)}')
+        if controls is not None:
+            if not isinstance(controls, pd.Series):
+                raise TypeError('controls must be a Series of county '
+                                'totals by county GEOID, not '
+                                f'{type(controls).__name__}')
+            controls = pd.to_numeric(controls).set_axis(
+                controls.index.astype(str))
+            invalid = [g for g in controls.index
+                       if not (len(g) == 5 and g.isdigit())]
+            if invalid:
+                raise ValueError('controls must be indexed by 5-digit county '
+                                 f'GEOIDs, not {invalid[:5]}')
+        self.controls = controls
         self.src = _Shapes(source, source_geoid, 'sources')
         self.dst = _Shapes(target, target_geoid, 'targets')
         self.year = year
@@ -190,6 +223,9 @@ class _Population:
         found = (pd.concat(frames, ignore_index=True).drop_duplicates('GEOID')
                  if frames else pd.DataFrame(columns=list(self.fields())))
         values = pd.to_numeric(found[self.field]).fillna(0).to_numpy(float)
+        if self.controls is not None:
+            values = _scaled(found['GEOID'].astype(str).str[:5], values,
+                             self.controls)
         points = gpd.GeoSeries(
             shapely.points(pd.to_numeric(found['INTPTLON']).to_numpy(float),
                            pd.to_numeric(found['INTPTLAT']).to_numpy(float)),
@@ -286,6 +322,7 @@ def population_weights(
         measure: str = 'population',
         source_geoid: str = 'GEOID',
         target_geoid: str = 'GEOID',
+        controls: pd.Series | None = None,
 ) -> pd.DataFrame:
     """Weights for moving data from one set of geographies to another by
     the census population (or housing units) of the blocks in each
@@ -301,6 +338,16 @@ def population_weights(
     county at a time (about 10 MB for the largest), for the counties the
     sources overlap.  Use the census nearest the data's year.
 
+    For a year between censuses, `controls` scales each county's blocks
+    to the Population Estimates Program's estimate of its population (or
+    housing units) for that year.  Every block in a county is scaled by
+    the same factor, so the weights change only for sources that span
+    counties (states, metropolitan areas, districts or ZCTAs that cross
+    county lines); a source inside one county keeps the same shares.
+    The estimates are in the Census Data API: `pep/charv` (counties from
+    2020, vintage 2023 and later), and `pep/population` (vintages 2015
+    to 2019) or `pep/charagegroups` for the 2010s.
+
     Args:
         client: The client to query TIGERweb with.
         source: The geographies to move data from, with boundaries in
@@ -311,18 +358,22 @@ def population_weights(
             housing, such as home values).
         source_geoid: The column of `source` identifying each geography.
         target_geoid: The column of `target` identifying each geography.
+        controls: Optional county totals for the data's year, indexed by
+            5-digit county GEOID.  Counties without one (logged as a
+            warning) keep their census counts.
 
     Returns:
         A crosswalk for `uscensus.geo.apply_crosswalk`: `FROM_GEOID`,
         `TO_GEOID`, `POPULATION` (or `HOUSING_UNITS`) in the overlap,
-        and `WEIGHT`, with a row without `TO_GEOID` for the part of a
-        source outside every target.
+        scaled to `controls` if given, and `WEIGHT`, with a row without
+        `TO_GEOID` for the part of a source outside every target.
 
     Raises:
-        TypeError: `source` or `target` is not a GeoDataFrame.
+        TypeError: `source` or `target` is not a GeoDataFrame, or
+            `controls` is not a Series.
         ValueError: Either has no coordinate reference system, lacks its
-            GEOID column, or repeats a GEOID; or `year` or `measure` is
-            not supported.
+            GEOID column, or repeats a GEOID; `year` or `measure` is not
+            supported; or `controls` is not indexed by county GEOIDs.
         uscensus.util.CensusError: TIGERweb could not be reached or
             refused the request.
 
@@ -334,9 +385,18 @@ def population_weights(
                                 counts=['B01003_001E'],
                                 moes=['B01003_001M'])
         ```
+
+        With county estimates for 2024, from a `QueryBuilder` result
+        for `pep/charv`:
+
+        ```python
+        controls = estimates.set_index(estimates.state + estimates.county)['POP']
+        weights = population_weights(client, metros, districts,
+                                     controls=controls)
+        ```
     """
     request = _Population(source, target, year, measure, source_geoid,
-                          target_geoid)
+                          target_geoid, controls)
     if request.empty:
         return request.weights([])
     counties = query_features(client, 'Counties', vintage=year,
@@ -359,10 +419,11 @@ async def apopulation_weights(
         measure: str = 'population',
         source_geoid: str = 'GEOID',
         target_geoid: str = 'GEOID',
+        controls: pd.Series | None = None,
 ) -> pd.DataFrame:
     """See `population_weights`."""
     request = _Population(source, target, year, measure, source_geoid,
-                          target_geoid)
+                          target_geoid, controls)
     if request.empty:
         return request.weights([])
     counties = await aquery_features(client, 'Counties', vintage=year,

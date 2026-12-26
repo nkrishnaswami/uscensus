@@ -259,12 +259,37 @@ def test_empty_sources(client):
     assert weights.empty
 
 
-@pytest.mark.parametrize('kwargs,match', [
-    ({'year': 2000}, 'No block populations for 2000'),
-    ({'measure': 'jobs'}, "Unknown measure 'jobs'"),
+def test_county_controls(client, caplog):
+    # 44009 grew from 15 people to 30: B's part there doubles.  A is in
+    # 44007 alone, so its shares stay the same; 44007 has no control.
+    controls = pd.Series({'44009': 30, '44005': 1})
+    weights = population_weights(client, SOURCE, TARGET, controls=controls)
+    assert _weights(weights) == {
+        ('A', 'X'): 0.75, ('A', 'Y'): 0.25, ('B', 'Y'): round(5 / 35, 9),
+        ('B', None): round(30 / 35, 9), ('C', None): 1.0}
+    assert "No control totals for counties ['44007']" in caplog.text
+    by_pair = weights.set_index(['FROM_GEOID', 'TO_GEOID'])['POPULATION']
+    assert by_pair[('A', 'X')] == 30
+
+
+def test_controls_for_counties_without_people(client):
+    # Nothing to scale: C stays split by area.
+    target = _shapes(['X', 'Y', 'Z'], [_box(0, 1), _box(1, 3), _box(4, 5)])
+    weights = population_weights(client, SOURCE, target,
+                                 controls=pd.Series({'44009': 30,
+                                                     '44007': 40}))
+    assert _weights(weights)[('C', 'Z')] == 0.5
+
+
+@pytest.mark.parametrize('kwargs,error,match', [
+    ({'year': 2000}, ValueError, 'No block populations for 2000'),
+    ({'measure': 'jobs'}, ValueError, "Unknown measure 'jobs'"),
+    ({'controls': {'44007': 1}}, TypeError, 'controls must be a Series'),
+    ({'controls': pd.Series({'44': 1})}, ValueError,
+     r"5-digit county GEOIDs, not \['44'\]"),
 ])
-def test_invalid_arguments(client, kwargs, match):
-    with pytest.raises(ValueError, match=match):
+def test_invalid_arguments(client, kwargs, error, match):
+    with pytest.raises(error, match=match):
         population_weights(client, SOURCE, TARGET, **kwargs)
 
 
