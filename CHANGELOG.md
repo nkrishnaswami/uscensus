@@ -6,6 +6,16 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 [MIGRATING.md](https://github.com/nkrishnaswami/uscensus/blob/main/MIGRATING.md), which describes the changes by task.
 
+## [1.1.0.post1] - 2026-12-26
+
+A post-release: only the documentation changed, not the code.
+
+### Changed
+- The README describes the margin of error, significance test and
+  inflation features in its summary and notebook list, and the
+  `inflation` extra under Installation.  Its margin of error and
+  inflation paragraphs are separate, rather than run together.
+
 ## [1.1.0] - 2026-12-26
 
 ### Added
