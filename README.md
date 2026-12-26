@@ -63,10 +63,14 @@ dataset's tables, and `dataset.search_variables('median gross rent')` ranks its
 variables. Indexes are built in memory, with SQLite's full-text search, the
 first time each is searched.
 
+`uscensus.data.moe` tests whether ACS estimates differ significantly,
+including estimates of overlapping multiyear periods, by chapter 7 of the
+Census Bureau's ACS handbook
+([Understanding Error and Determining Statistical Significance](https://www.census.gov/content/dam/Census/library/publications/2018/acs/acs_general_handbook_2018_ch07.pdf)).
 For estimates derived from ACS estimates, such as sums across counties,
-proportions and ratios, `uscensus.data.moe` approximates their margins of
-error by the formulas in chapter 8 of the Census Bureau's
-[ACS handbook](https://www.census.gov/content/dam/Census/library/publications/2020/acs/acs_general_handbook_2020_ch08.pdf).
+proportions and ratios, it approximates their margins of error by
+chapter 8
+([Calculating Measures of Error for Derived Estimates](https://www.census.gov/content/dam/Census/library/publications/2020/acs/acs_general_handbook_2020_ch08.pdf)).
 
 For detailed documentation, see the [Census Data API User Guide (PDF)](https://www.census.gov/content/dam/Census/data/developers/api-user-guide/api-guide.pdf).
 

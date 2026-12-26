@@ -1,5 +1,5 @@
 """The margin of error formulas, checked against the worked examples in
-chapter 8 of the ACS handbook (2020)."""
+chapters 7 (2018) and 8 (2020) of the ACS handbook."""
 import math
 
 import numpy as np
@@ -8,12 +8,16 @@ import pytest
 
 from uscensus.data import (
     coefficient_of_variation,
+    confidence_interval,
+    difference_z_score,
     moe_percent_change,
     moe_product,
     moe_proportion,
     moe_ratio,
     moe_sum,
+    period_overlap,
     rescale_moe,
+    significant_difference,
     standard_error,
 )
 
@@ -167,3 +171,77 @@ def test_elementwise_on_series() -> None:
                                                      index=['x', 'y']), 5070)
     assert list(result.index) == ['x', 'y']
     assert round(result['x'], 3) == 0.039
+
+
+# ----------------------------------------------------------------------
+# Chapter 7: confidence intervals and comparisons
+
+
+def test_confidence_interval() -> None:
+    """One-person households in Colorado (2015 ACS 1-year, DP02)."""
+    assert confidence_interval(564757, 10127) == (554630, 574884)
+    assert round(standard_error(10127), 3) == 6156.231
+    assert round(coefficient_of_variation(564757, 10127), 1) == 1.1
+
+
+def test_confidence_interval_limits() -> None:
+    low, high = confidence_interval(pd.Series([1200, 99.0]), pd.Series([1500, 2.0]),
+                                    lower=0, upper=100)
+    assert low.tolist() == [0, 97]
+    assert high.tolist() == [100, 100]
+    low, high = confidence_interval(1200, 1500, lower=0)
+    assert (low, high) == (0, 2700)
+
+
+def test_significant_difference() -> None:
+    """Householders aged 65 or older living alone (2015 ACS)."""
+    # Florida and Arizona.
+    assert round(difference_z_score(12.6, 10.5, 0.2, 0.3), 3) == 9.581
+    assert significant_difference(12.6, 10.5, 0.2, 0.3)
+    # Indiana and Arizona.
+    assert round(difference_z_score(10.8, 10.5, 0.2, 0.3), 3) == 1.369
+    assert not significant_difference(10.8, 10.5, 0.2, 0.3)
+
+
+def test_significant_difference_overlapping_periods() -> None:
+    """Holmes County, Florida: 2010-2014 and 2006-2010 share 1 year."""
+    overlap = period_overlap(2014, 2010, 5)
+    assert overlap == 0.2
+    z = difference_z_score(13.1, 13.6, 2.3, 2.3, overlap=overlap)
+    assert round(abs(z), 3) == 0.283
+    assert z < 0
+    assert not significant_difference(13.1, 13.6, 2.3, 2.3, overlap=overlap)
+
+
+def test_significant_difference_confidence() -> None:
+    # z = 2.0: significant at 90 and 95 percent, not at 99.
+    se = 1 / 2 ** 0.5
+    moe = se * 1.645
+    assert difference_z_score(2, 0, moe, moe) == pytest.approx(2)
+    assert significant_difference(2, 0, moe, moe, confidence=95)
+    assert not significant_difference(2, 0, moe, moe, confidence=99)
+    moe_99 = rescale_moe(moe, 99)
+    assert difference_z_score(2, 0, moe_99, moe_99,
+                              moe_confidence=99) == pytest.approx(2)
+
+
+def test_significant_difference_series() -> None:
+    result = significant_difference(pd.Series([12.6, 10.8, np.nan]), 10.5,
+                                    pd.Series([0.2, 0.2, 0.2]), 0.3)
+    assert result.tolist() == [True, False, False]
+
+
+@pytest.mark.parametrize('overlap', [-0.1, 1.0])
+def test_invalid_overlap(overlap: float) -> None:
+    with pytest.raises(ValueError, match='overlap must be'):
+        difference_z_score(1, 2, 1, 1, overlap=overlap)
+
+
+def test_period_overlap() -> None:
+    assert period_overlap(2013, 2014, 5) == 0.8
+    assert period_overlap(2010, 2015, 5) == 0
+    assert period_overlap(2020, 2010, 5) == 0
+    assert period_overlap(2021, 2021, 1) == 1
+    assert period_overlap(2020, 2021, 1) == 0
+    with pytest.raises(ValueError, match='at least 1 year'):
+        period_overlap(2020, 2021, 0)

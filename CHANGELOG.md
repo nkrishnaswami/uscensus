@@ -15,6 +15,12 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
   `moe_sum`, `moe_proportion`, `moe_ratio`, `moe_percent_change` and
   `moe_product`, with `standard_error`, `coefficient_of_variation` and
   `rescale_moe`.  They work on numbers, NumPy arrays and pandas Series.
+- Tests of the difference between ACS estimates, by chapter 7 of the
+  [ACS handbook](https://www.census.gov/content/dam/Census/library/publications/2018/acs/acs_general_handbook_2018_ch07.pdf):
+  `significant_difference` and `difference_z_score`, with an `overlap`
+  argument for estimates of overlapping multiyear periods, the fraction
+  of shared years that `period_overlap` computes; and
+  `confidence_interval`, with optional natural limits.
 - `QueryBuilder(..., controlled_moe_as_zero=True)` returns 0 for an ACS
   margin of error of -555555555, which marks an estimate controlled to
   an independent estimate, rather than NaN.
