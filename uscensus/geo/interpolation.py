@@ -16,6 +16,15 @@ geography in each target geography:
    half town and half farmland), and needs a request for each county
    the sources touch.
 
+The 2020 census's block populations carry the noise its disclosure
+avoidance system adds; only state totals were held exact.  They are
+still the right weights: there is no exact block population, the
+weights add up many blocks (and errors shrink as blocks are added
+together), and the Census Bureau tabulates districts and places from
+these same counts.  Total housing units per block were held exact, so
+`measure='housing units'` gives weights free of that noise, with
+housing as a proxy for people.
+
 Both return the columns of a crosswalk (`FROM_GEOID`, `TO_GEOID` and
 `WEIGHT`), so `uscensus.geo.apply_crosswalk` moves counts and their
 margins of error with them.  The part of a source geography outside
