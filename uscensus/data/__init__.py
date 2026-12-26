@@ -43,6 +43,7 @@ from uscensus.data.inflation import (
 from uscensus.data.moe import (
     coefficient_of_variation,
     confidence_interval,
+    difference_p_value,
     difference_z_score,
     moe_percent_change,
     moe_product,
@@ -81,6 +82,7 @@ __all__ = [
     'aget_cpi',
     'coefficient_of_variation',
     'confidence_interval',
+    'difference_p_value',
     'difference_z_score',
     'filter_datasets',
     'get_cpi',

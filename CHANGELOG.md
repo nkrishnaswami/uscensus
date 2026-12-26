@@ -6,6 +6,18 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 [MIGRATING.md](https://github.com/nkrishnaswami/uscensus/blob/main/MIGRATING.md), which describes the changes by task.
 
+## [Unreleased]
+
+### Added
+- `difference_p_value`: the two-sided p-value of the difference between
+  two ACS estimates.
+- `significant_difference(..., method=...)` corrects for multiple
+  comparisons: `'holm'`, `'bonferroni'` or `'fdr_bh'`
+  (Benjamini-Hochberg), applied across the comparisons in the arrays or
+  Series given.  The results match statsmodels' `multipletests`, which
+  is not a dependency; pass `difference_p_value`'s p-values to it for
+  other corrections.
+
 ## [1.1.0.post1] - 2026-12-26
 
 A post-release: only the documentation changed, not the code.
