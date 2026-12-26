@@ -40,6 +40,9 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
   (handbook chapter 8, formula 1).
 
 ### Changed
+- TIGERweb queries of more than one page request the rest up to four
+  pages at a time (`MAX_CONCURRENT_PAGES`), after the first and a count:
+  Texas's block ZCTAs take about 60 seconds instead of 130.
 - `harmonize` combines its steps into one crosswalk before applying it.
   Counts are unchanged; a geography that one step splits and another
   puts back together now keeps its other columns, and its whole margin

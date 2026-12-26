@@ -40,10 +40,12 @@ column names (e.g. STATEFP rather than STATE).
 
 Geometry is returned in WGS 84 longitude/latitude (EPSG:4326).
 """
+import asyncio
 import json
 import logging
 import re
 from collections.abc import Generator, Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
@@ -64,6 +66,11 @@ TIGERWEB_URL = 'https://tigerweb.geo.census.gov/arcgis/rest/services'
 DEFAULT_PAGE_SIZE = 1000
 # Halve the page size on a failed page down to this.
 MIN_PAGE_SIZE = 10
+# Pages requested at once after the first.  Large queries are slow one
+# page at a time (Texas's full-resolution ZCTAs: about 75 seconds in
+# pages of 100; 23 four at a time), but TIGERweb is a shared service,
+# and eight at a time dropped connections in testing.
+MAX_CONCURRENT_PAGES = 4
 
 RESOLUTIONS = ('500K', '5M', '20M')
 
@@ -108,10 +115,12 @@ class Layer:
 
 # Request/response plumbing.  The functions below are written once, as
 # generators that yield the (url, params) of each request and receive
-# its parsed JSON (None for an empty response); `_run` and `_arun`
-# drive them with a sync or async client.
+# its parsed JSON (None for an empty response), or yield a list of them
+# to send at once (up to `MAX_CONCURRENT_PAGES` at a time) and receive
+# a list; `_run` and `_arun` drive them with a sync or async client.
 
-_Requests = Generator[tuple[str, dict[str, Any]], Any, Any]
+_Request = tuple[str, dict[str, Any]]
+_Requests = Generator[_Request | list[_Request], Any, Any]
 
 
 def _parse(resp: httpx.Response) -> Any:
@@ -132,21 +141,39 @@ def _parse(resp: httpx.Response) -> Any:
 
 
 def _run(requests: _Requests, client: httpx.Client) -> Any:
+    def get(request: _Request) -> Any:
+        url, params = request
+        return _parse(fetch(client, url, params=params))
+
     try:
-        url, params = next(requests)
+        request = next(requests)
         while True:
-            url, params = requests.send(
-                _parse(fetch(client, url, params=params)))
+            if isinstance(request, list):
+                # httpx clients and the cache are thread-safe.
+                with ThreadPoolExecutor(MAX_CONCURRENT_PAGES) as pool:
+                    request = requests.send(list(pool.map(get, request)))
+            else:
+                request = requests.send(get(request))
     except StopIteration as stop:
         return stop.value
 
 
 async def _arun(requests: _Requests, client: httpx.AsyncClient) -> Any:
+    limit = asyncio.Semaphore(MAX_CONCURRENT_PAGES)
+
+    async def get(request: _Request) -> Any:
+        url, params = request
+        async with limit:
+            return _parse(await afetch(client, url, params=params))
+
     try:
-        url, params = next(requests)
+        request = next(requests)
         while True:
-            url, params = requests.send(
-                _parse(await afetch(client, url, params=params)))
+            if isinstance(request, list):
+                request = requests.send(
+                    list(await asyncio.gather(*map(get, request))))
+            else:
+                request = requests.send(await get(request))
     except StopIteration as stop:
         return stop.value
 
@@ -408,29 +435,75 @@ def _query_features(layer: Layer, *, where: str | None, state: str | None,
     }
     if simplify:
         params['maxAllowableOffset'] = str(float(simplify))
+    url = f'{layer.url}/query'
+    # The first page alone: most queries need no more.
+    features, size, more = yield from _pages(layer, url, params, 0, size,
+                                             size)
+    if more:
+        counted = yield url, {**params, 'returnCountOnly': 'true',
+                              'f': 'json'}
+        count = counted.get('count') if counted else None
+        if count is None:
+            rest, _, _ = yield from _pages(layer, url, params, len(features),
+                                           size, None)
+            features.extend(rest)
+        else:
+            offsets = range(len(features), count, size)
+            docs = yield [(url, _page(params, offset, size))
+                          for offset in offsets]
+            for offset, doc in zip(offsets, docs, strict=True):
+                if doc is None:
+                    # Too large for the server: this page in smaller ones.
+                    rest, _, _ = yield from _pages(
+                        layer, url, params, offset, _smaller(layer, size),
+                        size)
+                    features.extend(rest)
+                else:
+                    features.extend(doc.get('features', []))
+    out = layer_fields if fields == ('*',) or '*' in fields else list(fields)
+    return _to_geodataframe(features, out)
+
+
+def _page(params: dict[str, Any], offset: int, size: int) -> dict[str, Any]:
+    return {**params, 'resultOffset': str(offset),
+            'resultRecordCount': str(size)}
+
+
+def _smaller(layer: Layer, size: int) -> int:
+    """The page size to retry with after an empty response."""
+    if size <= MIN_PAGE_SIZE:
+        raise TigerWebError(
+            f'TIGERweb returned no data for {layer.name}, even '
+            f'{size} features at a time; try simplify')
+    size = max(size // 2, MIN_PAGE_SIZE)
+    _logger.info('Empty TIGERweb response; retrying %d features at a time',
+                 size)
+    return size
+
+
+def _pages(layer: Layer, url: str, params: dict[str, Any], offset: int,
+           size: int, limit: int | None
+           ) -> Generator[_Request, Any,
+                          tuple[list[dict[str, Any]], int, bool]]:
+    """Features from `offset` one page after another, up to `limit` of
+    them (or all), shrinking the page on empty responses.  Returns them,
+    the page size reached, and whether the server has more.
+    """
     features: list[dict[str, Any]] = []
     while True:
-        page = {**params, 'resultOffset': str(len(features)),
-                'resultRecordCount': str(size)}
-        doc = yield f'{layer.url}/query', page
+        want = size if limit is None else min(size, limit - len(features))
+        doc = yield url, _page(params, offset + len(features), want)
         if doc is None:
             # The response was too large for the server; retry smaller.
-            if size <= MIN_PAGE_SIZE:
-                raise TigerWebError(
-                    f'TIGERweb returned no data for {layer.name}, even '
-                    f'{size} features at a time; try simplify')
-            size = max(size // 2, MIN_PAGE_SIZE)
-            _logger.info('Empty TIGERweb response; retrying %d features '
-                         'at a time', size)
+            size = _smaller(layer, size)
             continue
         batch = doc.get('features', [])
         features.extend(batch)
-        more = (doc.get('exceededTransferLimit')
-                or doc.get('properties', {}).get('exceededTransferLimit'))
-        if not more or not batch:
-            break
-    out = layer_fields if fields == ('*',) or '*' in fields else list(fields)
-    return _to_geodataframe(features, out)
+        more = bool(doc.get('exceededTransferLimit')
+                    or doc.get('properties', {}).get('exceededTransferLimit'))
+        if not more or not batch or (limit is not None
+                                     and len(features) >= limit):
+            return features, size, more and bool(batch)
 
 
 def _layer_or_name(layer: Layer | str) -> Layer | None:

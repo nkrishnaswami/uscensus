@@ -38,13 +38,17 @@ def _tract(i):
 
 class FakeTigerWeb:
     """Serves the directory, services, layers and a paged tracts query.
-    Pages over `fail_above` features get an empty response, as large
-    responses do from the real server.
+    Pages over `fail_above` features, or at the (offset, size) pairs in
+    `fail_at`, get an empty response, as large responses do from the
+    real server.  Without `counts`, count requests get no count.
     """
 
-    def __init__(self, n_tracts=25, fail_above=None):
+    def __init__(self, n_tracts=25, fail_above=None, fail_at=(),
+                 counts=True):
         self.tracts = [_tract(i) for i in range(n_tracts)]
         self.fail_above = fail_above
+        self.fail_at = set(fail_at)
+        self.counts = counts
         self.queries = []
         self.urls = []
 
@@ -87,20 +91,15 @@ class FakeTigerWeb:
         if 'BAD' in params['where']:
             return {'error': {'code': 400, 'message': 'Invalid query',
                               'details': ['bad where']}}
+        if params.get('returnCountOnly') == 'true':
+            return ({'count': len(self.matches(params))} if self.counts
+                    else {})
         size = int(params['resultRecordCount'])
-        if self.fail_above and size > self.fail_above:
-            return None
-        matches = self.tracts
-        where = params['where']
-        if "STATE='36'" in where:
-            matches = [t for t in matches if t['properties']['STATE'] == '36']
-        if "COUNTY='061'" in where:
-            matches = [t for t in matches if t['properties']['COUNTY'] == '061']
-        if 'geometry' in params:
-            x = float(params['geometry'].split(',')[0])
-            matches = [t for t in matches
-                       if t['properties']['OBJECTID'] == int(x)]
         start = int(params['resultOffset'])
+        if (self.fail_above and size > self.fail_above
+                or (start, size) in self.fail_at):
+            return None
+        matches = self.matches(params)
         page = matches[start:start + size]
         fields = params['outFields'].split(',')
         features = [{**t, 'properties': {k: v for k, v in t['properties'].items()
@@ -112,6 +111,19 @@ class FakeTigerWeb:
         if start + size < len(matches):
             doc['properties'] = {'exceededTransferLimit': True}
         return doc
+
+    def matches(self, params):
+        matches = self.tracts
+        where = params['where']
+        if "STATE='36'" in where:
+            matches = [t for t in matches if t['properties']['STATE'] == '36']
+        if "COUNTY='061'" in where:
+            matches = [t for t in matches if t['properties']['COUNTY'] == '061']
+        if 'geometry' in params:
+            x = float(params['geometry'].split(',')[0])
+            matches = [t for t in matches
+                       if t['properties']['OBJECTID'] == int(x)]
+        return matches
 
     def __call__(self, request):
         self.urls.append(request.url)
@@ -229,15 +241,55 @@ def test_find_generalized_layer(client):
         find_layer(client, 'Counties', 2019, generalized=True)
 
 
+def _pages(server):
+    return [q for q in server.queries if 'returnCountOnly' not in q]
+
+
 def test_query_features_pages(client, server):
     gdf = query_features(client, TRACTS, page_size=10)
     assert len(gdf) == 25
     assert gdf.crs == 'EPSG:4326'
     assert gdf.GEOID.is_unique
     assert list(gdf.columns)[-1] == 'geometry'
-    assert [q['resultOffset'] for q in server.queries] == ['0', '10', '20']
+    # The first page, then a count, then the rest at once (in any order).
+    offsets = [q.get('resultOffset', 'count') for q in server.queries]
+    assert offsets[:2] == ['0', 'count']
+    assert sorted(offsets[2:]) == ['10', '20']
     assert all(q['orderByFields'] == 'OBJECTID' and q['outSR'] == '4326'
-               and q['f'] == 'geojson' for q in server.queries)
+               and q['f'] == 'geojson' for q in _pages(server))
+
+
+def test_concurrent_pages_keep_their_order(client, server):
+    server.tracts = [_tract(i) for i in range(95)]
+    gdf = query_features(client, TRACTS, page_size=10)
+    assert gdf['GEOID'].tolist() == [t['properties']['GEOID']
+                                     for t in server.tracts]
+
+
+def test_one_page_needs_no_count(client, server):
+    assert len(query_features(client, TRACTS, page_size=30)) == 25
+    assert len(server.queries) == 1
+
+
+def test_pages_without_a_count(client, server):
+    server.counts = False
+    gdf = query_features(client, TRACTS, page_size=10)
+    assert len(gdf) == 25
+    assert [q['resultOffset'] for q in _pages(server)] == ['0', '10', '20']
+
+
+def test_concurrent_page_retried_smaller(client, server):
+    # The first page is fine, but the page at offset 20 is too large.
+    server.tracts = [_tract(i) for i in range(45)]
+    server.fail_at = {(20, 20)}
+    gdf = query_features(client, TRACTS, page_size=20)
+    assert gdf['GEOID'].tolist() == [t['properties']['GEOID']
+                                     for t in server.tracts]
+    pages = [(q['resultOffset'], q['resultRecordCount'])
+             for q in _pages(server)]
+    assert pages[0] == ('0', '20')
+    assert sorted(pages[1:3]) == [('20', '20'), ('40', '20')]
+    assert pages[3:] == [('20', '10'), ('30', '10')]
 
 
 def test_query_features_by_name(client):
