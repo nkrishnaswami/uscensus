@@ -71,7 +71,7 @@ uv build
 **Geography (`uscensus/geo/`):**
 - **`tigerweb.py`:** calls the TIGERweb ArcGIS REST services directly, with no arcgis dependency.
   - Request logic is written as generators that yield `(url, params)` and receive the parsed response. `_run` drives them with a sync client and `_arun` with an async client, so the logic exists once.
-  - It handles paging (`resultOffset`/`exceededTransferLimit`), shrinking the page on empty or oversized responses, and ArcGIS errors returned with status 200 (`TigerWebError`).
+  - It handles paging (`resultOffset`/`exceededTransferLimit`): the first page alone, then, if there are more, a count (`returnCountOnly`) and the rest as one list of requests, which `_run` sends from a thread pool and `_arun` with `asyncio.gather`, at most `MAX_CONCURRENT_PAGES` (4: TIGERweb is shared, and 8 dropped connections) at a time. It shrinks the page on empty or oversized responses, and ArcGIS errors returned with status 200 (`TigerWebError`).
   - `geoid()` builds GEOIDs from Census Data API geography columns, for joins.
 - **`boundaries.py`:** downloads cartographic boundary files (GENZ geodatabases on www2.census.gov) for states and counties, with state lookup by FIPS, USPS code, name or GNIS ID.
 - **`codes.py`:** county subdivision and place code tables from the 2020 reference files (`codes2020/`, pipe-delimited), and GNIS Federal Codes (USGS staged downloads; national or per-state zips). The Census `*NS` codes are GNIS IDs, so `GNIS_ID` is zero-padded to 8 digits to join on.
