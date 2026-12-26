@@ -23,6 +23,10 @@ class SpecialValue:
     meaning: str
 
 
+# The ACS margin of error of an estimate controlled to an independent
+# population or housing estimate, which may be treated as zero.
+CONTROLLED_MOE = -555555555
+
 # https://www.census.gov/data/developers/data-sets/acs-1year/notes-on-acs-estimate-and-annotation-values.html
 ACS_SPECIAL_VALUES = (
     SpecialValue(-666666666, '-',
@@ -43,7 +47,7 @@ ACS_SPECIAL_VALUES = (
                  'The margin of error could not be computed because the '
                  'median falls in the lowest or highest interval of an '
                  'open-ended distribution.'),
-    SpecialValue(-555555555, '*****',
+    SpecialValue(CONTROLLED_MOE, '*****',
                  'A margin of error is not appropriate because the estimate '
                  'is controlled to an independent population or housing '
                  'estimate; the margin of error may be treated as zero.'),
