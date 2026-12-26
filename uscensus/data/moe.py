@@ -52,6 +52,7 @@ Example:
                              moe=('B01003_001M', moe_sum))
     ```
 """
+import math
 from collections.abc import Iterable
 from typing import Any, Literal
 
@@ -465,6 +466,101 @@ def difference_z_score(
     return (estimate1 - estimate2) / ((1 - overlap) * variance) ** 0.5
 
 
+# The corrections for multiple comparisons `significant_difference`
+# accepts: Bonferroni and Holm control the chance of any false positive
+# among the comparisons; Benjamini-Hochberg ('fdr_bh', statsmodels'
+# name) controls the expected share of false positives among those
+# found, which suits many comparisons (e.g. every tract in a county).
+CORRECTIONS = ('bonferroni', 'holm', 'fdr_bh')
+
+# erfc for arrays: NumPy has none, and SciPy is not a dependency.
+_erfc = np.vectorize(math.erfc, otypes=[float])
+
+
+def _like(values: np.ndarray, template: Any) -> Any:
+    """`values` shaped like `template`: a Series with its index, an
+    array, or a scalar.
+    """
+    if isinstance(template, pd.Series):
+        return pd.Series(values, index=template.index, name=template.name)
+    if np.ndim(template) == 0:
+        return values.item()
+    return values
+
+
+def difference_p_value(
+        estimate1: Any,
+        estimate2: Any,
+        moe1: Any,
+        moe2: Any,
+        *,
+        overlap: float = 0.0,
+        moe_confidence: int = ACS_CONFIDENCE,
+) -> Any:
+    """The two-sided p-value of the difference between two estimates:
+    the probability of a difference at least this large if the
+    estimates' true values were equal (handbook chapter 7, formulas 3
+    and 4).
+
+    Use it with a correction for multiple comparisons other than those
+    `significant_difference` offers, e.g. with statsmodels'
+    `multipletests`.
+
+    Args:
+        estimate1: The first estimates: a number, NumPy array or pandas
+            Series.
+        estimate2: The estimates to compare them with.
+        moe1: The margins of error of `estimate1`.
+        moe2: The margins of error of `estimate2`.
+        overlap: For estimates of overlapping multiyear periods, the
+            fraction of years they share (see `period_overlap`).
+        moe_confidence: The margins' confidence level: 90, 95 or 99.
+
+    Returns:
+        The p-values, NaN where an estimate or margin is missing.
+
+    Raises:
+        ValueError: `overlap` is not at least 0 and less than 1, or
+            `moe_confidence` is not 90, 95 or 99.
+
+    Example:
+        ```python
+        difference_p_value(10.8, 10.5, 0.2, 0.3)  # 0.171
+        ```
+    """
+    z = difference_z_score(estimate1, estimate2, moe1, moe2,
+                           overlap=overlap, moe_confidence=moe_confidence)
+    return _like(_erfc(np.abs(np.asarray(z, dtype=float)) / math.sqrt(2)), z)
+
+
+def _reject(p_values: np.ndarray, alpha: float, method: str) -> np.ndarray:
+    """Which of `p_values` are significant at `alpha` after `method`'s
+    correction for the number of comparisons, the p-values that are not
+    NaN.  Missing p-values are never significant.
+    """
+    found = ~np.isnan(p_values)
+    count = int(found.sum())
+    reject = np.zeros(p_values.shape, dtype=bool)
+    if not count:
+        return reject
+    order = np.argsort(np.where(found, p_values, np.inf))[:count]
+    ranked = p_values[order]
+    rank = np.arange(1, count + 1)
+    if method == 'bonferroni':
+        passed = ranked <= alpha / count
+    elif method == 'holm':
+        # Step down from the smallest p-value; stop at the first that
+        # fails its threshold.
+        passed = np.logical_and.accumulate(ranked <= alpha / (count - rank + 1))
+    else:
+        # Step up: everything up to the largest p-value under its
+        # threshold.
+        under = np.nonzero(ranked <= alpha * rank / count)[0]
+        passed = rank <= (under[-1] + 1 if under.size else 0)
+    reject[order] = passed
+    return reject
+
+
 def significant_difference(
         estimate1: Any,
         estimate2: Any,
@@ -474,6 +570,7 @@ def significant_difference(
         confidence: int = ACS_CONFIDENCE,
         overlap: float = 0.0,
         moe_confidence: int = ACS_CONFIDENCE,
+        method: str | None = None,
 ) -> Any:
     """Whether two estimates differ significantly (handbook chapter 7,
     formulas 3 and 4).
@@ -481,6 +578,16 @@ def significant_difference(
     The estimates must not overlap: two different counties or age
     groups, not a state and a county in it.  A missing estimate or
     margin gives False; `difference_z_score` gives NaN for it.
+
+    Each test at 90 percent confidence has a 10 percent chance of a
+    false positive, so among several comparisons the chance of at least
+    one grows (to 1 - 0.9**k for k comparisons).  When the conclusion
+    rests on the comparisons together (e.g. "Arlington differs from
+    each of its neighbors"), pass a `method` to correct for their
+    number: the comparisons are then the elements of the arrays or
+    Series given, other than those with a missing value.  The handbook
+    applies no correction, nor does the Census Bureau's Statistical
+    Testing Tool.
 
     Args:
         estimate1: The first estimates: a number, NumPy array or pandas
@@ -492,20 +599,53 @@ def significant_difference(
         overlap: For estimates of overlapping multiyear periods, the
             fraction of years they share (see `period_overlap`).
         moe_confidence: The margins' confidence level: 90, 95 or 99.
+        method: A correction for multiple comparisons: `'holm'`
+            (Holm's step-down procedure, which finds at least as many
+            differences as Bonferroni with the same guarantee),
+            `'bonferroni'`, or `'fdr_bh'` (Benjamini-Hochberg, for many
+            comparisons).  None, the default, tests each comparison on
+            its own.  For other corrections, pass the p-values from
+            `difference_p_value` to statsmodels' `multipletests`; for
+            comparisons with one reference, Dunnett's procedure is
+            slightly more powerful than Holm's.
 
     Returns:
         True where the difference is significant at `confidence`.
 
     Raises:
-        ValueError: `overlap` is not at least 0 and less than 1, or a
-            confidence level is not 90, 95 or 99.
+        ValueError: `overlap` is not at least 0 and less than 1, a
+            confidence level is not 90, 95 or 99, or `method` is not
+            one of `CORRECTIONS`.
 
     Example:
         ```python
         significant_difference(12.6, 10.5, 0.2, 0.3)  # True
         significant_difference(10.8, 10.5, 0.2, 0.3)  # False
         ```
+
+        Other counties' median household income against one county's,
+        corrected for the number of comparisons:
+
+        ```python
+        others = df[df.county != '013']
+        reference = df[df.county == '013'].iloc[0]
+        significant_difference(others.B19013_001E, reference.B19013_001E,
+                               others.B19013_001M, reference.B19013_001M,
+                               method='holm')
+        ```
     """
-    z = difference_z_score(estimate1, estimate2, moe1, moe2,
-                           overlap=overlap, moe_confidence=moe_confidence)
-    return abs(z) > _z_score(confidence)
+    critical = _z_score(confidence)
+    if method is None:
+        z = difference_z_score(estimate1, estimate2, moe1, moe2,
+                               overlap=overlap, moe_confidence=moe_confidence)
+        return abs(z) > critical
+    if method not in CORRECTIONS:
+        raise ValueError(f'Unknown correction {method!r}: use one of '
+                         f'{CORRECTIONS}')
+    p_values = difference_p_value(estimate1, estimate2, moe1, moe2,
+                                  overlap=overlap,
+                                  moe_confidence=moe_confidence)
+    alpha = 1 - confidence / 100
+    flat = np.atleast_1d(np.asarray(p_values, dtype=float))
+    return _like(_reject(flat, alpha, method).reshape(np.shape(p_values)),
+                 p_values)

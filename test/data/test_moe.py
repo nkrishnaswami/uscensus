@@ -9,6 +9,7 @@ import pytest
 from uscensus.data import (
     coefficient_of_variation,
     confidence_interval,
+    difference_p_value,
     difference_z_score,
     moe_percent_change,
     moe_product,
@@ -20,6 +21,7 @@ from uscensus.data import (
     significant_difference,
     standard_error,
 )
+from uscensus.data.moe import _reject
 
 # Table 8.1: never-married women in Fairfax County, Arlington County and
 # Alexandria City, Virginia (2015 ACS 1-year, B12001).
@@ -245,3 +247,101 @@ def test_period_overlap() -> None:
     assert period_overlap(2020, 2021, 1) == 0
     with pytest.raises(ValueError, match='at least 1 year'):
         period_overlap(2020, 2021, 0)
+
+
+# ----------------------------------------------------------------------
+# p-values and multiple comparisons
+
+
+def test_difference_p_value() -> None:
+    # Indiana and Arizona: z = 1.369.
+    assert round(difference_p_value(10.8, 10.5, 0.2, 0.3), 3) == 0.171
+    # The critical value at 90 percent gives p = 0.10.
+    moe = 1.645 / 2 ** 0.5
+    assert difference_p_value(1.645, 0, moe, moe) == pytest.approx(0.1, abs=1e-4)
+    assert difference_p_value(1, 1, 1, 1) == 1
+
+
+def test_difference_p_value_shapes() -> None:
+    series = difference_p_value(pd.Series([1.0, np.nan], index=['a', 'b']),
+                                0, 1, 1)
+    assert list(series.index) == ['a', 'b']
+    assert math.isnan(series['b'])
+    array = difference_p_value(np.array([0.0, 2.0]), 0, 1, 1)
+    assert isinstance(array, np.ndarray)
+    assert array[0] == 1
+
+
+# The notebook's comparisons with Arlington of the share of women who
+# have never married (2017-2021): Fairfax (z = -20.98) and Alexandria
+# (z = -1.68, p = 0.093).
+SHARES = pd.Series([0.289571, 0.402068], index=['Fairfax', 'Alexandria'])
+SHARE_MOES = pd.Series([0.003832, 0.014862], index=SHARES.index)
+ARLINGTON, ARLINGTON_MOE = 0.420067, 0.009486
+
+
+@pytest.mark.parametrize(('method', 'expected'), [
+    (None, [True, True]),
+    ('bonferroni', [True, False]),
+    ('holm', [True, True]),
+    ('fdr_bh', [True, True]),
+])
+def test_significant_difference_corrections(method, expected) -> None:
+    result = significant_difference(SHARES, ARLINGTON, SHARE_MOES,
+                                    ARLINGTON_MOE, method=method)
+    assert list(result.index) == list(SHARES.index)
+    assert result.tolist() == expected
+
+
+def test_significant_difference_correction_scalar() -> None:
+    # One comparison: every correction is the test itself.
+    for method in ('bonferroni', 'holm', 'fdr_bh'):
+        assert significant_difference(12.6, 10.5, 0.2, 0.3, method=method) is True
+        assert significant_difference(10.8, 10.5, 0.2, 0.3, method=method) is False
+
+
+def test_significant_difference_correction_missing() -> None:
+    # A missing comparison is not significant and does not count.
+    shares = pd.Series([0.289571, np.nan, 0.402068])
+    moes = pd.Series([0.003832, 0.01, 0.014862])
+    result = significant_difference(shares, ARLINGTON, moes, ARLINGTON_MOE,
+                                    method='bonferroni')
+    assert result.tolist() == [True, False, False]
+    nothing = significant_difference(pd.Series([np.nan]), 0, 1, 1,
+                                     method='holm')
+    assert nothing.tolist() == [False]
+
+
+def test_significant_difference_correction_array() -> None:
+    result = significant_difference(np.array([0.289571, 0.402068]), ARLINGTON,
+                                    np.array([0.003832, 0.014862]),
+                                    ARLINGTON_MOE, method='bonferroni')
+    assert isinstance(result, np.ndarray)
+    assert result.tolist() == [True, False]
+
+
+@pytest.mark.parametrize(('method', 'expected'), [
+    # p-values 0.005, 0.01, 0.03, 0.04 at alpha 0.05, as statsmodels'
+    # multipletests decides them.
+    ('bonferroni', [True, False, False, True]),
+    ('holm', [True, False, False, True]),
+    ('fdr_bh', [True, True, True, True]),
+])
+def test_corrections_match_statsmodels(method, expected) -> None:
+    p_values = np.array([0.01, 0.04, 0.03, 0.005])
+    assert _reject(p_values, 0.05, method).tolist() == expected
+
+
+def test_holm_stops_at_first_failure() -> None:
+    # 0.04 fails 0.05/2, so 0.045 is not tested against 0.05.
+    assert _reject(np.array([0.04, 0.045]), 0.05, 'holm').tolist() == [False, False]
+    # Benjamini-Hochberg accepts both: 0.045 <= 0.05.
+    assert _reject(np.array([0.04, 0.045]), 0.05, 'fdr_bh').tolist() == [True, True]
+    assert _reject(np.array([0.5, 0.6]), 0.05, 'fdr_bh').tolist() == [False, False]
+
+
+def test_unknown_correction() -> None:
+    with pytest.raises(ValueError, match="Unknown correction 'sidak'"):
+        significant_difference(1, 2, 1, 1, method='sidak')
+    with pytest.raises(ValueError, match='Unsupported confidence level'):
+        significant_difference(1, 2, 1, 1, confidence=80, method='holm')
