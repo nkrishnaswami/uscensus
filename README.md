@@ -8,8 +8,9 @@ This package fetches metadata for the Census Data API to make it easier to find 
 The example notebooks show every part of the package:
 
 * [Data API example.ipynb](https://github.com/nkrishnaswami/uscensus/blob/main/Data%20API%20example.ipynb): finding, exploring and querying
-  datasets with `uscensus.data`, margins of error, significance tests and
-  inflation adjustment, mapping the results, and tabulating microdata.
+  datasets with `uscensus.data`, margins of error, significance tests,
+  inflation adjustment, variables across vintages, mapping the results,
+  and tabulating microdata.
 * [Geography example.ipynb](https://github.com/nkrishnaswami/uscensus/blob/main/Geography%20example.ipynb): boundaries from TIGERweb and the
   cartographic boundary files, code lists, GNIS, and matching names to codes with
   `uscensus.geo`.
@@ -85,6 +86,12 @@ to the same year's dollars, by chapter 10
 with price indexes from the Bureau of Labor Statistics. Its R-CPI-U-RS
 spreadsheet needs the `inflation` extra (see Installation).
 
+Variable IDs change between vintages: the Census Bureau renumbers a
+table's variables when it adds or removes lines, and reuses the old IDs
+for other lines. `variable_history` follows a table's variables across
+vintages by their labels, and flags the vintages where the same ID
+would return other data.
+
 For detailed documentation, see the [Census Data API User Guide (PDF)](https://www.census.gov/content/dam/Census/data/developers/api-user-guide/api-guide.pdf).
 
 ## Geocoder REST services
@@ -123,7 +130,9 @@ client = make_client(cache='census-cache.db', key=api_key)
 
 # Median gross rent for each tract in Manhattan (New York County)
 catalog = Catalog.get_catalog(client, catalog_subpath='2023/acs/acs5')
-data = (QueryBuilder(catalog.dataset[0])
+# The path also lists the profiles, subject tables and microdata.
+acs = next(d for d in catalog.dataset if d.c_dataset == ['acs', 'acs5'])
+data = (QueryBuilder(acs)
         .set_fields('NAME', 'B25064_001E')
         .set_geo_for('tract', '*')
         .add_geo_in('state', '36')
