@@ -1,5 +1,7 @@
 """Tests for uscensus.geo.interpolation, with a fake TIGERweb for blocks."""
+import io
 import re
+import zipfile
 from urllib.parse import parse_qs
 
 import geopandas as gpd
@@ -133,6 +135,22 @@ BLOCKS = [
     _block('440010004001000', 99, 9, 5.8, 3.5),
 ]
 
+def _assignment_zip():
+    """A block assignment file: source A's two blocks in different
+    county subdivisions.
+    """
+    rows = ['BLOCKID|COUNTYFP|COUSUBFP'] + [
+        f"{f['properties']['GEOID']}|{f['properties']['GEOID'][2:5]}|"
+        f"{'00002' if f['properties']['GEOID'].endswith('1001') else '00001'}"
+        for f in BLOCKS]
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w') as zf:
+        zf.writestr('BlockAssign_ST44_RI_MCD.txt', '\n'.join(rows))
+    return buffer.getvalue()
+
+
+BAF_PATH = '/geo/docs/maps-data/data/baf2020/BlockAssign_ST44_RI.zip'
+
 LAYERS = {82: ('Counties', ['GEOID']),
           10: ('Census Blocks', ['GEOID', 'STATE', 'COUNTY', 'POP100',
                                  'HU100', 'INTPTLAT', 'INTPTLON'])}
@@ -164,6 +182,8 @@ class FakeTigerWeb:
         path = request.url.path
         params = {k: v[0]
                   for k, v in parse_qs(request.url.query.decode()).items()}
+        if path == BAF_PATH:
+            return httpx.Response(200, content=_assignment_zip())
         if path == f'{ROOT}/TIGERweb':
             doc = {'services': [{'name': 'TIGERweb/tigerWMS_Census2020',
                                  'type': 'MapServer'}]}
@@ -267,9 +287,29 @@ def test_county_controls(client, caplog):
     assert _weights(weights) == {
         ('A', 'X'): 0.75, ('A', 'Y'): 0.25, ('B', 'Y'): round(5 / 35, 9),
         ('B', None): round(30 / 35, 9), ('C', None): 1.0}
-    assert "No control totals for counties ['44007']" in caplog.text
+    assert "No control totals for ['44007']" in caplog.text
     by_pair = weights.set_index(['FROM_GEOID', 'TO_GEOID'])['POPULATION']
     assert by_pair[('A', 'X')] == 30
+
+
+def test_county_subdivision_controls(client, server):
+    # Source A's second block (10 people, in Y) is alone in a subdivision
+    # that grew to 30; the other subdivision (35 people) is unchanged, so
+    # A splits evenly between X and Y.
+    controls = pd.Series({'4400700001': 35, '4400700002': 30})
+    weights = population_weights(client, SOURCE, TARGET, controls=controls)
+    assert _weights(weights)[('A', 'X')] == 0.5
+
+
+@pytest.mark.asyncio
+async def test_async_county_subdivision_controls(client, server):
+    controls = pd.Series({'4400700001': 35, '4400700002': 30})
+    expected = population_weights(client, SOURCE, TARGET, controls=controls)
+    async with make_client(cache=':memory:', sync=False,
+                           transport=AsyncTransport(server)) as aclient:
+        result = await apopulation_weights(aclient, SOURCE, TARGET,
+                                           controls=controls)
+    pd.testing.assert_frame_equal(result, expected)
 
 
 def test_controls_for_counties_without_people(client):
@@ -286,7 +326,7 @@ def test_controls_for_counties_without_people(client):
     ({'measure': 'jobs'}, ValueError, "Unknown measure 'jobs'"),
     ({'controls': {'44007': 1}}, TypeError, 'controls must be a Series'),
     ({'controls': pd.Series({'44': 1})}, ValueError,
-     r"5-digit county GEOIDs, not \['44'\]"),
+     r"10-digit county subdivision GEOIDs, not \['44'\]"),
 ])
 def test_invalid_arguments(client, kwargs, error, match):
     with pytest.raises(error, match=match):
