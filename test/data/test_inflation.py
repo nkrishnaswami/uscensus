@@ -1,10 +1,12 @@
 """Inflation adjustment, checked against the worked examples in chapter
 10 of the ACS handbook (2020), and getting price indexes from fake BLS
 servers."""
+import configparser
 import datetime
 import io
 import json
 from collections.abc import Iterator
+from pathlib import Path
 
 import httpx
 import openpyxl
@@ -107,22 +109,25 @@ def _spreadsheet(rows: list[list]) -> bytes:
     return buffer.getvalue()
 
 
-MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
-          'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']
+MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUNE',
+          'JULY', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']
 
-# A spreadsheet laid out like the BLS's: titles, a header row, a row per
-# year (the latest without an average yet), and a footnote.
+# A spreadsheet laid out like the BLS's (checked against the December
+# 2026 file): titles, a header row, a first year with no average, a
+# row per year (one with a month unavailable), and a note.
 SPREADSHEET = _spreadsheet([
-    ['R-CPI-U-RS All items'],
-    ['(December 1977 = 100)'],
-    [],
+    ['Consumer Price Index Retroactive Series (R-CPI-U-RS)'],
+    ['U.S. city average'],
+    ['All items'],
+    ['Not Seasonally Adjusted'],
+    ['December 1977=100'],
     ['YEAR', *MONTHS, 'AVG'],
+    [2013, *([None] * 11), 340.0, None],
     [2014, *([348.0] * 12), 348.3],
     [2015, *([349.0] * 12), 348.9],
-    [2016, *([353.0] * 12), 353.4],
-    [2017, 360.0, 361.0, *([None] * 10), None],
+    [2016, *([353.0] * 9), '-', 353.0, 353.0, 353.4],
     [],
-    ['Source: Bureau of Labor Statistics'],
+    ['Note: The Oct 2016 data values are not available.'],
 ])
 
 
@@ -353,6 +358,24 @@ async def test_aget_cpi_spreadsheet_refused() -> None:
 
 # ----------------------------------------------------------------------
 # Live tests
+
+
+def _bls_email() -> str | None:
+    config = configparser.ConfigParser()
+    config.read(Path('~/.census').expanduser())
+    return config.get('bls', 'email', fallback=None)
+
+
+@pytest.mark.network
+def test_live_r_cpi_u_rs() -> None:
+    """Needs a contact email in ~/.census ([bls] email = ...)."""
+    email = _bls_email()
+    if not email:
+        pytest.skip('No [bls] email in ~/.census')
+    cpi = get_cpi(make_client(sync=True), email=email)
+    assert cpi.index[0] == 1978
+    assert cpi[1978] == 104.4
+    assert cpi.index[-1] >= 2025
 
 
 @pytest.mark.network

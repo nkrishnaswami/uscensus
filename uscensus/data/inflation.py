@@ -16,8 +16,11 @@ the Bureau of Labor Statistics' consumer price index for urban
 consumers recomputed with current methods for every year since 1978.
 `get_cpi` gets it, or any series from the BLS API, as annual averages
 by year; `adjust_for_inflation` also takes any other index, as a
-mapping from years to annual averages.  Use the same index for both
-years.
+mapping from years to annual averages.  Use the same index, from the
+same release, for both years: the R-CPI-U-RS applies current methods
+to every past year, so the BLS revises its past values when methods
+change, and adjustments made with an earlier release (such as the
+handbook's examples) can differ slightly.
 
 The adjustment uses a national index, so it does not reflect
 differences in inflation between areas, nor between kinds of spending
@@ -269,7 +272,8 @@ def get_cpi(
         series: `R_CPI_U_RS` or a BLS API series ID.
         start_year: The first year to return.  From the BLS API, it
             defaults to 2005, the first year of ACS estimates; from the
-            spreadsheet, to its first year (1977).
+            spreadsheet, to its first year with an annual average
+            (1978).
         end_year: The last year to return; by default the latest one
             with an annual average.
         email: A contact email address, which the `R_CPI_U_RS`
@@ -278,7 +282,10 @@ def get_cpi(
             (https://data.bls.gov/registrationEngine/).
 
     Returns:
-        The annual averages, indexed by year and named after `series`.
+        The annual averages as published, indexed by year and named
+        after `series`.  A year with a month missing (e.g. October
+        2025, during the 2025 lapse in appropriations) may still have
+        one.
 
     Raises:
         ValueError: `R_CPI_U_RS` without an email address, or
