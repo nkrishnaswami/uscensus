@@ -13,11 +13,15 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
   `uscensus.geo.assignments`): each 2020 census block's place, county
   subdivision, voting district, school districts, and districts in
   every congressional plan (116th through 120th Congress) and state
-  legislative plan (2020 through 2026), from the 2020 block assignment
+  legislative plan (2018 through 2026), from the 2020 block assignment
   files and the Redistricting Data Office's block equivalency files; and
   exact crosswalks by block population between any two of those levels,
   counties, tracts and block groups.  District levels need an explicit
   plan.
+- `harmonize` moves congressional and state legislative district data
+  between plans (on 2020 blocks: the 116th Congress and the 2018
+  legislatures onward), and `district_plan` says which plan each ACS
+  and census vintage uses, as the Census Data API names its districts.
 - `area_weights` and `population_weights`/`apopulation_weights`
   (`uscensus.geo.interpolation`): crosswalks between geographies that
   no relationship file covers, such as school districts or areas drawn

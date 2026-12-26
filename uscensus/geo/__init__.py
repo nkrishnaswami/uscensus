@@ -65,6 +65,7 @@ from uscensus.geo.crosswalk import (
 from uscensus.geo.harmonization import (
     aharmonize,
     census_geography,
+    district_plan,
     harmonize,
 )
 from uscensus.geo.interpolation import (
@@ -134,6 +135,7 @@ __all__ = [
     'contained_within',
     'county_changes',
     'county_crosswalk',
+    'district_plan',
     'erase_water',
     'find_layer',
     'find_names',

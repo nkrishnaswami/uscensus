@@ -20,14 +20,32 @@ crosswalks (`uscensus.geo.get_crosswalk`).
 Places keep their codes from year to year, so their data passes through
 unchanged, though their boundaries change; so do counties' and county
 subdivisions' boundaries, except where their codes change.
+
+Congressional and state legislative districts are redrawn after each
+census, and some states redraw them between censuses; their numbers do
+not carry over from one plan to another.  `district_plan` says which
+plan a dataset's vintage uses, and data on one plan is moved onto
+another by the 2020 census population of the blocks in each part
+(`uscensus.geo.block_crosswalk`), for the plans on 2020 blocks: the
+116th Congress and the 2018 legislatures onward.
 """
 import asyncio
+import re
 from collections.abc import Sequence
 from typing import Self
 
 import httpx
 import pandas as pd
 
+from uscensus.geo.assignments import (
+    _PLAN_ALIASES,
+    CONGRESSIONAL,
+    LOWER,
+    PLANS,
+    UPPER,
+    ablock_crosswalk,
+    block_crosswalk,
+)
 from uscensus.geo.codes import _aget_table, _get_table
 from uscensus.geo.containment import GEOID_PARTS
 from uscensus.geo.counties import county_changes, county_crosswalk
@@ -60,10 +78,35 @@ CT_TRACT_URL = ('https://www2.census.gov/geo/docs/maps-data/data/rel2022/'
 # The first year of data on Connecticut's planning regions.
 CT_REGIONS_YEAR = 2022
 
+# The district levels, whose data is moved between plans.
+_DISTRICTS = (CONGRESSIONAL, UPPER, LOWER)
+
 # The geographies harmonize handles, with their GEOID's parts.
 _LEVELS = {level: [part for part, _ in GEOID_PARTS[level]]
            for level in ('county', 'tract', 'block group',
-                         'county subdivision', 'place', ZCTA)}
+                         'county subdivision', 'place', ZCTA, *_DISTRICTS)}
+
+# The congressional and state legislative plans of each ACS vintage,
+# as the Census Data API names its districts (e.g. "Congressional
+# District 1 (118th Congress)", "State Senate District 1 (2022)"); the
+# ACS 1-year estimates have no state legislative districts.
+_ACS_PLANS = {
+    2012: (113, 2012), 2013: (113, 2012), 2014: (114, 2014),
+    2015: (114, 2014), 2016: (115, 2016), 2017: (115, 2016),
+    2018: (116, 2018), 2019: (116, 2018), 2020: (116, 2018),
+    2021: (116, 2018), 2022: (118, 2022), 2023: (118, 2022),
+    2024: (119, 2024),
+}
+
+# The plans of the censuses' tables.
+_CENSUS_PLANS = {2010: (111, 2010), 2020: (116, 2018)}
+
+# A district plan in a district's name: the Congress or the year.
+_PLAN_IN_NAME = {
+    CONGRESSIONAL: re.compile(r'\((\d+)(?:st|nd|rd|th) Congress\)'),
+    UPPER: re.compile(r'\((\d{4})\)'),
+    LOWER: re.compile(r'\((\d{4})\)'),
+}
 
 # Above this many states, the national relationship file is fewer
 # downloads than the states' files.
@@ -113,10 +156,59 @@ def census_geography(dataset: str, vintage: int, level: str) -> int | None:
                      f'{dataset!r} {vintage} uses')
 
 
-class _Side:
-    """The level, dataset and vintage of a result."""
+def district_plan(dataset: str, vintage: int, level: str) -> int | None:
+    """Return which district plan a dataset's vintage uses.
 
-    def __init__(self, level: str, dataset: str, vintage: int) -> None:
+    Args:
+        dataset: The dataset's path, e.g. `'acs/acs5'` or `'dec/pl'`.
+        vintage: Its year.
+        level: The geography level.
+
+    Returns:
+        For congressional districts, the Congress (e.g. 118); for state
+        legislative districts, the plan's year (e.g. 2022), as the
+        Census Data API names them; None for other geographies.
+
+    Raises:
+        ValueError: The dataset or vintage isn't one whose plans are
+            known.
+
+    Example:
+        ```python
+        district_plan('acs/acs1', 2021, 'congressional district')  # 116
+        district_plan('acs/acs5', 2023,
+                      'state legislative district (upper chamber)')  # 2022
+        ```
+    """
+    if level not in _DISTRICTS:
+        return None
+    plans = None
+    if dataset.startswith('acs/'):
+        plans = _ACS_PLANS.get(vintage)
+    elif dataset.startswith('dec/'):
+        plans = _CENSUS_PLANS.get(vintage)
+    if plans is None:
+        raise ValueError(f"Don't know which {level} plan {dataset!r} "
+                         f'{vintage} uses')
+    return plans[0] if level == CONGRESSIONAL else plans[1]
+
+
+def _plan_in_names(df: pd.DataFrame, level: str) -> int | None:
+    """The one plan named in a result's NAME column, if any."""
+    if 'NAME' not in df.columns:
+        return None
+    found = {int(m.group(1)) for name in df['NAME'].astype(str)
+             if (m := _PLAN_IN_NAME[level].search(name))}
+    return found.pop() if len(found) == 1 else None
+
+
+class _Side:
+    """The level, dataset, vintage and (for districts) plan of a
+    result.
+    """
+
+    def __init__(self, level: str, dataset: str, vintage: int,
+                 plan: int | None = None) -> None:
         if level not in _LEVELS:
             raise ValueError(f'Harmonizing {level!r} geographies is not '
                              'supported: expected one of '
@@ -125,6 +217,8 @@ class _Side:
         self.dataset = dataset
         self.vintage = vintage
         self.census = census_geography(dataset, vintage, level)
+        self.plan = (plan if plan is not None
+                     else district_plan(dataset, vintage, level))
 
     @classmethod
     def of(cls, df: pd.DataFrame, level: str | None, dataset: str | None,
@@ -137,7 +231,8 @@ class _Side:
                 'The level, dataset and vintage are not recorded in the '
                 "DataFrame's attrs (QueryBuilder.query records them); pass "
                 'level, dataset and vintage')
-        return cls(level, dataset, int(vintage))
+        plan = _plan_in_names(df, level) if level in _DISTRICTS else None
+        return cls(level, dataset, int(vintage), plan)
 
 
 # ---------------------------------------------------------------------------
@@ -150,8 +245,19 @@ class _Plan:
     def __init__(self, src: _Side, dst: _Side, weight: str | None,
                  states: list[str]) -> None:
         self.src, self.dst, self.level = src, dst, src.level
+        if self.level in _DISTRICTS:
+            if weight not in (None, 'population'):
+                raise ValueError('Districts are moved by population; leave '
+                                 'weight out')
+            self.moves_plan = src.plan != dst.plan
+            if self.moves_plan:
+                for side in (src, dst):
+                    _check_plan(self.level, side.plan)
+        else:
+            self.moves_plan = False
         self.weight = weight or ('population' if self.level in
-                                 ('tract', 'block group') else 'land')
+                                 ('tract', 'block group', *_DISTRICTS)
+                                 else 'land')
         self.states = states
         crosses_ct = (min(src.vintage, dst.vintage) < CT_REGIONS_YEAR
                       <= max(src.vintage, dst.vintage))
@@ -166,6 +272,8 @@ class _Plan:
         """What the steps need: census crosswalks (by state, or
         national) and Connecticut's tables."""
         needs: list[tuple] = []
+        if self.moves_plan:
+            needs.extend(('districts', s) for s in self.states)
         if self.census:
             if self.level == ZCTA or len(self.states) > _MAX_STATE_FILES \
                     and self.weight == 'land':
@@ -178,6 +286,11 @@ class _Plan:
             needs += [('table', CT_BLKGRP_URL), ('table', CT_TRACT_URL)]
         return needs
 
+    def district_args(self, state: str) -> dict:
+        return {'from_level': self.level, 'to_level': self.level,
+                'state': state, 'from_plan': self.src.plan,
+                'to_plan': self.dst.plan}
+
     def crosswalk_args(self, state: str | None) -> dict:
         return {'level': self.level, 'from_year': self.src.census,
                 'to_year': self.dst.census, 'weight': self.weight,
@@ -186,6 +299,10 @@ class _Plan:
     def steps(self, data: dict) -> 'list[pd.DataFrame | _Rules]':
         """The crosswalks to apply in order, from the downloads."""
         src, dst = self.src, self.dst
+        if self.level in _DISTRICTS:
+            frames = [data[n] for n in self.downloads()
+                      if n[0] == 'districts']
+            return [pd.concat(frames, ignore_index=True)] if frames else []
         if self.level == 'county':
             return [county_crosswalk(src.vintage, dst.vintage)]
         # Place codes don't change; and a place's or ZCTA's GEOID doesn't
@@ -227,6 +344,15 @@ class _Plan:
         return _ct_blocks(data['table', CT_BLKGRP_URL],
                           set(data['table', CT_TRACT_URL]['GEOID_TRACT_22']),
                           self.level, forward)
+
+
+def _check_plan(level: str, plan: int | None) -> None:
+    plans = PLANS[level]
+    plan = _PLAN_ALIASES.get(level, {}).get(plan, plan) if plan else plan
+    if plan not in plans:
+        raise ValueError(
+            f'Moving {level}s from or to plan {plan} is not supported: the '
+            f'plans on 2020 census blocks are {list(plans)}')
 
 
 def _ct_blocks(
@@ -392,13 +518,15 @@ def harmonize(
         client: The client to download crosswalks with; population
             weights query the Census Data API, so give it an API key.
         df: The results to move: counties, tracts, block groups, county
-            subdivisions, places or ZCTAs.
+            subdivisions, places, ZCTAs, or congressional or state
+            legislative districts.
         to: The results to join to, or a year of the same dataset.
         counts: The columns of counts to split and add up.
         moes: The columns of the counts' margins of error, moved as
             `uscensus.geo.apply_crosswalk` moves them.
-        weight: `'population'` (the default for tracts and block groups)
-            or `'land'` (the default, and only choice, for others).
+        weight: `'population'` (the default for tracts and block groups,
+            and the only choice for districts) or `'land'` (the default,
+            and only choice, for others).
         level: `df`'s geography level, if its attrs don't say.
         dataset: `df`'s dataset (e.g. `'acs/acs5'`), if its attrs don't
             say.
@@ -413,7 +541,8 @@ def harmonize(
 
     Raises:
         ValueError: The level, dataset or vintage is unknown or
-            unsupported, or the levels differ.
+            unsupported, the levels differ, or a district plan is not on
+            2020 census blocks.
 
     Example:
         ```python
@@ -421,6 +550,10 @@ def harmonize(
         moved = harmonize(client, tracts_2019, tracts_2022,
                           counts=['B01003_001E'])
         joined = moved.merge(tracts_2022, on=['state', 'county', 'tract'])
+
+        # 2021 congressional districts (116th Congress) on 2022's (118th)
+        moved = harmonize(client, districts_2021, districts_2022,
+                          counts=['B01003_001E'], moes=['B01003_001M'])
         ```
     """
     plan, data = _prepare(df, to, level, dataset, vintage, weight)
@@ -429,6 +562,9 @@ def harmonize(
         if need[0] == 'crosswalk':
             downloads[need] = get_crosswalk(client,
                                             **plan.crosswalk_args(need[1]))
+        elif need[0] == 'districts':
+            downloads[need] = block_crosswalk(client,
+                                              **plan.district_args(need[1]))
         else:
             downloads[need] = _get_table(client, need[1])
     return _finish(plan, data, downloads, counts, moes)
@@ -451,6 +587,8 @@ async def aharmonize(
     needs = plan.downloads()
     results = await asyncio.gather(*(
         aget_crosswalk(client, **plan.crosswalk_args(n[1]))
-        if n[0] == 'crosswalk' else _aget_table(client, n[1])
+        if n[0] == 'crosswalk'
+        else ablock_crosswalk(client, **plan.district_args(n[1]))
+        if n[0] == 'districts' else _aget_table(client, n[1])
         for n in needs))
     return _finish(plan, data, dict(zip(needs, results)), counts, moes)

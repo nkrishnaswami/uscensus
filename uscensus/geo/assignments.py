@@ -8,7 +8,8 @@ from blocks.  The Census Bureau publishes which block is in which:
 
  * The block assignment files: the geographies in effect at the 2020
    census, including the districts of the 116th (and 117th) Congress
-   and the state legislative districts of the 2020 elections.
+   and the state legislative districts of 2018 (the plans of the 2018
+   elections, still in effect at the census).
  * The Redistricting Data Office's block equivalency files: each
    district plan drawn since, on the same blocks (the 118th, 119th and
    120th Congresses; state legislative plans for 2022, 2024 and 2026).
@@ -23,6 +24,15 @@ geographies, counties, tracts and block groups: tracts to school
 districts, or one congressional plan to the next.  District numbers do
 not carry over from one plan to another, least of all where a state
 gained or lost districts, so data must be moved, not relabeled.
+
+The 2020 census's block populations carry the noise its disclosure
+avoidance system adds; only state totals were held exact.  They are
+still the right weights: there is no exact block population, the
+weights add up many blocks (and errors shrink as blocks are added
+together), and the Census Bureau tabulates districts and places from
+these same counts.  Total housing units per block were held exact, so
+`measure='housing units'` gives weights free of that noise, with
+housing as a proxy for people.
 
 Every download is cached for the client; each function has an
 `a`-prefixed async twin.
@@ -84,13 +94,13 @@ PLANS = {
         120: '2027/120-congressional-district-befs/cd120.zip',
     },
     UPPER: {
-        2020: None,
+        2018: None,
         2022: '2023/2022-state-legislative-bef/sldu_2022.zip',
         2024: '2025/2024-state-legislative-bef/sldu24.zip',
         2026: '2027/2026-state-legislative-bef/sldu26.zip',
     },
     LOWER: {
-        2020: None,
+        2018: None,
         2022: '2023/2022-state-legislative-bef/sldl_2022.zip',
         2024: '2025/2024-state-legislative-bef/sldl24.zip',
         2026: '2027/2026-state-legislative-bef/sldl26.zip',
@@ -388,7 +398,8 @@ def get_block_assignments(
         state: The state's FIPS code or postal abbreviation.
         plan: For districts, which plan (see `PLANS`): a Congress (116,
             or 117, which kept its districts; 118, 119, 120), or a state
-            legislative election year (2020, 2022, 2024, 2026).
+            legislative plan's first election year (2018, 2022, 2024,
+            2026).
             Required for districts: no plan is right for every year.
 
     Returns:

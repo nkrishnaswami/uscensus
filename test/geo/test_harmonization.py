@@ -10,6 +10,7 @@ from uscensus.geo.harmonization import (
     CT_TRACT_URL,
     aharmonize,
     census_geography,
+    district_plan,
     harmonize,
 )
 from uscensus.util.webcache import make_client
@@ -64,6 +65,24 @@ TABLES = {
 }
 
 
+# West Virginia's districts from the 116th Congress's three to the
+# 118th's two, and its state senate districts from 2018's plan to 2022's.
+CD = 'congressional district'
+LOWER = 'state legislative district (lower chamber)'
+DISTRICTS = {
+    (CD, 116, 118): pd.DataFrame({
+        'FROM_GEOID': ['5401', '5401', '5402', '5402', '5403'],
+        'TO_GEOID': ['5401', '5402', '5401', '5402', '5401'],
+        'WEIGHT': [0.25, 0.75, 0.5, 0.5, 1.0]}),
+    (CD, 119, 120): pd.DataFrame({'FROM_GEOID': ['5401', '5402'],
+                                  'TO_GEOID': ['5402', '5401'],
+                                  'WEIGHT': [1.0, 1.0]}),
+    (LOWER, 2018, 2022): pd.DataFrame({'FROM_GEOID': ['54001'],
+                                       'TO_GEOID': ['54002'],
+                                       'WEIGHT': [1.0]}),
+}
+
+
 @pytest.fixture
 def downloads(monkeypatch):
     calls = []
@@ -82,10 +101,21 @@ def downloads(monkeypatch):
     async def aget_table(client, url):
         return get_table(client, url)
 
+    def block_crosswalk(client, from_level, to_level, state, from_plan,
+                        to_plan):
+        calls.append((from_level, to_level, state, from_plan, to_plan))
+        return DISTRICTS[from_level, from_plan, to_plan]
+
+    async def ablock_crosswalk(client, **kwargs):
+        return block_crosswalk(client, **kwargs)
+
     monkeypatch.setattr(harmonize_module, 'get_crosswalk', get_crosswalk)
     monkeypatch.setattr(harmonize_module, '_get_table', get_table)
     monkeypatch.setattr(harmonize_module, 'aget_crosswalk', aget_crosswalk)
     monkeypatch.setattr(harmonize_module, '_aget_table', aget_table)
+    monkeypatch.setattr(harmonize_module, 'block_crosswalk', block_crosswalk)
+    monkeypatch.setattr(harmonize_module, 'ablock_crosswalk',
+                        ablock_crosswalk)
     return calls
 
 
@@ -334,6 +364,107 @@ async def test_async_twin_matches_sync(downloads):
         harmonize(None, df, 2019, counts=['pop']))
 
 
+# ---------------------------------------------------------------------------
+# Districts
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize('dataset,vintage,level,expected', [
+    ('acs/acs1', 2013, CD, 113),
+    ('acs/acs1', 2021, CD, 116),
+    ('acs/acs5', 2022, CD, 118),
+    ('acs/acs1', 2024, CD, 119),
+    ('acs/acs5', 2020, LOWER, 2018),
+    ('acs/acs5', 2023, 'state legislative district (upper chamber)', 2022),
+    ('dec/pl', 2020, CD, 116),
+    ('dec/dhc', 2020, LOWER, 2018),
+    ('dec/sf1', 2010, CD, 111),
+    ('acs/acs5', 2023, 'tract', None),
+])
+def test_district_plan(dataset, vintage, level, expected):
+    assert district_plan(dataset, vintage, level) == expected
+
+
+@pytest.mark.parametrize('dataset,vintage', [
+    ('acs/acs5', 2011), ('acs/acs1', 2030), ('dec/pl', 2015),
+    ('pep/population', 2019)])
+def test_district_plan_unknown(dataset, vintage):
+    with pytest.raises(ValueError, match="Don't know which congressional"):
+        district_plan(dataset, vintage, CD)
+
+
+def _districts(rows, vintage, level=CD, dataset='acs/acs1', names=None):
+    geography = harmonize_module._LEVELS[level]
+    df = pd.DataFrame(rows, columns=['pop', 'moe', *geography])
+    if names is not None:
+        df.insert(0, 'NAME', names)
+    df.attrs = {'geography': geography, 'level': level, 'dataset': dataset,
+                'vintage': vintage}
+    return df
+
+
+def _moved(df, column='pop'):
+    geography = df.attrs['geography']
+    ids = df[geography].astype(str).agg(''.join, axis=1)
+    return dict(zip(ids, df[column].round(6)))
+
+
+def test_districts_across_plans(downloads):
+    df = _districts([(100.0, 10.0, '54', '01'), (40.0, 8.0, '54', '02'),
+                     (60.0, 6.0, '54', '03')], 2021)
+    moved = harmonize(None, df, 2022, counts=['pop'], moes=['moe'])
+    assert _moved(moved) == {'5401': 105.0, '5402': 95.0}
+    assert _moved(moved, 'moe')['5402'] == round((7.5 ** 2 + 4 ** 2) ** 0.5,
+                                                 6)
+    assert downloads == [(CD, CD, '54', 116, 118)]
+    assert moved.attrs['vintage'] == 2022
+
+
+def test_districts_on_the_same_plan(downloads):
+    df = _districts([(100.0, 10.0, '54', '01')], 2022)
+    assert _moved(harmonize(None, df, 2023, counts=['pop'])) == {
+        '5401': 100.0}
+    assert downloads == []
+
+
+def test_legislative_districts(downloads):
+    df = _districts([(7.0, 1.0, '54', '001')], 2021, LOWER, 'acs/acs5')
+    assert _moved(harmonize(None, df, 2023, counts=['pop'])) == {
+        '54002': 7.0}
+    assert downloads == [(LOWER, LOWER, '54', 2018, 2022)]
+
+
+def test_plan_from_names(downloads):
+    # Vintages beyond the known ones: the plans in the districts' names.
+    df = _districts([(1.0, 1.0, '54', '01'), (2.0, 1.0, '54', '02')], 2025,
+                    names=['Congressional District 1 (119th Congress), WV',
+                           'Congressional District 2 (119th Congress), WV'])
+    to = _districts([(0.0, 0.0, '54', '01')], 2027,
+                    names=['Congressional District 1 (120th Congress), WV'])
+    assert _moved(harmonize(None, df, to, counts=['pop'])) == {
+        '5401': 2.0, '5402': 1.0}
+    assert downloads == [(CD, CD, '54', 119, 120)]
+
+
+@pytest.mark.parametrize('vintage,to,kwargs,match', [
+    (2017, 2022, {}, r'plan 115 is not supported.*\[116, 118, 119, 120\]'),
+    (2021, 2022, {'weight': 'land'}, 'Districts are moved by population'),
+    (2025, 2021, {}, "Don't know which congressional district plan"),
+])
+def test_invalid_district_moves(downloads, vintage, to, kwargs, match):
+    df = _districts([(1.0, 1.0, '54', '01')], vintage)
+    with pytest.raises(ValueError, match=match):
+        harmonize(None, df, to, counts=['pop'], **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_async_districts(downloads):
+    df = _districts([(100.0, 10.0, '54', '01'), (60.0, 6.0, '54', '03')],
+                    2021)
+    expected = harmonize(None, df, 2022, counts=['pop'], moes=['moe'])
+    result = await aharmonize(None, df, 2022, counts=['pop'], moes=['moe'])
+    pd.testing.assert_frame_equal(result, expected)
+
+
 def test_empty_result(downloads):
     moved = harmonize(None, _result([], 'tract', 2021), 2022, counts=['pop'])
     assert moved.empty
@@ -363,3 +494,26 @@ def test_live_harmonize_tracts():
     joined = moved.merge(tracts_2022, on=['state', 'county', 'tract'])
     assert len(joined) == len(tracts_2022) == 250
     assert joined['B01003_001E_x'].corr(joined['B01003_001E_y']) > 0.95
+
+
+@pytest.mark.network
+def test_live_harmonize_districts():
+    with make_client(key=_api_key(), cache=':memory:') as client:
+
+        def districts(year):
+            catalog = Catalog.get_catalog(client,
+                                          catalog_subpath=f'{year}/acs/acs1')
+            dataset = next(d for d in catalog.dataset
+                           if d.c_dataset == ['acs', 'acs1'])
+            return (QueryBuilder(dataset)
+                    .set_fields('NAME', 'B01003_001E', 'B01003_001M')
+                    .set_geo_for('congressional district', '*')
+                    .add_geo_in('state', '54').query())
+
+        districts_2021, districts_2022 = districts(2021), districts(2022)
+        moved = harmonize(client, districts_2021, districts_2022,
+                          counts=['B01003_001E'], moes=['B01003_001M'])
+    # West Virginia's three districts become two, and the total holds.
+    assert sorted(moved['congressional district']) == ['01', '02']
+    assert moved['B01003_001E'].sum() == pytest.approx(
+        districts_2021['B01003_001E'].sum())
