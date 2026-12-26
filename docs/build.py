@@ -24,6 +24,7 @@ MODULES = [
     'uscensus.data.specialvalues',
     'uscensus.geo',
     'uscensus.geo.tigerweb',
+    'uscensus.geo.assignments',
     'uscensus.geo.boundaries',
     'uscensus.geo.codes',
     'uscensus.geo.containment',

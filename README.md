@@ -197,10 +197,15 @@ moved = harmonize(client, tracts_2019, tracts_2023, counts=['B01003_001E'],
 joined = moved.merge(tracts_2023, on=['state', 'county', 'tract'])
 ```
 
-For geographies that no relationship file covers, such as school districts
-or areas drawn locally, `area_weights` and `population_weights` build a
-crosswalk from boundaries: by the area of each overlap, or by the census
-population (or housing units) of the blocks in it.
+For geographies made of 2020 census blocks (places, county subdivisions,
+school districts, and every congressional and state legislative district
+plan since 2020), `block_crosswalk` builds exact crosswalks from the Census
+Bureau's block assignment and equivalency files, e.g. from West Virginia's
+three districts of the 116th Congress to the two of the 118th.  For other
+boundaries, such as areas drawn locally, `area_weights` and
+`population_weights` build a crosswalk from the boundaries: by the area of
+each overlap, or by the census population (or housing units) of the blocks
+in it.
 
 ## Development
 Run the tests with `uv run pytest`. Tests that call live Census services

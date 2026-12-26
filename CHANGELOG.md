@@ -9,13 +9,22 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 ## [Unreleased]
 
 ### Added
+- `get_block_assignments` and `block_crosswalk` (with async twins;
+  `uscensus.geo.assignments`): each 2020 census block's place, county
+  subdivision, voting district, school districts, and districts in
+  every congressional plan (116th through 120th Congress) and state
+  legislative plan (2020 through 2026), from the 2020 block assignment
+  files and the Redistricting Data Office's block equivalency files; and
+  exact crosswalks by block population between any two of those levels,
+  counties, tracts and block groups.  District levels need an explicit
+  plan.
 - `area_weights` and `population_weights`/`apopulation_weights`
   (`uscensus.geo.interpolation`): crosswalks between geographies that
   no relationship file covers, such as school districts or areas drawn
   locally, by the area of each overlap or by the 2010 or 2020 census
   population (or housing units) of the blocks in it, from TIGERweb.
-  `controls=` scales each county's blocks to a year's population
-  estimates, for years between censuses.
+  `controls=` scales each county's (or county subdivision's) blocks to a
+  year's population estimates, for years between censuses.
 - `apply_crosswalk(..., moes=...)` and `harmonize(..., moes=...)` move
   margins of error of counts: each is scaled by its weight, and a
   target's margin is the square root of the sum of their squares

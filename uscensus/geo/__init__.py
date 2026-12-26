@@ -2,6 +2,10 @@
 
  * `uscensus.geo.tigerweb`: boundaries of any Census geography, for
    any vintage, from the TIGERweb REST services.
+ * `uscensus.geo.assignments`: the geographies of census blocks (places,
+   county subdivisions, school districts, and every congressional and
+   state legislative district plan since 2020), and exact crosswalks
+   built from them.
  * `uscensus.geo.boundaries`: state and county codes and boundaries from
    the cartographic boundary files.
  * `uscensus.geo.codes`: county subdivision and place codes, and GNIS
@@ -23,6 +27,12 @@
  * `uscensus.geo.zcta`: how ZIP Code Tabulation Areas overlap counties,
    county subdivisions and places, and assigning ZIP codes to them.
 """
+from uscensus.geo.assignments import (
+    ablock_crosswalk,
+    aget_block_assignments,
+    block_crosswalk,
+    get_block_assignments,
+)
 from uscensus.geo.boundaries import (
     aget_county_boundaries,
     aget_county_codes,
@@ -96,9 +106,11 @@ __all__ = [
     'Layer',
     'TigerWebError',
     'aassign_zips',
+    'ablock_crosswalk',
     'acontained_within',
     'aerase_water',
     'afind_layer',
+    'aget_block_assignments',
     'aget_boundaries',
     'aget_county_boundaries',
     'aget_county_codes',
@@ -117,6 +129,7 @@ __all__ = [
     'area_weights',
     'assign_zips',
     'awith_geometry',
+    'block_crosswalk',
     'census_geography',
     'contained_within',
     'county_changes',
@@ -125,6 +138,7 @@ __all__ = [
     'find_layer',
     'find_names',
     'geoid',
+    'get_block_assignments',
     'get_boundaries',
     'get_county_boundaries',
     'get_county_codes',
