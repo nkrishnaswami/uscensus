@@ -2,12 +2,14 @@
 them.
 
 Every block of the 2020 census lies wholly in one place (or none),
-county subdivision, voting district, school district, and congressional
-and state legislative district, so data for those geographies add up
-from blocks.  The Census Bureau publishes which block is in which:
+county subdivision, voting district, school district, congressional
+and state legislative district, American Indian area, and ZCTA, so data
+for those geographies add up from blocks.  The Census Bureau publishes
+which block is in which:
 
  * The block assignment files: the geographies in effect at the 2020
-   census, including the districts of the 116th (and 117th) Congress
+   census, including American Indian, Alaska Native and Native Hawaiian
+   areas and the districts of the 116th (and 117th) Congress
    and the state legislative districts of 2018 (the plans of the 2018
    elections, still in effect at the census).
  * The Redistricting Data Office's block equivalency files: each
@@ -17,13 +19,20 @@ from blocks.  The Census Bureau publishes which block is in which:
    allocates the whole block to one district for its tables, and these
    files do too.
 
+ZCTAs are in neither: their only block file is a national one of about
+a gigabyte.  A block's ZCTA is instead the one containing its internal
+point, from TIGERweb's 2020 boundaries, which is exact because 2020
+ZCTAs are made of whole 2020 blocks.
+
 `get_block_assignments` reads them.  `block_crosswalk` combines them
 with the blocks' 2020 census populations (or housing units) into exact
 crosswalks for `uscensus.geo.apply_crosswalk`, between any two of these
 geographies, counties, tracts and block groups: tracts to school
 districts, or one congressional plan to the next.  District numbers do
 not carry over from one plan to another, least of all where a state
-gained or lost districts, so data must be moved, not relabeled.
+gained or lost districts, so data must be moved, not relabeled.  ZCTAs
+and American Indian areas cross state lines: give `block_crosswalk`
+every state they span.
 
 The 2020 census's block populations carry the noise its disclosure
 avoidance system adds; only state totals were held exact.  They are
@@ -42,10 +51,13 @@ import io
 import logging
 import re
 import zipfile
+from collections.abc import Sequence
 
+import geopandas as gpd
 import httpx
 import numpy as np
 import pandas as pd
+import shapely
 
 from uscensus.geo.crosswalk import _shares, _with_remainder
 from uscensus.geo.tigerweb import (
@@ -67,6 +79,12 @@ BEF_URL = ('https://www2.census.gov/programs-surveys/decennial/rdo/'
 CONGRESSIONAL = 'congressional district'
 UPPER = 'state legislative district (upper chamber)'
 LOWER = 'state legislative district (lower chamber)'
+ZCTA = 'zip code tabulation area'
+AIANNH = 'american indian area/alaska native area/hawaiian home land'
+AIANNH_RESERVATION = ('american indian area/alaska native area '
+                      '(reservation or statistical entity only)')
+AIANNH_TRUST_LAND = ('american indian area (off-reservation trust land '
+                     'only)/hawaiian home land')
 
 # Each geography in the block assignment files (by the Census Data API's
 # name): the file's suffix, and the columns that follow the state code
@@ -81,7 +99,30 @@ _ASSIGNED = {
     CONGRESSIONAL: ('CD', ('DISTRICT',)),
     UPPER: ('SLDU', ('DISTRICT',)),
     LOWER: ('SLDL', ('DISTRICT',)),
+    AIANNH: ('AIANNH', ('AIANNHCE',)),
+    AIANNH_RESERVATION: ('AIANNH', ('AIANNHCE', 'COMPTYP')),
+    AIANNH_TRUST_LAND: ('AIANNH', ('AIANNHCE', 'COMPTYP')),
 }
+
+# The American Indian area parts: the component type each keeps, which
+# ends its GEOIDs ('R' for reservations and statistical entities, 'T'
+# for off-reservation trust land and Hawaiian home lands).
+_COMPONENTS = {AIANNH_RESERVATION: 'R', AIANNH_TRUST_LAND: 'T'}
+
+# The levels whose GEOIDs don't begin with the state's code: they cross
+# state lines.
+_NATIONAL = {AIANNH, AIANNH_RESERVATION, AIANNH_TRUST_LAND, ZCTA}
+
+# TIGERweb's layer of 2020 ZCTAs, in its 2020 census service.
+ZCTA_LAYER = 'ZIP Code Tabulation Areas'
+
+# Features per page of ZCTA boundaries: at full resolution, the default
+# 1000 can take longer than the read timeout for a large state (Texas).
+_ZCTA_PAGE_SIZE = 100
+
+# The block fields that place a block for levels found by boundaries
+# (ZCTAs, which no block file lists by state).
+_POINT_FIELDS = ('INTPTLAT', 'INTPTLON')
 
 # The district plans of each kind: the block assignment files' (None),
 # and the block equivalency file of each plan drawn since.  Congressional
@@ -142,10 +183,11 @@ class _Source:
     """
 
     def __init__(self, level: str, plan: int | None) -> None:
-        if level not in _PREFIXES and level not in _ASSIGNED:
+        if level not in _PREFIXES and level not in _ASSIGNED \
+                and level != ZCTA:
             raise ValueError(
                 f'Unsupported geography level {level!r}: expected one of '
-                f'{", ".join(map(repr, [*_PREFIXES, *_ASSIGNED]))}')
+                f'{", ".join(map(repr, [*_PREFIXES, *_ASSIGNED, ZCTA]))}')
         plans = PLANS.get(level)
         if plans is None:
             if plan is not None:
@@ -161,12 +203,16 @@ class _Source:
         self.level = level
         self.plan = plan
         self.prefix = _PREFIXES.get(level)
+        self.zcta = level == ZCTA
         self.path = plans[plan] if plans is not None and plan else None
 
-    def url(self, state: str) -> str | None:
-        """The file to download, if any."""
-        if self.prefix is not None:
-            return None
+    @property
+    def has_file(self) -> bool:
+        """Whether the assignments come from a file."""
+        return self.prefix is None and not self.zcta
+
+    def url(self, state: str) -> str:
+        """The file to download."""
         if self.path is not None:
             return BEF_URL + self.path
         return f'{BAF_URL}BlockAssign_ST{state}_{_STATE_USPS[state]}.zip'
@@ -180,6 +226,8 @@ class _Source:
                                                    self.level), None)
                 codes = raw[list(parts)].agg(''.join, axis=1)
                 missing = raw[parts[-1]].str.fullmatch(_NONE.pattern)
+                if self.level in _COMPONENTS:
+                    missing |= raw['COMPTYP'] != _COMPONENTS[self.level]
             else:
                 member = _bef_member(zf, state, self.level, self.plan)
                 raw = _read_member(zf, member, state)
@@ -189,9 +237,10 @@ class _Source:
         if blocks.empty:
             raise ValueError(f'No {self.level}s for state {state} in plan '
                              f'{self.plan}')
+        if self.level not in _NATIONAL:
+            codes = state + codes
         return pd.DataFrame({'BLOCK': blocks.to_numpy(),
-                             'GEOID': (state + codes).mask(missing)
-                             .to_numpy()})
+                             'GEOID': codes.mask(missing).to_numpy()})
 
 
 def _state(state: str) -> str:
@@ -242,6 +291,57 @@ def _read_member(zf: zipfile.ZipFile, name: str,
     return pd.read_csv(io.BytesIO(header + body), sep=sep, dtype=str,
                        encoding='utf-8-sig', keep_default_na=False,
                        skipinitialspace=True)
+
+
+def _concat(frames: list[pd.DataFrame]) -> pd.DataFrame:
+    return pd.concat(frames, ignore_index=True)
+
+
+def _state_bboxes(blocks: pd.DataFrame
+                  ) -> list[tuple[float, float, float, float]]:
+    """The bounding box of each state's block internal points, to find
+    the ZCTAs they are in.
+    """
+    if blocks.empty:
+        return []
+    points = pd.DataFrame({
+        'STATE': blocks['GEOID'].astype(str).str[:2],
+        'LON': pd.to_numeric(blocks['INTPTLON']),
+        'LAT': pd.to_numeric(blocks['INTPTLAT'])})
+    groups = points.groupby('STATE')
+    low = groups[['LON', 'LAT']].min().to_numpy(float)
+    high = groups[['LON', 'LAT']].max().to_numpy(float)
+    return [(float(x0), float(y0), float(x1), float(y1))
+            for (x0, y0), (x1, y1) in zip(low, high, strict=True)]
+
+
+def _zcta_queries(blocks: pd.DataFrame) -> list[dict]:
+    """The `query_features` arguments for the ZCTAs around the blocks of
+    each state.
+    """
+    return [{'layer': ZCTA_LAYER, 'vintage': 2020, 'bbox': bbox,
+             'fields': ('GEOID',), 'page_size': _ZCTA_PAGE_SIZE}
+            for bbox in _state_bboxes(blocks)]
+
+
+def _assign_points(blocks: pd.DataFrame,
+                   zctas: Sequence[gpd.GeoDataFrame]) -> pd.DataFrame:
+    """Each block's ZCTA, by its internal point: 2020 ZCTAs are made of
+    whole 2020 blocks, so the point's ZCTA is the block's.
+    """
+    found = [z for z in zctas if not z.empty]
+    areas = (pd.concat(found, ignore_index=True).drop_duplicates('GEOID')
+             if found else pd.DataFrame({'GEOID': [], 'geometry': []}))
+    geoids = np.full(len(blocks), None, dtype=object)
+    if len(blocks) and len(areas):
+        points = shapely.points(
+            pd.to_numeric(blocks['INTPTLON']).to_numpy(float),
+            pd.to_numeric(blocks['INTPTLAT']).to_numpy(float))
+        block, area = shapely.STRtree(
+            np.asarray(areas['geometry'])).query(points, predicate='within')
+        geoids[block] = areas['GEOID'].to_numpy()[area]
+    return pd.DataFrame({'BLOCK': blocks['GEOID'].astype(str).to_numpy(),
+                         'GEOID': geoids})
 
 
 # ---------------------------------------------------------------------------
@@ -311,13 +411,17 @@ class _Crosswalk:
     it downloads.
     """
 
-    def __init__(self, from_level: str, to_level: str, state: str,
-                 from_plan: int | None, to_plan: int | None, measure: str,
+    def __init__(self, from_level: str, to_level: str,
+                 state: str | Sequence[str], from_plan: int | None,
+                 to_plan: int | None, measure: str,
                  controls: pd.Series | None) -> None:
         if measure not in MEASURES:
             raise ValueError(f'Unknown measure {measure!r}: use one of '
                              f'{list(MEASURES)}')
-        self.state = _state(state)
+        states = [state] if isinstance(state, str) else list(state)
+        if not states:
+            raise ValueError('Give at least one state')
+        self.states = list(dict.fromkeys(_state(s) for s in states))
         self.src = _Source(from_level, from_plan)
         self.dst = _Source(to_level, to_plan)
         self.field, self.column = MEASURES[measure]
@@ -334,7 +438,8 @@ class _Crosswalk:
         return needed
 
     def fields(self) -> tuple[str, ...]:
-        return ('GEOID', self.field, 'AREALAND')
+        points = _POINT_FIELDS if self.src.zcta or self.dst.zcta else ()
+        return ('GEOID', self.field, 'AREALAND', *points)
 
     def crosswalk(self, blocks: pd.DataFrame,
                   assignments: list[pd.DataFrame | None]) -> pd.DataFrame:
@@ -387,32 +492,40 @@ def get_block_assignments(
 ) -> pd.DataFrame:
     """Each 2020 census block's geography in a state.
 
+    ZCTAs are in no block file by state, so a block's ZCTA is the one
+    containing its internal point, from TIGERweb's 2020 boundaries;
+    2020 ZCTAs are made of whole 2020 blocks, so this is exact.
+
     Args:
         client: The client to download the files with.
         level: `'place'`, `'county subdivision'`, `'voting district'`,
             `'school district (unified)'`, `'school district
             (elementary)'`, `'school district (secondary)'`,
             `'congressional district'`, `'state legislative district
-            (upper chamber)'` or `'state legislative district (lower
-            chamber)'`.
+            (upper chamber)'`, `'state legislative district (lower
+            chamber)'`, `'zip code tabulation area'`, or an American
+            Indian area level (`AIANNH`, `AIANNH_RESERVATION` or
+            `AIANNH_TRUST_LAND`, as the Census Data API names them).
         state: The state's FIPS code or postal abbreviation.
         plan: For districts, which plan (see `PLANS`): a Congress (116,
             or 117, which kept its districts; 118, 119, 120), or a state
             legislative plan's first election year (2018, 2022, 2024,
-            2026).
-            Required for districts: no plan is right for every year.
+            2026).  Required for districts: no plan is right for every
+            year.
 
     Returns:
         A DataFrame with each block's GEOID (`BLOCK`) and the GEOID of
         its geography (`GEOID`, as in TIGERweb and the Census Data API),
         which is missing for a block in none (e.g. outside every place,
-        or water outside every district).
+        or water outside every district).  ZCTA and American Indian area
+        GEOIDs don't begin with the state's code, since those
+        geographies cross state lines.
 
     Raises:
         ValueError: The level, state or plan is unknown, a district
             level has no plan, or the state has no such geographies
             (e.g. Nebraska has no lower chamber).
-        uscensus.util.CensusError: A file could not be downloaded.
+        uscensus.util.CensusError: A download or TIGERweb query failed.
 
     Example:
         ```python
@@ -422,10 +535,17 @@ def get_block_assignments(
     """
     source = _Source(level, plan)
     code = _state(state)
-    url = source.url(code)
-    if url is None:
+    if source.zcta:
+        layer = find_layer(client, 'Census Blocks', vintage=2020)
+        blocks = query_features(client, layer, state=code,
+                                fields=('GEOID', *_POINT_FIELDS),
+                                geometry=False)
+        zctas = [query_features(client, **query)
+                 for query in _zcta_queries(blocks)]
+        return _assign_points(blocks, zctas)
+    if not source.has_file:
         raise ValueError(f'{level} GEOIDs begin block GEOIDs; no file needed')
-    return source.read(fetch(client, url).content, code)
+    return source.read(fetch(client, source.url(code)).content, code)
 
 
 async def aget_block_assignments(
@@ -438,10 +558,19 @@ async def aget_block_assignments(
     """See `get_block_assignments`."""
     source = _Source(level, plan)
     code = _state(state)
-    url = source.url(code)
-    if url is None:
+    if source.zcta:
+        layer = await afind_layer(client, 'Census Blocks', vintage=2020)
+        blocks = await aquery_features(client, layer, state=code,
+                                       fields=('GEOID', *_POINT_FIELDS),
+                                       geometry=False)
+        zctas = await asyncio.gather(*(
+            aquery_features(client, **query)
+            for query in _zcta_queries(blocks)))
+        return _assign_points(blocks, zctas)
+    if not source.has_file:
         raise ValueError(f'{level} GEOIDs begin block GEOIDs; no file needed')
-    return source.read((await afetch(client, url)).content, code)
+    return source.read((await afetch(client, source.url(code))).content,
+                       code)
 
 
 def block_crosswalk(
@@ -449,7 +578,7 @@ def block_crosswalk(
         from_level: str,
         to_level: str,
         *,
-        state: str,
+        state: str | Sequence[str],
         from_plan: int | None = None,
         to_plan: int | None = None,
         measure: str = 'population',
@@ -466,6 +595,10 @@ def block_crosswalk(
     districts); for 2010 geographies, chain `uscensus.geo.get_crosswalk`
     first.
 
+    Weights are shares of each source's blocks in the states given, so
+    for a source that crosses state lines (a ZCTA or an American Indian
+    area), give all its states.
+
     For a year between censuses, `controls` scales the blocks of each
     county (or county subdivision) to the Population Estimates
     Program's estimate for it, as `uscensus.geo.population_weights`
@@ -478,8 +611,8 @@ def block_crosswalk(
             with.
         from_level: The geography to move data from.
         to_level: The geography to move data to.
-        state: The state's FIPS code or postal abbreviation; both
-            geographies must be in it.
+        state: The state's FIPS code or postal abbreviation, or several
+            states' (a list): both geographies' blocks in them are used.
         from_plan: For district levels, the plan of `from_level`.
         to_plan: For district levels, the plan of `to_level`.
         measure: `'population'` or `'housing units'`.
@@ -496,9 +629,9 @@ def block_crosswalk(
 
     Raises:
         TypeError: `controls` is not a Series.
-        ValueError: A level, state, plan or measure is unknown, a
-            district level has no plan, or `controls` is not indexed by
-            county or county subdivision GEOIDs.
+        ValueError: A level, state, plan or measure is unknown, no state
+            is given, a district level has no plan, or `controls` is not
+            indexed by county or county subdivision GEOIDs.
         uscensus.util.CensusError: A download or TIGERweb query failed.
 
     Example:
@@ -511,18 +644,30 @@ def block_crosswalk(
         moved = apply_crosswalk(districts_2021, crosswalk,
                                 counts=['B01003_001E'],
                                 moes=['B01003_001M'])
+
+        # ZCTAs that cross into Massachusetts onto Rhode Island's places
+        crosswalk = block_crosswalk(client, 'zip code tabulation area',
+                                    'place', state=['RI', 'MA'])
         ```
     """
     request = _Crosswalk(from_level, to_level, state, from_plan, to_plan,
                          measure, controls)
-    assignments = []
-    for source in request.sources():
-        url = source.url(request.state)
-        assignments.append(None if url is None else source.read(
-            fetch(client, url).content, request.state))
     layer = find_layer(client, 'Census Blocks', vintage=2020)
-    blocks = query_features(client, layer, state=request.state,
-                            fields=request.fields(), geometry=False)
+    blocks = _concat([query_features(client, layer, state=s,
+                                     fields=request.fields(), geometry=False)
+                      for s in request.states])
+    assignments: list[pd.DataFrame | None] = []
+    for source in request.sources():
+        if source.zcta:
+            zctas = [query_features(client, **query)
+                 for query in _zcta_queries(blocks)]
+            assignments.append(_assign_points(blocks, zctas))
+        elif source.has_file:
+            assignments.append(_concat([
+                source.read(fetch(client, source.url(s)).content, s)
+                for s in request.states]))
+        else:
+            assignments.append(None)
     return request.crosswalk(blocks, assignments)
 
 
@@ -531,7 +676,7 @@ async def ablock_crosswalk(
         from_level: str,
         to_level: str,
         *,
-        state: str,
+        state: str | Sequence[str],
         from_plan: int | None = None,
         to_plan: int | None = None,
         measure: str = 'population',
@@ -540,21 +685,27 @@ async def ablock_crosswalk(
     """See `block_crosswalk`."""
     request = _Crosswalk(from_level, to_level, state, from_plan, to_plan,
                          measure, controls)
+    layer = await afind_layer(client, 'Census Blocks', vintage=2020)
+    blocks = _concat(list(await asyncio.gather(*(
+        aquery_features(client, layer, state=s, fields=request.fields(),
+                        geometry=False)
+        for s in request.states))))
+
+    async def read(source: _Source, state: str) -> pd.DataFrame:
+        response = await afetch(client, source.url(state))
+        return source.read(response.content, state)
 
     async def assignments(source: _Source) -> pd.DataFrame | None:
-        url = source.url(request.state)
-        if url is None:
+        if source.zcta:
+            zctas = await asyncio.gather(*(
+                aquery_features(client, **query)
+                for query in _zcta_queries(blocks)))
+            return _assign_points(blocks, zctas)
+        if not source.has_file:
             return None
-        return source.read((await afetch(client, url)).content,
-                           request.state)
+        return _concat(list(await asyncio.gather(*(
+            read(source, s) for s in request.states))))
 
-    async def blocks() -> pd.DataFrame:
-        layer = await afind_layer(client, 'Census Blocks', vintage=2020)
-        return await aquery_features(client, layer, state=request.state,
-                                     fields=request.fields(),
-                                     geometry=False)
-
-    found, block_values = await asyncio.gather(
-        asyncio.gather(*(assignments(s) for s in request.sources())),
-        blocks())
-    return request.crosswalk(block_values, list(found))
+    found = await asyncio.gather(*(assignments(s)
+                                   for s in request.sources()))
+    return request.crosswalk(blocks, list(found))
