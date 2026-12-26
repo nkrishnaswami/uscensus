@@ -27,17 +27,8 @@ estimates.  Prefer a published table that already has the combination
 
 A margin of error of -555555555 (annotation "*****") marks an estimate
 controlled to an independent estimate, whose margin may be treated as
-zero.  `QueryBuilder` replaces it with NaN by default, like the other
-special values, which makes any sum including it NaN; pass
-`controlled_moe_as_zero=True` to get 0 instead:
-
-```python
-df = (QueryBuilder(acs, controlled_moe_as_zero=True)
-      .set_fields('B01003_001E', 'B01003_001M')
-      .set_geo_for('county', '*')
-      .add_geo_in('state', '51')
-      .query())
-```
+zero.  `QueryBuilder` returns it as 0, so sums including it are not
+NaN; its other special values become NaN.
 
 Example:
     Never-married women in three northern Virginia jurisdictions, and
