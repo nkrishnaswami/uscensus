@@ -9,6 +9,7 @@ from urllib.parse import parse_qs
 import httpx
 import pandas as pd
 import pytest
+import shapely
 
 from uscensus.geo import (
     ablock_crosswalk,
@@ -16,6 +17,13 @@ from uscensus.geo import (
     apply_crosswalk,
     block_crosswalk,
     get_block_assignments,
+    query_features,
+)
+from uscensus.geo.assignments import (
+    AIANNH,
+    AIANNH_RESERVATION,
+    AIANNH_TRUST_LAND,
+    ZCTA,
 )
 from uscensus.util.webcache import make_client
 
@@ -35,7 +43,30 @@ BLOCKS = [
     ('440030003001000', 30, 9, 40),
     ('440030003001001', 0, 0, 0),
     ('440030004001000', 0, 0, 80),
+    ('250010101001000', 50, 15, 60),
 ]
+
+# Each block's internal point: Rhode Island's in a row from west to
+# east, and Massachusetts's north of the fifth.
+POINTS = {geoid: (-71.60 + 0.01 * i, 41.6)
+          for i, (geoid, *_) in enumerate(BLOCKS[:-1])}
+POINTS['250010101001000'] = (-71.56, 42.0)
+
+# The ZCTAs: the first holds tracts 1 and 2; the second crosses into
+# Massachusetts; tract 3's water block and tract 4 are in neither.
+ZCTAS = {'02801': shapely.box(-71.605, 41.55, -71.565, 41.65),
+         '02802': shapely.box(-71.565, 41.55, -71.555, 42.05)}
+
+# Each block's American Indian area and component type ('R' for a
+# reservation, 'T' for off-reservation trust land): area 0010 crosses
+# into Massachusetts.
+AIANNH_CODES = {
+    '440010001001000': ('2415', 'R'),
+    '440010001001001': ('2415', 'R'),
+    '440010002001000': ('0010', 'T'),
+    '440030003001000': ('0010', 'R'),
+    '250010101001000': ('0010', 'R'),
+}
 
 # Each block's county subdivision, place, unified school district, and
 # districts of the 116th and 118th Congresses.
@@ -71,6 +102,13 @@ BAF_ZIP = _zip({
         f'{b}|{a[2]}' for b, a in ASSIGNED.items()]),
     'BlockAssign_ST44_RI_CD.txt': _lines('BLOCKID|DISTRICT', [
         f'{b}|{a[3]}' for b, a in ASSIGNED.items()]),
+    'BlockAssign_ST44_RI_AIANNH.txt': _lines('BLOCKID|AIANNHCE|COMPTYP', [
+        f'{b}|{"|".join(AIANNH_CODES.get(b, ("", "")))}' for b in ASSIGNED]),
+})
+
+MA_BAF_ZIP = _zip({
+    'BlockAssign_ST25_MA_AIANNH.txt': _lines('BLOCKID|AIANNHCE|COMPTYP', [
+        '250010101001000|0010|R']),
 })
 
 # The 118th Congress: a file per state, with a space after the comma.
@@ -104,28 +142,45 @@ SLDU2022_ZIP = _zip({'25_MA_SLDU22.txt': _lines('GEOID,SLDUST', [
 
 FILES = {
     f'{BAF}BlockAssign_ST44_RI.zip': BAF_ZIP,
+    f'{BAF}BlockAssign_ST25_MA.zip': MA_BAF_ZIP,
     f'{BEF}2023/118-congressional-district-bef/cd118.zip': CD118_ZIP,
     f'{BEF}2025/119-congressional-district-befs/cd119.zip': CD119_ZIP,
     f'{BEF}2027/120-congressional-district-befs/cd120.zip': CD120_ZIP,
     f'{BEF}2023/2022-state-legislative-bef/sldu_2022.zip': SLDU2022_ZIP,
 }
 
-FIELDS = ['GEOID', 'STATE', 'COUNTY', 'POP100', 'HU100', 'AREALAND']
+FIELDS = ['GEOID', 'STATE', 'COUNTY', 'POP100', 'HU100', 'AREALAND',
+          'INTPTLAT', 'INTPTLON']
 
 
 class FakeServer:
-    """The files above, and TIGERweb's 2020 blocks by state."""
+    """The files above, and TIGERweb's 2020 blocks by state and ZCTAs by
+    bounding box.
+    """
 
     def __init__(self):
         self.downloads = []
+        self.zcta_queries = []
 
     def blocks(self, params):
         state = re.fullmatch(r"STATE='(\d\d)'", params['where']).group(1)
         return {'type': 'FeatureCollection', 'features': [
             {'type': 'Feature', 'geometry': None, 'properties': {
                 'GEOID': geoid, 'STATE': geoid[:2], 'COUNTY': geoid[2:5],
-                'POP100': pop, 'HU100': housing, 'AREALAND': land}}
+                'POP100': pop, 'HU100': housing, 'AREALAND': land,
+                # As TIGERweb gives them: signed strings.
+                'INTPTLON': f'{POINTS[geoid][0]:+.4f}',
+                'INTPTLAT': f'{POINTS[geoid][1]:+.4f}'}}
             for geoid, pop, housing, land in BLOCKS if geoid[:2] == state]}
+
+    def zctas(self, params):
+        self.zcta_queries.append(params)
+        x0, y0, x1, y1 = (float(v) for v in params['geometry'].split(','))
+        search = shapely.envelope(shapely.multipoints([(x0, y0), (x1, y1)]))
+        return {'type': 'FeatureCollection', 'features': [
+            {'type': 'Feature', 'properties': {'GEOID': geoid},
+             'geometry': shapely.geometry.mapping(shape)}
+            for geoid, shape in ZCTAS.items() if shape.intersects(search)]}
 
     def __call__(self, request):
         path = request.url.path
@@ -138,7 +193,14 @@ class FakeServer:
             doc = {'services': [{'name': 'TIGERweb/tigerWMS_Census2020',
                                  'type': 'MapServer'}]}
         elif path == CENSUS2020:
-            doc = {'layers': [{'id': 10, 'name': 'Census Blocks'}]}
+            doc = {'layers': [{'id': 10, 'name': 'Census Blocks'},
+                              {'id': 84, 'name': 'ZIP Code Tabulation Areas'}]}
+        elif path == f'{CENSUS2020}/84':
+            doc = {'name': 'ZIP Code Tabulation Areas', 'maxRecordCount': 1000,
+                   'fields': [{'name': 'GEOID',
+                               'type': 'esriFieldTypeString'}]}
+        elif path == f'{CENSUS2020}/84/query':
+            doc = self.zctas(params)
         elif path == f'{CENSUS2020}/10':
             doc = {'name': 'Census Blocks', 'maxRecordCount': 100000,
                    'fields': [{'name': f, 'type': 'esriFieldTypeString'}
@@ -361,12 +423,12 @@ async def test_async_crosswalk_matches_sync(client, server):
      '5-digit county or 10-digit county subdivision'),
     ({'controls': pd.Series({'4400A': 1})}, ValueError, '5-digit county'),
     ({'to_plan': None}, ValueError, 'Give the plan'),
+    ({'state': []}, ValueError, 'Give at least one state'),
 ])
 def test_invalid_crosswalks(client, kwargs, error, match):
-    kwargs = {'to_plan': 118, **kwargs}
+    kwargs = {'state': 'RI', 'to_plan': 118, **kwargs}
     with pytest.raises(error, match=match):
-        block_crosswalk(client, 'tract', 'congressional district',
-                        state='RI', **kwargs)
+        block_crosswalk(client, 'tract', 'congressional district', **kwargs)
 
 
 def test_empty_crosswalk(client, monkeypatch, server):
@@ -377,6 +439,86 @@ def test_empty_crosswalk(client, monkeypatch, server):
     assert list(crosswalk.columns) == ['FROM_GEOID', 'TO_GEOID',
                                        'AREALAND_PART', 'POPULATION',
                                        'WEIGHT']
+
+
+# ---------------------------------------------------------------------------
+# Geographies across state lines
+# ---------------------------------------------------------------------------
+
+def test_american_indian_areas(client):
+    assert {k: v for k, v in _assigned(
+        get_block_assignments(client, AIANNH, state='RI')).items() if v} == {
+        '440010001001000': '2415', '440010001001001': '2415',
+        '440010002001000': '0010', '440030003001000': '0010'}
+    reservations = get_block_assignments(client, AIANNH_RESERVATION,
+                                         state='RI')
+    assert {k: v for k, v in _assigned(reservations).items() if v} == {
+        '440010001001000': '2415R', '440010001001001': '2415R',
+        '440030003001000': '0010R'}
+    trust_land = get_block_assignments(client, AIANNH_TRUST_LAND, state='RI')
+    assert {k: v for k, v in _assigned(trust_land).items() if v} == {
+        '440010002001000': '0010T'}
+
+
+def test_zctas(client, server):
+    assert _assigned(get_block_assignments(client, ZCTA, state='RI')) == {
+        '440010001001000': '02801', '440010001001001': '02801',
+        '440010002001000': '02801', '440010002001001': '02801',
+        '440030003001000': '02802', '440030003001001': None,
+        '440030004001000': None}
+    assert server.downloads == []
+    # Full-resolution boundaries, in small pages.
+    assert [q['resultRecordCount'] for q in server.zcta_queries] == ['100']
+
+
+def test_zctas_of_a_state_without_blocks(client, server):
+    assert get_block_assignments(client, ZCTA, state='CT').empty
+    assert server.zcta_queries == []
+
+
+@pytest.mark.parametrize('level', [AIANNH, ZCTA])
+def test_crosswalks_across_state_lines(client, level):
+    source = '0010' if level == AIANNH else '02802'
+    # Within Rhode Island alone, the area's weights are shares of its
+    # Rhode Island part; with Massachusetts, of the whole area.
+    ri = _weights(block_crosswalk(client, level, 'county', state='RI'))
+    both = _weights(block_crosswalk(client, level, 'county',
+                                    state=['RI', 'MA']))
+    if level == AIANNH:
+        assert {k: v for k, v in ri.items() if k[0] == source} == {
+            (source, '44001'): 0.25, (source, '44003'): 0.75}
+        assert {k: v for k, v in both.items() if k[0] == source} == {
+            (source, '44001'): round(10 / 90, 9),
+            (source, '44003'): round(30 / 90, 9),
+            (source, '25001'): round(50 / 90, 9)}
+    else:
+        assert {k: v for k, v in ri.items() if k[0] == source} == {
+            (source, '44003'): 1.0}
+        assert {k: v for k, v in both.items() if k[0] == source} == {
+            (source, '44003'): 0.375, (source, '25001'): 0.625}
+        assert both[('02801', '44001')] == 1.0
+
+
+def test_repeated_states(client):
+    pd.testing.assert_frame_equal(
+        block_crosswalk(client, ZCTA, 'county', state=['RI', '44', 'ri']),
+        block_crosswalk(client, ZCTA, 'county', state='RI'))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('level', [AIANNH, ZCTA])
+async def test_async_across_state_lines(client, server, level):
+    expected = block_crosswalk(client, level, 'county', state=['RI', 'MA'])
+    assignments = get_block_assignments(client, level, state='RI')
+    async with make_client(cache=':memory:',
+                           transport=AsyncTransport(server),
+                           sync=False) as aclient:
+        result = await ablock_crosswalk(aclient, level, 'county',
+                                        state=['RI', 'MA'])
+        aassignments = await aget_block_assignments(aclient, level,
+                                                    state='RI')
+    pd.testing.assert_frame_equal(result, expected)
+    pd.testing.assert_frame_equal(aassignments, assignments)
 
 
 # ---------------------------------------------------------------------------
@@ -395,3 +537,20 @@ def test_live_west_virginia_districts():
     assert weights[('5403', '5401')] == 1.0
     sums = crosswalk.groupby('FROM_GEOID')['WEIGHT'].sum()
     assert sums.round(9).eq(1).all()
+
+
+@pytest.mark.network
+def test_live_zcta_across_state_lines():
+    # ZCTA 02861 (Pawtucket) crosses from Rhode Island into
+    # Massachusetts; its blocks in both states add up to TIGERweb's
+    # population for it.
+    with make_client(cache=':memory:') as client:
+        crosswalk = block_crosswalk(client, ZCTA, 'county',
+                                    state=['RI', 'MA'])
+        zcta = query_features(client, 'ZIP Code Tabulation Areas',
+                              vintage=2020, where="GEOID = '02861'",
+                              fields=('GEOID', 'POP100'), geometry=False)
+    parts = crosswalk[crosswalk['FROM_GEOID'] == '02861']
+    assert set(parts['TO_GEOID'].str[:2]) == {'25', '44'}
+    assert parts['POPULATION'].sum() == int(zcta['POP100'].iloc[0])
+    assert parts['WEIGHT'].sum() == pytest.approx(1)

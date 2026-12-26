@@ -18,6 +18,11 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
   exact crosswalks by block population between any two of those levels,
   counties, tracts and block groups.  District levels need an explicit
   plan.
+- `get_block_assignments` and `block_crosswalk` support American Indian,
+  Alaska Native and Native Hawaiian areas (the Census Data API's three
+  levels of them) and ZCTAs (by each block's internal point, from
+  TIGERweb's 2020 boundaries, which is exact).  `block_crosswalk`
+  accepts several states, for geographies that cross state lines.
 - `harmonize` moves congressional and state legislative district data
   between plans (on 2020 blocks: the 116th Congress and the 2018
   legislatures onward), and `district_plan` says which plan each ACS
