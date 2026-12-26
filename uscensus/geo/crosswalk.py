@@ -149,7 +149,8 @@ def _with_remainder(df: pd.DataFrame) -> pd.DataFrame:
     rest = 1 - placed[placed < 1 - _TOLERANCE]
     remainder = pd.DataFrame({'FROM_GEOID': rest.index, 'TO_GEOID': None,
                               'WEIGHT': rest.to_numpy()})
-    columns = [c for c in ('AREALAND_PART', 'POPULATION', 'WEIGHT')
+    columns = [c for c in ('AREALAND_PART', 'AREA_PART', 'POPULATION',
+                           'HOUSING_UNITS', 'WEIGHT')
                if c in df]
     df = pd.concat([df, remainder], ignore_index=True).groupby(
         ['FROM_GEOID', 'TO_GEOID'], dropna=False, sort=False)[columns].sum(
@@ -275,6 +276,7 @@ def apply_crosswalk(
         *,
         geoid: str = 'GEOID',
         counts: Sequence[str] = (),
+        moes: Sequence[str] = (),
 ) -> pd.DataFrame:
     """Move data to a crosswalk's target geographies.
 
@@ -283,6 +285,14 @@ def apply_crosswalk(
     target.  The part of a
     geography that goes to no target (e.g. outside every 2020 place) is
     dropped.  Rows whose geography isn't in the crosswalk pass through.
+
+    Margins of error of counts (`moes`) are moved as the ACS handbook
+    combines them for a sum (chapter 8, formula 1): each is multiplied by
+    its weight, and a target's margin is the square root of the sum of
+    their squares.  This treats the weights as exact and the source
+    geographies' estimates as independent, so it understates the
+    uncertainty somewhat; the Census Bureau publishes no better method
+    for estimates moved between geographies.
 
     Only counts can be split and added up.  Recompute rates, shares and
     medians from moved counts, or leave them: the other columns are kept
@@ -298,17 +308,28 @@ def apply_crosswalk(
             from Census Data API results.
         counts: The columns of counts (people, households, dollars of
             aggregate income, ...) to split and add up.
+        moes: The columns of the margins of error of counts, to move as
+            described above.
 
     Returns:
         A DataFrame with a row per target geography in the data, with
         the same columns.
 
+    Raises:
+        ValueError: A column is in both `counts` and `moes`.
+
     Example:
         ```python
         crosswalk = get_crosswalk(client, 'tract', 2010, 2020, state='RI')
         moved = apply_crosswalk(tracts_2010, crosswalk, counts=['P001001'])
+        moved = apply_crosswalk(acs_tracts, crosswalk,
+                                counts=['B01003_001E'],
+                                moes=['B01003_001M'])
         ```
     """
+    both = sorted(set(counts) & set(moes))
+    if both:
+        raise ValueError(f'Columns in both counts and moes: {both}')
     merged = df.merge(crosswalk[['FROM_GEOID', 'TO_GEOID', 'WEIGHT']],
                       how='left', left_on=geoid, right_on='FROM_GEOID',
                       indicator=True)
@@ -318,15 +339,40 @@ def apply_crosswalk(
     for column in counts:
         # Census Data API counts may be strings.
         merged[column] = pd.to_numeric(merged[column]) * merged['WEIGHT']
+    for column in moes:
+        merged[column] = (pd.to_numeric(merged[column])
+                          * merged['WEIGHT']) ** 2
     groups = merged.groupby('TO_GEOID', sort=False)
     result = groups[list(counts)].sum(min_count=1)
+    for column in moes:
+        result[column] = groups[column].sum(min_count=1) ** 0.5
     # A target that's one whole source keeps the other columns.
     whole = (groups.size() == 1) & (groups['WEIGHT'].first() == 1.0)
     for column in df.columns:
-        if column != geoid and column not in counts:
+        if column != geoid and column not in counts and column not in moes:
             result[column] = groups[column].first().where(whole)
     result.index.name = geoid
     return result.reset_index()[list(df.columns)]
+
+
+def _chain(first: pd.DataFrame, second: pd.DataFrame) -> pd.DataFrame:
+    """One crosswalk that applies `first`, then `second`: a source's
+    weight for a target is the sum, over the ways through `first`'s
+    targets, of the product of the weights.  `first`'s targets that are
+    not in `second` pass through, as `apply_crosswalk` passes them.
+    """
+    second = second[['FROM_GEOID', 'TO_GEOID', 'WEIGHT']].rename(
+        columns={'FROM_GEOID': 'MIDDLE', 'TO_GEOID': 'TARGET',
+                 'WEIGHT': 'STEP'})
+    merged = first[['FROM_GEOID', 'TO_GEOID', 'WEIGHT']].merge(
+        second, how='left', left_on='TO_GEOID', right_on='MIDDLE',
+        indicator=True)
+    through = merged['_merge'] == 'both'
+    merged['TO_GEOID'] = merged['TO_GEOID'].mask(through, merged['TARGET'])
+    merged['WEIGHT'] = merged['WEIGHT'].mask(
+        through, merged['WEIGHT'] * merged['STEP'])
+    return merged.groupby(['FROM_GEOID', 'TO_GEOID'], dropna=False,
+                          sort=False)['WEIGHT'].sum().reset_index()
 
 
 # ---------------------------------------------------------------------------

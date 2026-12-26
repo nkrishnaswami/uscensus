@@ -6,6 +6,27 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 [MIGRATING.md](https://github.com/nkrishnaswami/uscensus/blob/main/MIGRATING.md), which describes the changes by task.
 
+## [Unreleased]
+
+### Added
+- `area_weights` and `population_weights`/`apopulation_weights`
+  (`uscensus.geo.interpolation`): crosswalks between geographies that
+  no relationship file covers, such as school districts or areas drawn
+  locally, by the area of each overlap or by the 2010 or 2020 census
+  population (or housing units) of the blocks in it, from TIGERweb.
+  `controls=` scales each county's blocks to a year's population
+  estimates, for years between censuses.
+- `apply_crosswalk(..., moes=...)` and `harmonize(..., moes=...)` move
+  margins of error of counts: each is scaled by its weight, and a
+  target's margin is the square root of the sum of their squares
+  (handbook chapter 8, formula 1).
+
+### Changed
+- `harmonize` combines its steps into one crosswalk before applying it.
+  Counts are unchanged; a geography that one step splits and another
+  puts back together now keeps its other columns, and its whole margin
+  of error.
+
 ## [1.2.0] - 2026-12-26
 
 ### Added

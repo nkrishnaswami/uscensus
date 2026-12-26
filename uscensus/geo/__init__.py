@@ -14,6 +14,8 @@
    geographies, by land or population, and moving data with them.
  * `uscensus.geo.harmonization`: moving Census Data API results onto another
    year's geographies, to join them.
+ * `uscensus.geo.interpolation`: weights for moving data between
+   geographies that no crosswalk covers, by area or block population.
  * `uscensus.geo.maps`: attaching boundaries to Census Data API results,
    national maps, removing water, and choropleth maps.
  * `uscensus.geo.names`: matching names, as people write them, to
@@ -54,6 +56,11 @@ from uscensus.geo.harmonization import (
     aharmonize,
     census_geography,
     harmonize,
+)
+from uscensus.geo.interpolation import (
+    apopulation_weights,
+    area_weights,
+    population_weights,
 )
 from uscensus.geo.maps import (
     aerase_water,
@@ -104,8 +111,10 @@ __all__ = [
     'aget_zcta_relationships',
     'aharmonize',
     'alist_layers',
+    'apopulation_weights',
     'apply_crosswalk',
     'aquery_features',
+    'area_weights',
     'assign_zips',
     'awith_geometry',
     'census_geography',
@@ -132,6 +141,7 @@ __all__ = [
     'normalize_name',
     'normalize_zip',
     'plot_map',
+    'population_weights',
     'query_features',
     'recode_counties',
     'shift_states',
