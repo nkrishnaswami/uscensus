@@ -3,12 +3,13 @@
 [![PyPI](https://img.shields.io/pypi/v/uscensus)](https://pypi.org/project/uscensus/)
 [![Docs](https://img.shields.io/badge/docs-API-blue)](https://nkrishnaswami.github.io/uscensus/)
 
-This package fetches metadata for the Census Data API to make it easier to find relevant data sets and variables to query, and returns data as a Pandas dataframe. It also wraps the Census geocoder and the TIGERweb boundary services.
+This package fetches metadata for the Census Data API to make it easier to find relevant data sets and variables to query, and returns data as a Pandas dataframe. It also wraps the Census geocoder and the TIGERweb boundary services. For ACS estimates, it computes margins of error for derived estimates, tests differences for significance, and adjusts dollar amounts for inflation, following the Census Bureau's ACS handbook.
 
 The example notebooks show every part of the package:
 
 * [Data API example.ipynb](https://github.com/nkrishnaswami/uscensus/blob/main/Data%20API%20example.ipynb): finding, exploring and querying
-  datasets with `uscensus.data`, mapping the results, and tabulating microdata.
+  datasets with `uscensus.data`, margins of error, significance tests and
+  inflation adjustment, mapping the results, and tabulating microdata.
 * [Geography example.ipynb](https://github.com/nkrishnaswami/uscensus/blob/main/Geography%20example.ipynb): boundaries from TIGERweb and the
   cartographic boundary files, code lists, GNIS, and matching names to codes with
   `uscensus.geo`.
@@ -34,10 +35,16 @@ maps; the `maps` extra installs both:
 pip install "uscensus[maps]"
 ```
 
+`uscensus.data.get_cpi` needs openpyxl to read the Bureau of Labor Statistics'
+R-CPI-U-RS spreadsheet; the `inflation` extra installs it:
+```bash
+pip install "uscensus[inflation]"
+```
+
 To install a particular [GitHub release](https://github.com/nkrishnaswami/uscensus/releases),
 or the latest development version from the `main` branch, install from GitHub:
 ```bash
-pip install git+https://github.com/nkrishnaswami/uscensus@v1.0.2   # a release
+pip install git+https://github.com/nkrishnaswami/uscensus@v1.1.0   # a release
 pip install git+https://github.com/nkrishnaswami/uscensus           # main
 pip install "uscensus[maps] @ git+https://github.com/nkrishnaswami/uscensus"   # main, with maps
 ```
@@ -71,11 +78,12 @@ For estimates derived from ACS estimates, such as sums across counties,
 proportions and ratios, it approximates their margins of error by
 chapter 8
 ([Calculating Measures of Error for Derived Estimates](https://www.census.gov/content/dam/Census/library/publications/2020/acs/acs_general_handbook_2020_ch08.pdf)).
+
 `uscensus.data.inflation` converts dollar estimates of different vintages
 to the same year's dollars, by chapter 10
 ([Using Dollar-Denominated Data](https://www.census.gov/content/dam/Census/library/publications/2020/acs/acs_general_handbook_2020_ch10.pdf)),
 with price indexes from the Bureau of Labor Statistics. Its R-CPI-U-RS
-spreadsheet needs the `inflation` extra: `pip install uscensus[inflation]`.
+spreadsheet needs the `inflation` extra (see Installation).
 
 For detailed documentation, see the [Census Data API User Guide (PDF)](https://www.census.gov/content/dam/Census/data/developers/api-user-guide/api-guide.pdf).
 
