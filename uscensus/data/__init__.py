@@ -7,6 +7,9 @@
    `Dataset.variables` and `Dataset.geography`.
 3. Build and run the query with `QueryBuilder` (or
    `TabulationQueryBuilder` for microdata tabulations).
+4. Test differences between ACS estimates, and compute margins of
+   error for estimates derived from them (sums, proportions, ratios),
+   with `uscensus.data.moe`.
 
 ```python
 client = make_client(cache='census-cache.db', key=api_key)
@@ -25,6 +28,20 @@ With an async client, use `Catalog.aget_catalog`,
 `aquery`.
 """
 from uscensus.data.filters import filter_datasets
+from uscensus.data.moe import (
+    coefficient_of_variation,
+    confidence_interval,
+    difference_z_score,
+    moe_percent_change,
+    moe_product,
+    moe_proportion,
+    moe_ratio,
+    moe_sum,
+    period_overlap,
+    rescale_moe,
+    significant_difference,
+    standard_error,
+)
 from uscensus.data.query import (
     NoMatchingGeoLevelError,
     QueryBuilder,
@@ -44,7 +61,19 @@ __all__ = [
     'RecodeRange',
     'SpecialValue',
     'TabulationQueryBuilder',
+    'coefficient_of_variation',
+    'confidence_interval',
+    'difference_z_score',
     'filter_datasets',
+    'moe_percent_change',
+    'moe_product',
+    'moe_proportion',
+    'moe_ratio',
+    'moe_sum',
+    'period_overlap',
+    'rescale_moe',
     'search_variables_across',
+    'significant_difference',
     'special_values',
+    'standard_error',
 ]
