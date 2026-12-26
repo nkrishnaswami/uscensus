@@ -12,6 +12,8 @@
    with `uscensus.data.moe`.
 5. Convert dollar estimates of different vintages to the same year's
    dollars with `uscensus.data.inflation`.
+6. Follow a table's variables across vintages, whose IDs change, with
+   `variable_history` (`uscensus.data.history`).
 
 ```python
 client = make_client(cache='census-cache.db', key=api_key)
@@ -30,6 +32,7 @@ With an async client, use `Catalog.aget_catalog`,
 `aquery`.
 """
 from uscensus.data.filters import filter_datasets
+from uscensus.data.history import avariable_history, variable_history
 from uscensus.data.inflation import (
     C_CPI_U,
     CPI_U,
@@ -80,6 +83,7 @@ __all__ = [
     'TabulationQueryBuilder',
     'adjust_for_inflation',
     'aget_cpi',
+    'avariable_history',
     'coefficient_of_variation',
     'confidence_interval',
     'difference_p_value',
@@ -98,4 +102,5 @@ __all__ = [
     'significant_difference',
     'special_values',
     'standard_error',
+    'variable_history',
 ]

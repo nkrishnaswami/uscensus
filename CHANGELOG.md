@@ -9,6 +9,11 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 ## [Unreleased]
 
 ### Added
+- `variable_history` and `avariable_history` follow a table's variables
+  across vintages by their labels (same, normalized, a heading added or
+  removed, or a flagged fuzzy suggestion), since the Census Bureau
+  renumbers variables and reuses their IDs: `REUSED` marks where the
+  same ID means other data.
 - `get_block_assignments` and `block_crosswalk` (with async twins;
   `uscensus.geo.assignments`): each 2020 census block's place, county
   subdivision, voting district, school districts, and districts in
