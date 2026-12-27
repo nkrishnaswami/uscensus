@@ -3,7 +3,20 @@
 [![PyPI](https://img.shields.io/pypi/v/uscensus)](https://pypi.org/project/uscensus/)
 [![Docs](https://img.shields.io/badge/docs-API-blue)](https://nkrishnaswami.github.io/uscensus/)
 
-This package fetches metadata for the Census Data API to make it easier to find relevant data sets and variables to query, and returns data as a Pandas dataframe. It also wraps the Census geocoder and the TIGERweb boundary services. For ACS estimates, it computes margins of error for derived estimates, tests differences for significance, and adjusts dollar amounts for inflation, following the Census Bureau's ACS handbook.
+uscensus wraps the Census Bureau's web services (the Census Data API, TIGERweb and the geocoder) and returns pandas DataFrames and GeoDataFrames.
+
+| | What uscensus provides |
+|---|---|
+| **Finding data** | The Census Data API catalog, with ranked full-text search of datasets, tables and variables (also across vintages), and exact filters on metadata |
+| **Queries** | Query builders that check fields, tables and geographies against the dataset's metadata before sending; microdata tabulations with recodes; special values converted to NaN; geographies inside others (e.g. the tracts in a city) |
+| **Variables across vintages** | `variable_history` follows a table's variables by their labels when IDs are renumbered, and flags IDs reused for other data; `variable_renames` queries each vintage under the same names |
+| **Statistics** | The ACS handbook's methods: margins of error for sums, proportions, ratios, percent change and products (chapter 8); significance tests with an adjustment for overlapping periods, p-values, confidence intervals and multiple-comparison corrections (chapter 7); inflation adjustment with the R-CPI-U-RS or any BLS series (chapter 10) |
+| **Changing geographies** | `harmonize` moves counts and margins of error between vintages: county code changes since 1990, Connecticut's planning regions, the 2010–2020 census crosswalks, and congressional and state legislative districts across redistricting (116th–120th Congress) |
+| **Custom crosswalks** | Exact block-based crosswalks between places, county subdivisions, voting districts, school districts, American Indian areas, ZCTAs and district plans; weights by area or by block population for any other geographies, optionally scaled to population estimates |
+| **Boundaries and maps** | Any TIGERweb layer for any vintage, or the cartographic boundary files; boundaries attached to query results; national maps with Alaska, Hawaii and Puerto Rico moved into view, water removed, and choropleth plotting |
+| **Codes, names and ZIP codes** | State, county, county subdivision, place and GNIS code tables; fuzzy matching of place names to codes; ZCTA relationships and assigning ZIP codes to geographies |
+| **Geocoding** | The Census bulk geocoder (chunked, concurrent, with results saved as it goes), plus single address and coordinate lookups |
+| **Engineering** | Every operation in both synchronous and asynchronous forms; a SQLite cache that never stores the API key; one error hierarchy with retries; full type annotations; 100% line and branch test coverage; Python 3.11–3.14 |
 
 The example notebooks show every part of the package:
 
@@ -11,9 +24,10 @@ The example notebooks show every part of the package:
   datasets with `uscensus.data`, margins of error, significance tests,
   inflation adjustment, variables across vintages, mapping the results,
   and tabulating microdata.
-* [Geography example.ipynb](https://github.com/nkrishnaswami/uscensus/blob/main/Geography%20example.ipynb): boundaries from TIGERweb and the
-  cartographic boundary files, code lists, GNIS, and matching names to codes with
-  `uscensus.geo`.
+* [Geography example.ipynb](https://github.com/nkrishnaswami/uscensus/blob/main/Geography%20example.ipynb): boundaries, code lists,
+  matching names, ZIP codes, county changes, crosswalks, `harmonize`, block
+  assignments and district plans, and testing a change across vintages and
+  geographies.
 * [Maps example.ipynb](https://github.com/nkrishnaswami/uscensus/blob/main/Maps%20example.ipynb): mapping Census Data API results:
   attaching boundaries, national maps with Alaska, Hawaii and Puerto Rico moved,
   removing water, and choropleth maps.
@@ -61,9 +75,7 @@ The official Census API documention is at
   https://www.census.gov/developers/
 
 ## Census Data API
-The Census Data API is the first set of interfaces to which this package provides access. It covers the decennial census, American Community Survey, and other data sets for a variety of vintages.
-
-This package's `uscensus.data` module reads the Census Data API's [dataset catalog](https://api.census.gov/data.json) to identify the currently available data sets, fetches each data set's metadata (variables, groups, geographies) as it is needed, and caches responses in a database (e.g. SQLite). The catalog follows the [DCAT-US metadata schema](https://resources.data.gov/resources/dcat-us/) (formerly the Project Open Data schema).
+The Census Data API covers the decennial census, the American Community Survey and other datasets, for many vintages. `uscensus.data` reads its [dataset catalog](https://api.census.gov/data.json) (in the [DCAT-US schema](https://resources.data.gov/resources/dcat-us/)), fetches each dataset's metadata (variables, groups, geographies) when it is needed, and caches responses in SQLite.
 
 To find what to query, search at each level: `catalog.search('health insurance')`
 ranks datasets, `dataset.search_groups('median household income')` ranks a
