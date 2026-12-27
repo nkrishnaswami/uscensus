@@ -10,6 +10,7 @@ from uscensus.geo.gazetteer import (
     aget_gazetteer,
     get_gazetteer,
 )
+from uscensus.geo.tigerweb import geoid
 from uscensus.util.errors import CensusHTTPError
 from uscensus.util.webcache import make_client
 
@@ -205,9 +206,17 @@ def test_state_selects_from_the_national_file(client, server):
     assert districts.GEOID.tolist() == ['4401']
 
 
+def test_attrs(client):
+    tracts = get_gazetteer(client, 'tract', 2023, state='RI')
+    assert tracts.attrs == {'level': 'tract', 'vintage': 2023}
+    # Without geography code columns, geoid uses the GEOID column.
+    assert geoid(tracts).tolist() == ['44001030100']
+
+
 def test_levels_not_in_states(client):
     zctas = get_gazetteer(client, 'zcta', 2023)
     assert zctas.GEOID.tolist() == ['02861']
+    assert zctas.attrs['level'] == 'zip code tabulation area'
     cbsas = get_gazetteer(
         client, 'metropolitan statistical area/micropolitan statistical area',
         2023)

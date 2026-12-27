@@ -15,7 +15,8 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
   2010 census and every year from 2012: states, counties, county
   subdivisions, places, tracts, ZCTAs, congressional, state legislative
   and school districts, CBSAs, urban areas and American Indian areas.
-  `state=` uses a state's own file where there is one.
+  `state=` uses a state's own file where there is one.  Results record
+  their level and year in `attrs`, so `with_geometry` accepts them.
 
 ## [1.5.0.post1] - 2026-12-27
 

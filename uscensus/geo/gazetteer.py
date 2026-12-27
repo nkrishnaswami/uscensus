@@ -22,6 +22,10 @@ unlike a centroid, which can fall outside an irregular one.  The 2010
 files also have the census population and housing units (`POP10`,
 `HU10`).
 
+Results record their level and year in `attrs['level']` and
+`attrs['vintage']`, as Census Data API results do, so
+`uscensus.geo.with_geometry` can add boundaries to them.
+
 Each year's files are found from its directory listing, since their
 names vary (e.g. congressional districts are named after the Congress:
 `2023_Gaz_118CDs_national.zip`).  Columns keep the files' names; codes
@@ -180,7 +184,9 @@ class _Request:
         df = _read((yield f'{directory}{name}'))
         if self.state is not None:
             df = df[df['GEOID'].str[:2] == self.state]
-        return df.reset_index(drop=True)
+        df = df.reset_index(drop=True)
+        df.attrs = {'level': self.level, 'vintage': self.year}
+        return df
 
 
 # ---------------------------------------------------------------------------
@@ -225,6 +231,9 @@ def get_gazetteer(
         (e.g. places' `LSAD` and `FUNCSTAT`, CBSAs' `CSAFP` and
         `CBSA_TYPE`), some fewer (tracts and districts have no names),
         and files from 2025 add `GEOIDFQ` (e.g. `'0500000US44001'`).
+        `attrs['level']` and `attrs['vintage']` record the level and
+        year, as for Census Data API results, so the result can go to
+        `uscensus.geo.with_geometry`.
 
     Raises:
         ValueError: For an unknown level, a year without Gazetteer
