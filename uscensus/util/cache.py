@@ -38,6 +38,11 @@ import httpx
 _TRANSFER_HEADERS = frozenset({'content-encoding', 'content-length',
                                'transfer-encoding'})
 
+# How many seconds to wait for another process to finish with the cache
+# file.  Sessions share the default one, and storing files of hundreds of
+# megabytes can take longer than sqlite3's default of 5 seconds.
+_LOCK_TIMEOUT = 60
+
 
 # ---- Storage
 
@@ -106,7 +111,8 @@ class SqliteCache(Cache):
         # One connection, shared by the threads async clients use, with
         # a lock so only one uses it at a time.
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(self.path, check_same_thread=False)
+        self._db = sqlite3.connect(self.path, timeout=_LOCK_TIMEOUT,
+                                   check_same_thread=False)
         with self._lock, self._db:
             self._db.execute(
                 'CREATE TABLE IF NOT EXISTS responses ('

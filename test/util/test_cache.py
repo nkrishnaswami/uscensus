@@ -207,6 +207,13 @@ def test_sqlite_cache_persists_in_file(tmp_path):
     assert second.get('k') is None
 
 
+def test_sqlite_cache_waits_for_other_processes(tmp_path):
+    # sqlite3 gives up after 5 seconds by default.
+    cache = SqliteCache(tmp_path / 'cache.db')
+    assert cache._db.execute('PRAGMA busy_timeout').fetchone() == (60_000,)
+    cache.close()
+
+
 def test_sqlite_cache_threads():
     cache = SqliteCache()
 
