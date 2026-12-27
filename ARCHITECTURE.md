@@ -212,7 +212,7 @@ Tracts, counties and other levels in the block GEOID need only its prefix. Other
 
 An indexed SQLite table of the crosswalks was considered and rejected: it would be a second store to keep consistent with LODES releases. A way to bypass the cache was also rejected, since these files add a few hundred megabytes at most.
 
-Results on crosswalk levels have no `vintage`, because their geographies are those of the LODES release and not of one year.
+Blocks, and the levels their GEOIDs start with, are the 2020 census's. The crosswalks have more recent geographies, from the year of TIGER/Line files each LODES release uses: `CROSSWALK_VINTAGE`, which a live test checks against the release.
 
 ## Bulk geocoding
 

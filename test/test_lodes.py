@@ -7,6 +7,7 @@ import pytest
 from uscensus import lodes
 from uscensus.geo import geoid
 from uscensus.lodes import (
+    CROSSWALK_VINTAGE,
     LODES_URL,
     aget_lodes,
     aget_lodes_crosswalk,
@@ -14,7 +15,7 @@ from uscensus.lodes import (
     get_lodes_crosswalk,
 )
 from uscensus.util.errors import CensusHTTPError
-from uscensus.util.webcache import make_client
+from uscensus.util.webcache import fetch, make_client
 
 # ---------------------------------------------------------------------------
 # A fake LODES server
@@ -145,8 +146,8 @@ def test_blocks(client):
     assert list(df.columns) == ['GEOID', 'C000', 'CA01', 'CNS01']
     assert df.GEOID.tolist() == [B1, B2, B3, B4]
     assert df.C000.tolist() == [10, 5, 7, 3]
-    assert df.attrs == {'level': 'block', 'source_vintage': 2023,
-                        'vintage': 2020}
+    assert df.attrs == {'level': 'block', 'dataset': 'lodes',
+                        'source_vintage': 2023, 'vintage': 2020}
     # geoid uses the GEOID column.
     assert geoid(df).tolist() == [B1, B2, B3, B4]
 
@@ -176,8 +177,9 @@ def test_crosswalk_level_drops_blocks_in_none(client):
     df = get_lodes(client, 'rac', 'RI', 2023, segment='SE01',
                    job_type='JT01', level='place')
     assert dict(zip(df.GEOID, df.C000)) == {'4459000': 6}
-    # The geographies are the release's, so no vintage.
-    assert df.attrs == {'level': 'place', 'source_vintage': 2023}
+    # The places are more recent than the blocks.
+    assert df.attrs == {'level': 'place', 'dataset': 'lodes',
+                        'source_vintage': 2023, 'vintage': CROSSWALK_VINTAGE}
 
 
 def test_od_pairs(client):
@@ -328,3 +330,6 @@ def test_live_lodes():
     districts = get_lodes(client, 'od', 'RI', 2023,
                           level='congressional district')
     assert set(districts.WORK_GEOID) == {'4401', '4402'}
+    # CROSSWALK_VINTAGE is for this release: update both together.
+    version = fetch(client, f'{LODES_URL}ri/version.txt').text
+    assert 'Version 8.5' in version

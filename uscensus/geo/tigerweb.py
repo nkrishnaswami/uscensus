@@ -679,6 +679,19 @@ async def aget_boundaries(
     return _index_by_geoid(gdf, layer)
 
 
+def _has(df: pd.DataFrame, name: str) -> bool:
+    """Whether `df` has a column or a level of its index called `name`."""
+    return name in df.columns or name in df.index.names
+
+
+def _values(df: pd.DataFrame, name: str) -> pd.Series:
+    """The column or level of the index called `name`, as strings."""
+    if name in df.columns:
+        return df[name].astype(str)
+    return pd.Series(df.index.get_level_values(name), index=df.index
+                     ).astype(str)
+
+
 def geoid(df: pd.DataFrame, columns: Sequence[str] | None = None
           ) -> pd.Series:
     """Compute the GEOID of each row of Census Data API results,
@@ -688,6 +701,8 @@ def geoid(df: pd.DataFrame, columns: Sequence[str] | None = None
     (e.g. '1400000US36061007600'); otherwise the geography code columns
     are concatenated; and without those, a `GEOID` column is used as it
     is (as `uscensus.geo.apply_crosswalk` returns, without a `level`).
+    The codes and `GEOID` can also be levels of the index, as in
+    tabulations by geography.
 
     Args:
         df: Results from `QueryBuilder.query`.
@@ -710,14 +725,15 @@ def geoid(df: pd.DataFrame, columns: Sequence[str] | None = None
                 return ids.str.split('US', n=1).str[1].rename('GEOID')
     if columns is None:
         columns = df.attrs.get('geography')
-    if not columns and 'GEOID' in df.columns:
-        return df['GEOID'].astype(str).rename('GEOID')
+    if not columns and _has(df, 'GEOID'):
+        return _values(df, 'GEOID').rename('GEOID')
     if not columns:
         raise ValueError('No GEO_ID, ucgid or GEOID column, and no '
                          'geography columns given or recorded; pass '
                          'columns')
-    missing = [c for c in columns if c not in df.columns]
+    missing = [c for c in columns if not _has(df, c)]
     if missing:
         raise ValueError(f'Geography columns missing from df: {missing}')
-    ids = df[list(columns)].astype(str).agg(''.join, axis=1)
+    ids = pd.concat([_values(df, c) for c in columns], axis=1
+                    ).agg(''.join, axis=1)
     return ids.rename('GEOID')

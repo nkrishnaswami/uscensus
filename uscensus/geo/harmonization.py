@@ -59,6 +59,7 @@ from uscensus.geo.crosswalk import (
     apply_crosswalk,
     get_crosswalk,
 )
+from uscensus.geo.tigerweb import _has, _values
 from uscensus.geo.tigerweb import geoid as _geoid
 
 ZCTA = 'zip code tabulation area'
@@ -125,7 +126,8 @@ def census_geography(dataset: str, vintage: int, level: str) -> int | None:
     vintage uses: 2010 or 2020.
 
     Args:
-        dataset: The dataset's path, e.g. `'acs/acs5'` or `'dec/pl'`.
+        dataset: The dataset's path, e.g. `'acs/acs5'` or `'dec/pl'`, or
+            `'lodes'`.
         vintage: Its year.
         level: The geography level.
 
@@ -148,6 +150,8 @@ def census_geography(dataset: str, vintage: int, level: str) -> int | None:
         return None
     if dataset.startswith('dec/') and vintage in (2010, 2020):
         return vintage
+    if dataset == 'lodes' and vintage >= 2020:
+        return 2020
     if dataset.startswith('acs/'):
         # The 2020 ACS 5-year estimates are on 2020 tracts and 2010 ZCTAs.
         first_2020 = 2021 if level == ZCTA else 2020
@@ -451,15 +455,20 @@ def _prepare(
     if src.level != dst.level:
         raise ValueError(f'Cannot move {src.level} data onto {dst.level} '
                          'geographies')
-    if src.level == ZCTA:
-        ids = df[ZCTA].astype(str).rename('GEOID')
-    elif df.empty:
+    names = _LEVELS[src.level]
+    if df.empty:
         ids = pd.Series(dtype=str, name='GEOID')
+    elif _has(df, 'GEOID') and not all(_has(df, name) for name in names):
+        ids = _values(df, 'GEOID')
+    elif src.level == ZCTA:
+        ids = _values(df, ZCTA)
     else:
-        ids = _geoid(df, _LEVELS[src.level])
-    geography = {*df.attrs.get('geography', []), *_LEVELS[src.level]}
+        ids = _geoid(df, names)
+    geography = {*df.attrs.get('geography', []), *names}
     data = df.drop(columns=[c for c in df.columns
                             if c in geography]).assign(GEOID=ids)
+    # GEOID may have been in the index as well.
+    data = data.reset_index(drop=True)
     if src.level == ZCTA:
         # Before 2020, the ACS lists ZCTAs within states, so a ZCTA in two
         # states can be listed twice, with the same data.
@@ -472,7 +481,8 @@ def _prepare(
 
 
 def _finish(plan: _Plan, data: pd.DataFrame, data_downloads: dict,
-            counts: Sequence[str], moes: Sequence[str]) -> pd.DataFrame:
+            counts: Sequence[str], moes: Sequence[str],
+            keep_geoid: bool) -> pd.DataFrame:
     columns = ['GEOID', *[c for c in data.columns if c != 'GEOID']]
     data = data[columns]
     # The steps make one crosswalk, applied once, so that a geography
@@ -487,7 +497,8 @@ def _finish(plan: _Plan, data: pd.DataFrame, data_downloads: dict,
     data = apply_crosswalk(data, walk, counts=counts, moes=moes,
                            level=plan.level, vintage=plan.dst.vintage)
     _fill_geography(data, 'GEOID', plan.level, insert=True)
-    data = data.drop(columns='GEOID')
+    if not keep_geoid:
+        data = data.drop(columns='GEOID')
     data.attrs.update(dataset=plan.dst.dataset, source_vintage=source,
                       geography=_LEVELS[plan.level])
     return data.sort_values(_LEVELS[plan.level]).reset_index(drop=True)
@@ -523,7 +534,9 @@ def harmonize(
             weights query the Census Data API, so give it an API key.
         df: The results to move: counties, tracts, block groups, county
             subdivisions, places, ZCTAs, or congressional or state
-            legislative districts.  One row per geography.
+            legislative districts.  One row per geography, identified by
+            the geography code columns, or without them by a `GEOID`
+            column.
         to: The results to join to, or a year of the same dataset.
         counts: The columns of counts to split and add up.
         moes: The columns of the counts' margins of error, moved as
@@ -539,7 +552,7 @@ def harmonize(
     Returns:
         A DataFrame on the target's geographies, with the geography code
         columns (e.g. state, county, tract) first, then `df`'s other
-        columns, and the target's level, dataset and vintage in its
+        columns (with the new GEOIDs in `GEOID`, if it has one), and the target's level, dataset and vintage in its
         attrs.  The year of the data itself stays in
         `attrs['source_vintage']`: use it, not `attrs['vintage']`, to
         adjust dollar amounts for inflation
@@ -575,7 +588,7 @@ def harmonize(
                                               **plan.district_args(need[1]))
         else:
             downloads[need] = _get_table(client, need[1])
-    return _finish(plan, data, downloads, counts, moes)
+    return _finish(plan, data, downloads, counts, moes, _has(df, 'GEOID'))
 
 
 async def aharmonize(
@@ -599,4 +612,5 @@ async def aharmonize(
         else ablock_crosswalk(client, **plan.district_args(n[1]))
         if n[0] == 'districts' else _aget_table(client, n[1])
         for n in needs))
-    return _finish(plan, data, dict(zip(needs, results)), counts, moes)
+    return _finish(plan, data, dict(zip(needs, results)), counts, moes,
+                   _has(df, 'GEOID'))

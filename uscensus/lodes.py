@@ -43,8 +43,11 @@ whose crosswalks are each read.
 
 The blocks are the 2020 census's (LODES version 8), so results at
 block, block group, tract, county and state level record
-`attrs['vintage']` 2020, and the data's year in
-`attrs['source_vintage']`.
+`attrs['vintage']` 2020.  The crosswalks' geographies are more recent:
+results at those levels record `CROSSWALK_VINTAGE`.  The data's year is
+in `attrs['source_vintage']`.  Results can go on to
+`uscensus.geo.with_geometry` and, at the levels it handles other than
+districts, `uscensus.geo.harmonize`.
 """
 import asyncio
 import importlib.util
@@ -70,6 +73,11 @@ FIRST_YEAR = 2002
 
 # The census whose blocks LODES version 8 uses.
 BLOCK_VINTAGE = 2020
+
+# The year of the other geographies in the crosswalks: LODES 8.5 is based
+# on the 2025 TIGER/Line files (the technical document's "Geography
+# Vintage").  Update it for each release; a live test checks the release.
+CROSSWALK_VINTAGE = 2025
 
 # How many rows to read at a time: a few hundred megabytes of strings
 # at most, however large the file.
@@ -303,9 +311,13 @@ class _Request:
             # Geographies split across chunks: add up their parts.
             keys = [name for name, _ in self.columns.values()]
             result = result.groupby(keys, sort=True).sum().reset_index()
-        result.attrs = {'level': self.level, 'source_vintage': self.year}
-        if self.level in _PREFIX_LEVELS:
-            result.attrs['vintage'] = BLOCK_VINTAGE
+        result.attrs = {
+            'level': self.level,
+            'dataset': 'lodes',
+            'vintage': (BLOCK_VINTAGE if self.level in _PREFIX_LEVELS
+                        else CROSSWALK_VINTAGE),
+            'source_vintage': self.year,
+        }
         return result
 
     def _needed(self, chunk: pd.DataFrame, mappings: dict[str, pd.Series],
@@ -482,9 +494,9 @@ def get_lodes(
         `S000` and its segments in `'od'` files).  The geographies'
         GEOIDs are in `GEOID` (`'wac'`, `'rac'`), or `WORK_GEOID` and
         `HOME_GEOID` (`'od'`).  `attrs` record the `level`, the year
-        of the jobs (`source_vintage`) and, for block, block group,
-        tract, county and state levels, the year of the geographies
-        (`vintage`, 2020).
+        of the jobs (`source_vintage`) and the year of the geographies
+        (`vintage`: 2020 for blocks, block groups, tracts, counties and
+        states, and `CROSSWALK_VINTAGE` for others).
 
     Raises:
         ValueError: An unknown kind, job type, segment, part or level,

@@ -301,7 +301,10 @@ def combine_replicates(data: pd.DataFrame, by: str | Sequence[str]
     Returns:
         A row for each group, sorted: the `by` columns, `ESTIMATE`,
         `MOE`, `SE`, `CONTROLLED` and the replicates.  Rows with a
-        missing `by` value are left out.
+        missing `by` value are left out.  `attrs` keeps the dataset and
+        vintage, and the level if `by` includes `'GEOID'` with GEOIDs of
+        that level, so that `uscensus.geo.with_geometry` can use the
+        result.
 
     Example:
         The counties' estimates, from their tracts:
@@ -319,7 +322,20 @@ def combine_replicates(data: pd.DataFrame, by: str | Sequence[str]
     controlled = groups['CONTROLLED'].all()
     moe = replicate_moe(sums['ESTIMATE'], sums[REPLICATE_COLUMNS])
     moe = moe.mask((moe == 0) | (groups.size() == 1), published)
-    return _result(sums, moe.mask(controlled, 0), controlled).reset_index()
+    out = _result(sums, moe.mask(controlled, 0), controlled).reset_index()
+    out.attrs = dict(data.attrs)
+    if not ('GEOID' in keys and _on_level(out['GEOID'], data.attrs.get('level'))):
+        out.attrs.pop('level', None)
+    return out
+
+
+def _on_level(geoids: pd.Series, level: str | None) -> bool:
+    """Whether GEOIDs have the length of a level's, e.g. not if tracts'
+    were shortened to add them up to counties."""
+    if level not in GEOID_PARTS:
+        return False
+    length = sum(size for _, size in GEOID_PARTS[level])
+    return bool((geoids.str.len() == length).all())
 
 
 def replicate_ratio(numerator: pd.DataFrame, denominator: pd.DataFrame
@@ -335,8 +351,8 @@ def replicate_ratio(numerator: pd.DataFrame, denominator: pd.DataFrame
 
     Returns:
         `numerator`'s other columns, and the ratios' `ESTIMATE`, `MOE`,
-        `SE`, `CONTROLLED` (whether both estimates are) and replicates.
-        Multiply by 100 for percentages.
+        `SE`, `CONTROLLED` (whether both estimates are) and replicates,
+        with the `attrs` they share.  Multiply by 100 for percentages.
 
         Where every replicate equals the ratio, the margin is 0 if both
         estimates are controlled; for a ratio of 0, the numerator's
@@ -375,7 +391,10 @@ def replicate_ratio(numerator: pd.DataFrame, denominator: pd.DataFrame
     moe = moe.mask(moe == 0, fallback).mask(
         controlled & ratios['ESTIMATE'].notna(), 0)
     labels = numerator.drop(columns=_STATISTICS)
-    return pd.concat([labels, _result(ratios, moe, controlled)], axis=1)
+    out = pd.concat([labels, _result(ratios, moe, controlled)], axis=1)
+    out.attrs = {key: value for key, value in numerator.attrs.items()
+                 if denominator.attrs.get(key) == value}
+    return out
 
 
 def _result(estimates: pd.DataFrame, moe: pd.Series, controlled: pd.Series
