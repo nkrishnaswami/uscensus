@@ -6,6 +6,16 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 [MIGRATING.md](https://github.com/nkrishnaswami/uscensus/blob/main/MIGRATING.md), which describes the changes by task.
 
+## [1.5.0.post1] - 2026-12-27
+
+A post-release: only the documentation changed, not the code.
+
+### Changed
+- The README opens with a table of the package's features, after a
+  one-sentence summary, in place of a paragraph that listed some of them.
+  The Geography notebook's description covers everything it shows, and
+  the Census Data API section's first paragraphs are shorter.
+
 ## [1.5.0] - 2026-12-27
 
 ### Changed

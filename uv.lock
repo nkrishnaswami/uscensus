@@ -2722,7 +2722,7 @@ wheels = [
 
 [[package]]
 name = "uscensus"
-version = "1.5.0"
+version = "1.5.0.post1"
 source = { editable = "." }
 dependencies = [
     { name = "geopandas" },
