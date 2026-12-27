@@ -261,5 +261,9 @@ the offline tests.
 Build the API documentation with `uv run docs/build.py` (into `docs/_build`). It's
 published to GitHub Pages from `main` by `.github/workflows/docs.yml`.
 
+[ARCHITECTURE.md](https://github.com/nkrishnaswami/uscensus/blob/main/ARCHITECTURE.md) explains the
+package's design: requests and retries, caching, sync and async forms, and
+moving data between geographies.
+
 ## License
 Licensed under the [Apache License, Version 2.0](https://github.com/nkrishnaswami/uscensus/blob/main/LICENSE.txt).
