@@ -76,7 +76,7 @@ pip install "uscensus[lodes]"
 To install a particular [GitHub release](https://github.com/nkrishnaswami/uscensus/releases),
 or the latest development version from the `main` branch, install from GitHub:
 ```bash
-pip install git+https://github.com/nkrishnaswami/uscensus@v1.8.1   # a release
+pip install git+https://github.com/nkrishnaswami/uscensus@v1.9.0   # a release
 pip install git+https://github.com/nkrishnaswami/uscensus           # main
 pip install "uscensus[maps] @ git+https://github.com/nkrishnaswami/uscensus"   # main, with maps
 ```
