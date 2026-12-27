@@ -12,6 +12,12 @@ functions here take and return margins at that level; use
 numbers, NumPy arrays or pandas Series, except `moe_sum`, which
 combines a collection of margins, and `period_overlap`.
 
+The functions of two estimates take the estimates first and their
+margins only by keyword (e.g. `moe1=` and `moe2=`, or
+`numerator_moe=` and `denominator_moe=`): with four numbers in a row,
+an estimate followed by its own margin would give a plausible but
+wrong result.
+
 Compare estimates for periods of the same length (e.g. two 5-year
 estimates, not a 1-year estimate with a 5-year one), and prefer
 periods that do not overlap: consecutive 5-year estimates share 4 of
@@ -41,7 +47,8 @@ Example:
     women_moe = moe_sum(df['B12001_011M'])
     share = never_married / women
     share_moe = moe_proportion(never_married, women,
-                               never_married_moe, women_moe)
+                               numerator_moe=never_married_moe,
+                               denominator_moe=women_moe)
     ```
 
     To combine geographies by group, aggregate the margins with
@@ -213,6 +220,7 @@ def moe_sum(
 def moe_proportion(
         numerator: Any,
         denominator: Any,
+        *,
         numerator_moe: Any,
         denominator_moe: Any,
 ) -> Any:
@@ -237,7 +245,8 @@ def moe_proportion(
 
     Example:
         ```python
-        moe_proportion(203119, 630498, 5070, 831)  # 0.0080
+        moe_proportion(203119, 630498, numerator_moe=5070,
+                       denominator_moe=831)  # 0.0080
         ```
     """
     proportion = numerator / denominator
@@ -253,6 +262,7 @@ def moe_proportion(
 def moe_ratio(
         numerator: Any,
         denominator: Any,
+        *,
         numerator_moe: Any,
         denominator_moe: Any,
 ) -> Any:
@@ -272,7 +282,8 @@ def moe_ratio(
 
     Example:
         ```python
-        moe_ratio(226840, 203119, 5557, 5070)  # 0.039
+        moe_ratio(226840, 203119, numerator_moe=5557,
+                  denominator_moe=5070)  # 0.039
         ```
     """
     ratio = numerator / denominator
@@ -283,6 +294,7 @@ def moe_ratio(
 def moe_percent_change(
         current: Any,
         earlier: Any,
+        *,
         current_moe: Any,
         earlier_moe: Any,
 ) -> Any:
@@ -307,15 +319,18 @@ def moe_percent_change(
 
     Example:
         ```python
-        moe_percent_change(226840, 203119, 5557, 5070)  # 3.9
+        moe_percent_change(226840, 203119, current_moe=5557,
+                           earlier_moe=5070)  # 3.9
         ```
     """
-    return 100 * moe_ratio(current, earlier, current_moe, earlier_moe)
+    return 100 * moe_ratio(current, earlier, numerator_moe=current_moe,
+                           denominator_moe=earlier_moe)
 
 
 def moe_product(
         first: Any,
         second: Any,
+        *,
         first_moe: Any,
         second_moe: Any,
 ) -> Any:
@@ -335,7 +350,8 @@ def moe_product(
 
     Example:
         ```python
-        moe_product(74506512, 0.824, 228238, 0.001)  # 202289
+        moe_product(74506512, 0.824, first_moe=228238,
+                    second_moe=0.001)  # 202289
         ```
     """
     radicand = first ** 2 * second_moe ** 2 + second ** 2 * first_moe ** 2
@@ -425,9 +441,9 @@ def period_overlap(vintage1: int, vintage2: int, years: int) -> float:
 def difference_z_score(
         estimate1: Any,
         estimate2: Any,
+        *,
         moe1: Any,
         moe2: Any,
-        *,
         overlap: float = 0.0,
         moe_confidence: int = ACS_CONFIDENCE,
 ) -> Any:
@@ -460,7 +476,7 @@ def difference_z_score(
 
     Example:
         ```python
-        difference_z_score(12.6, 10.5, 0.2, 0.3)  # 9.581
+        difference_z_score(12.6, 10.5, moe1=0.2, moe2=0.3)  # 9.581
         ```
     """
     if not 0 <= overlap < 1:
@@ -496,9 +512,9 @@ def _like(values: np.ndarray, template: Any) -> Any:
 def difference_p_value(
         estimate1: Any,
         estimate2: Any,
+        *,
         moe1: Any,
         moe2: Any,
-        *,
         overlap: float = 0.0,
         moe_confidence: int = ACS_CONFIDENCE,
 ) -> Any:
@@ -530,10 +546,10 @@ def difference_p_value(
 
     Example:
         ```python
-        difference_p_value(10.8, 10.5, 0.2, 0.3)  # 0.171
+        difference_p_value(10.8, 10.5, moe1=0.2, moe2=0.3)  # 0.171
         ```
     """
-    z = difference_z_score(estimate1, estimate2, moe1, moe2,
+    z = difference_z_score(estimate1, estimate2, moe1=moe1, moe2=moe2,
                            overlap=overlap, moe_confidence=moe_confidence)
     return _like(_erfc(np.abs(np.asarray(z, dtype=float)) / math.sqrt(2)), z)
 
@@ -569,9 +585,9 @@ def _reject(p_values: np.ndarray, alpha: float, method: str) -> np.ndarray:
 def significant_difference(
         estimate1: Any,
         estimate2: Any,
+        *,
         moe1: Any,
         moe2: Any,
-        *,
         confidence: int = ACS_CONFIDENCE,
         overlap: float = 0.0,
         moe_confidence: int = ACS_CONFIDENCE,
@@ -624,8 +640,8 @@ def significant_difference(
 
     Example:
         ```python
-        significant_difference(12.6, 10.5, 0.2, 0.3)  # True
-        significant_difference(10.8, 10.5, 0.2, 0.3)  # False
+        significant_difference(12.6, 10.5, moe1=0.2, moe2=0.3)  # True
+        significant_difference(10.8, 10.5, moe1=0.2, moe2=0.3)  # False
         ```
 
         Other counties' median household income against one county's,
@@ -635,19 +651,19 @@ def significant_difference(
         others = df[df.county != '013']
         reference = df[df.county == '013'].iloc[0]
         significant_difference(others.B19013_001E, reference.B19013_001E,
-                               others.B19013_001M, reference.B19013_001M,
-                               method='holm')
+                               moe1=others.B19013_001M,
+                               moe2=reference.B19013_001M, method='holm')
         ```
     """
     critical = _z_score(confidence)
     if method is None:
-        z = difference_z_score(estimate1, estimate2, moe1, moe2,
+        z = difference_z_score(estimate1, estimate2, moe1=moe1, moe2=moe2,
                                overlap=overlap, moe_confidence=moe_confidence)
         return abs(z) > critical
     if method not in CORRECTIONS:
         raise ValueError(f'Unknown correction {method!r}: use one of '
                          f'{CORRECTIONS}')
-    p_values = difference_p_value(estimate1, estimate2, moe1, moe2,
+    p_values = difference_p_value(estimate1, estimate2, moe1=moe1, moe2=moe2,
                                   overlap=overlap,
                                   moe_confidence=moe_confidence)
     alpha = 1 - confidence / 100
