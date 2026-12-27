@@ -1237,9 +1237,9 @@ def test_set_geo_within_requests(httpx_client_full_sync,
                                      vintage=2022, min_share=0.5)
     params = [b._prepare_fetch_args()[0]['params']
               for b in builder._within_builders(inside)]
+    # One request for both counties' tracts, filtered when joined.
     assert [(p['for'], p['in']) for p in params] == [
-        ('tract:000100', 'state:36 county:001'),
-        ('tract:000200,000100', 'state:36 county:005')]
+        ('tract:*', 'state:36 county:001,005')]
     # The original builder is unchanged.
     assert builder.geo_for_level == '' and builder.geo_in == {}
 

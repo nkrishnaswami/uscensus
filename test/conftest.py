@@ -9,6 +9,15 @@ import pytest
 from uscensus.util.webcache import make_client
 
 _logger = logging.getLogger(__name__)
+
+
+@pytest.fixture(autouse=True)
+def _no_default_cache(monkeypatch) -> None:
+    """Turn off `make_client`'s default cache in every test, so that
+    fake servers' responses never reach the user's real cache, and
+    tests never depend on what it holds.
+    """
+    monkeypatch.setenv('USCENSUS_CACHE', '')
 resource_files = files('test.sample_data')
 
 

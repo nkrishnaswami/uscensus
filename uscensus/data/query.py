@@ -758,8 +758,8 @@ class QueryBuilder(QueryBuilderBase):
             builder.geometry = None
             builder.geo_in = {}
             builder.set_geo_for(self.within.level, *codes)
-            for name, code in geo_in.items():
-                builder.add_geo_in(name, code)
+            for name, codes in geo_in.items():
+                builder.add_geo_in(name, *codes)
             builders.append(builder)
         return builders
 

@@ -2,9 +2,9 @@
 area (CBSA), metropolitan division and combined statistical area (CSA).
 
 The Office of Management and Budget defines these areas from whole
-counties, and revises them every few years.  The Census Bureau
-publishes each revision's counties as a spreadsheet, the delineation
-file; the Census Data API has no county-in-CBSA level, so these are the
+counties, and revises them every few years; each revision is a
+delineation (see `metro_delineation`).  The Census Bureau publishes
+each delineation's counties as a spreadsheet, the delineation file; the Census Data API has no county-in-CBSA level, so these are the
 only source.  `get_delineation` reads one:
 
 ```python
@@ -112,6 +112,15 @@ _ORDER = ['GEOID', 'STATE', 'COUNTY', 'COUNTY_NAME', 'STATE_NAME',
 def metro_delineation(dataset: str, vintage: int) -> str:
     """Return which delineation a dataset's vintage uses for its
     metropolitan areas.
+
+    A delineation is the Office of Management and Budget's definition
+    of these areas at one time: which counties make up each CBSA,
+    metropolitan division and CSA, and their codes and titles.  OMB
+    issues a new delineation in a bulletin every few years (after each
+    census, and between censuses as population estimates change), and
+    each Census Bureau product adopts one, usually some years after it
+    is issued.  Data tabulated with different delineations can have
+    different areas under the same code or title.
 
     Args:
         dataset: The dataset's path, e.g. `'acs/acs5'` or `'dec/dhc'`.
