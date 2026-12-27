@@ -25,6 +25,9 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 - They also support urban areas, with the boundaries of the definition the
   data uses: the 2010 census's or the 2020 census's.  `contained_within` has a
   `dataset` argument for 2010 and 2020, when the ACS and the census differ.
+- `get_variance_replicates`, `combine_replicates` and `replicate_ratio`
+  (`uscensus.data.replicates`): exact margins of error for sums and ratios of ACS
+  5-year estimates, from the Census Bureau's Variance Replicate Tables.
 - Documentation of urban and rural data (`GEOCOMP`), of changes that make ACS
   years less comparable, and of the ACS data quality tables.
 

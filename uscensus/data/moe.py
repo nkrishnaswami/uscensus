@@ -48,7 +48,9 @@ The approximations for derived estimates ignore the covariance between
 the estimates combined, so a derived margin can be larger or smaller
 than one computed directly, and the difference grows with the number of
 estimates.  Prefer a published table that already has the combination
-(e.g. a collapsed table or a data profile) when there is one.
+(e.g. a collapsed table or a data profile) when there is one.  For some
+tables of 5-year estimates, `uscensus.data.replicates` gives exact
+margins; the Census Bureau advises it when combining more than four.
 
 A margin of error of -555555555 (annotation "*****") marks an estimate
 controlled to an independent estimate, whose margin may be treated as

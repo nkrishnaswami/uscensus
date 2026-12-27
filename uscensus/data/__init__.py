@@ -10,7 +10,8 @@
    `with_moe` adds margins of error for the ACS PUMS).
 4. Test differences between ACS estimates, and compute margins of
    error for estimates derived from them (sums, proportions, ratios),
-   with `uscensus.data.moe`.
+   with `uscensus.data.moe`; or exact ones, for some tables of 5-year
+   estimates, with `uscensus.data.replicates`.
 5. Convert dollar estimates of different vintages to the same year's
    dollars with `uscensus.data.inflation`.
 6. Follow a table's variables across vintages, whose IDs change, with
@@ -71,6 +72,12 @@ from uscensus.data.query import (
     RecodeRange,
     TabulationQueryBuilder,
 )
+from uscensus.data.replicates import (
+    aget_variance_replicates,
+    combine_replicates,
+    get_variance_replicates,
+    replicate_ratio,
+)
 from uscensus.data.search import search_variables_across
 from uscensus.data.specialvalues import SpecialValue, special_values
 from uscensus.data.wrappers import Catalog, Dataset, Group
@@ -90,13 +97,16 @@ __all__ = [
     'TabulationQueryBuilder',
     'adjust_for_inflation',
     'aget_cpi',
+    'aget_variance_replicates',
     'avariable_history',
     'coefficient_of_variation',
+    'combine_replicates',
     'confidence_interval',
     'difference_p_value',
     'difference_z_score',
     'filter_datasets',
     'get_cpi',
+    'get_variance_replicates',
     'inflation_factor',
     'moe_percent_change',
     'moe_product',
@@ -105,6 +115,7 @@ __all__ = [
     'moe_sum',
     'period_overlap',
     'replicate_moe',
+    'replicate_ratio',
     'rescale_moe',
     'search_variables_across',
     'significant_difference',

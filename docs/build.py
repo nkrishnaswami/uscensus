@@ -21,6 +21,7 @@ MODULES = [
     'uscensus.data.inflation',
     'uscensus.data.moe',
     'uscensus.data.query',
+    'uscensus.data.replicates',
     'uscensus.data.search',
     'uscensus.data.specialvalues',
     'uscensus.geo',
