@@ -39,6 +39,9 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 - In the 2019 ACS, the Census Data API gives every reservation the code `R`, and
   all trust land `T`.  `QueryBuilder` now returns their whole codes, and can
   select them by code.
+- Requests failed with `database is locked` when another session took more
+  than 5 seconds to write to the shared cache file.  They now wait up to a
+  minute.
 
 ## [1.7.0] - 2026-12-27
 
