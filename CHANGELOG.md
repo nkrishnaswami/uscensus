@@ -34,6 +34,11 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 - `geoid` uses a `GEOID` column when there is no `GEO_ID` or `ucgid`
   column and no recorded geography columns.
 
+### Fixed
+- `get_cpi(..., email=...)` no longer fails when uscensus is imported
+  from a source tree that was never installed (no package metadata for
+  the version in its User-Agent).
+
 ## [1.3.0] - 2026-12-26
 
 ### Added

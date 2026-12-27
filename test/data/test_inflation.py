@@ -6,6 +6,7 @@ import datetime
 import io
 import json
 from collections.abc import Iterator
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 
 import httpx
@@ -271,6 +272,16 @@ def test_get_cpi_invalid_years(client) -> None:
 # The R-CPI-U-RS spreadsheet
 
 
+def test_spreadsheet_user_agent_without_package_metadata(monkeypatch) -> None:
+    # Imported from a source tree that was never installed.
+    def missing(name: str) -> str:
+        raise PackageNotFoundError(name)
+
+    monkeypatch.setattr(inflation, 'version', missing)
+    assert inflation._spreadsheet_headers(EMAIL) == {
+        'User-Agent': f'uscensus/unknown ({EMAIL})'}
+
+
 def test_get_cpi_from_spreadsheet(client, bls) -> None:
     cpi = get_cpi(client, email=EMAIL)
     assert cpi.name == R_CPI_U_RS
@@ -360,16 +371,16 @@ async def test_aget_cpi_spreadsheet_refused() -> None:
 # Live tests
 
 
-def _bls_email() -> str | None:
+def _bls_setting(name: str) -> str | None:
     config = configparser.ConfigParser()
     config.read(Path('~/.census').expanduser())
-    return config.get('bls', 'email', fallback=None)
+    return config.get('bls', name, fallback=None)
 
 
 @pytest.mark.network
 def test_live_r_cpi_u_rs() -> None:
     """Needs a contact email in ~/.census ([bls] email = ...)."""
-    email = _bls_email()
+    email = _bls_setting('email')
     if not email:
         pytest.skip('No [bls] email in ~/.census')
     cpi = get_cpi(make_client(sync=True), email=email)
@@ -380,9 +391,12 @@ def test_live_r_cpi_u_rs() -> None:
 
 @pytest.mark.network
 def test_live_cpi_u() -> None:
+    """Uses the registration key in ~/.census ([bls] api_key = ...), if
+    any, for its higher daily limit."""
     try:
         cpi = get_cpi(make_client(sync=True), CPI_U, start_year=2022,
-                      end_year=2024)
+                      end_year=2024,
+                      registration_key=_bls_setting('api_key'))
     except (BLSError, CensusConnectionError) as e:  # e.g. the daily limit
         pytest.skip(f'BLS API unavailable: {e}')
     assert cpi.to_dict() == {2022: 292.655, 2023: 304.702, 2024: 313.689}
