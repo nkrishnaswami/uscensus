@@ -74,6 +74,9 @@ LAYERS = {
            'Oklahoma Tribal Statistical Areas',
            'State Designated Tribal Statistical Areas',
            'Tribal Designated Statistical Areas', 'Hawaiian Home Lands'])},
+    f'{ACS2023}/88': ('Urban Areas', ['GEOID', 'NAME'], [
+        _feature({'GEOID': '12345', 'NAME': 'Town, RI Urban Area'},
+                 box(-71.6, 41.7, -71.4, 41.9))]),
     f'{HYDRO}/1': ('Areal Hydrography', ['AREAWATER', 'NAME'], [
         # A big bay over half of Washington County.
         _feature({'AREAWATER': 5e8, 'NAME': 'Bay'},
@@ -265,6 +268,15 @@ def test_with_geometry_american_indian_areas(client, server, monkeypatch, most):
     parts = with_geometry(client, pd.DataFrame({'GEOID': ['0010R']}),
                           level=AIANNH_RESERVATION, vintage=2023)
     assert parts.geometry.iloc[0].equals(box(-71.5, 41.8, -71.4, 41.9))
+
+
+def test_with_geometry_urban_areas(client):
+    # The 2022 ACS uses the 2020 census's, which are in the 2023 service.
+    df = pd.DataFrame({'urban area': ['12345']})
+    df.attrs = {'geography': ['urban area'], 'level': 'urban area',
+                'vintage': 2022, 'dataset': 'acs/acs5'}
+    out = with_geometry(client, df)
+    assert out.geometry.iloc[0].equals(box(-71.6, 41.7, -71.4, 41.9))
 
 
 def test_with_geometry_without_any_geoids(client, server):
@@ -501,6 +513,10 @@ def test_maps_live():
     assert (dry_area <= area * 1.001).all()
     assert dry_area['row0'] < area['row0'] * 0.75
     assert len(shift_states(dry)) == 3
+    # The 2021 ACS uses the 2010 census's urban areas (here Santa Fe).
+    urban = with_geometry(client, pd.DataFrame({'GEOID': ['79363']}),
+                          level='urban area', vintage=2021)
+    assert urban.geometry.iloc[0].contains(Point(-105.94, 35.69))
     # A reservation in three states, with its trust land: its area is
     # the Gazetteer's for the two together.
     navajo = with_geometry(client, pd.DataFrame({'GEOID': ['2430']}),

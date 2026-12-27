@@ -13,10 +13,13 @@ from uscensus.geo.containment import (
     AIANNH,
     AIANNH_RESERVATION,
     AIANNH_TRUST_LAND,
+    GEOID_PARTS,
     MAX_CODES,
+    URBAN_AREA,
     _data_requests,
     _join_data,
     _Request,
+    level_layers,
 )
 from uscensus.util.webcache import make_client
 
@@ -58,6 +61,8 @@ LAYERS = {
         # Overlapping, but in another state's layer rows.
         _feature('36001000100', 'Census Tract 1', _box(1, 2, 0, 1), '36'),
     ]),
+    88: ('Urban Areas', [
+        _feature('12345', 'Town, RI Urban Area', _box(0, 3))]),
     2: ('2020 Census ZIP Code Tabulation Areas', [
         _feature('02901', 'ZCTA5 02901', _box(-1, 1)),
         _feature('02902', 'ZCTA5 02902', _box(1, 9))]),
@@ -279,6 +284,34 @@ async def test_acontained_within_american_indian_areas(client, aclient):
             contained_within(client, *args, vintage=2023, min_share=0))
 
 
+def test_contained_within_an_urban_area(client):
+    inside = contained_within(client, 'place', URBAN_AREA, '12345',
+                              vintage=2023)
+    assert inside['GEOID'].tolist() == ['4400100', '4400200']
+
+
+@pytest.mark.parametrize('vintage, dataset, census', [
+    (2012, 'acs/acs5', 2010), (2020, 'acs/acs5', 2010), (2021, None, 2010),
+    (2010, None, 2010), (2022, 'acs/acs1', 2020), ('2024', None, 2020)])
+def test_urban_area_layers_are_those_of_the_definition(vintage, dataset, census):
+    names = [name for name, _ in level_layers(URBAN_AREA, vintage, dataset)]
+    assert names == (['Urban Areas'] if census == 2020 else [
+        '2010 Census Urbanized Areas', '2010 Census Urban Clusters'])
+
+
+@pytest.mark.parametrize('vintage, dataset', [(2010, 'acs/acs5'), (2011, None)])
+def test_urban_areas_of_2000_have_no_boundaries(vintage, dataset):
+    with pytest.raises(ValueError, match='No urban area boundaries'):
+        level_layers(URBAN_AREA, vintage, dataset)
+
+
+def test_current_and_2020_census_urban_areas():
+    assert level_layers(URBAN_AREA, 'current') == [('Urban Areas', 'current')]
+    for dataset in (None, 'dec/dhc'):
+        assert level_layers(URBAN_AREA, 2020, dataset) == [
+            ('2020 Urban Areas', 2020)]
+
+
 def test_contained_within_nothing_inside(client):
     inside = contained_within(client, 'zip code tabulation area', 'place',
                               '4400200', vintage=2023, min_share=1)
@@ -330,33 +363,37 @@ async def test_acontained_within_matches_sync(client, aclient):
 # Census Data API requests and joins
 # ---------------------------------------------------------------------------
 
+def _requests(inside, level):
+    return _data_requests(inside, level, GEOID_PARTS[level])
+
+
 def _inside(*geoids):
     return pd.DataFrame({'GEOID': list(geoids), 'NAME': '',
                          'WITHIN': '4400100', 'SHARE': 1.0})
 
 
 def test_data_requests_group_by_enclosing_geographies():
-    requests = _data_requests(
+    requests = _requests(
         _inside('44007000100', '44007000200', '25005000300'), 'tract')
     assert requests == [
         ({'state': ['44'], 'county': ['007']}, ['000100', '000200']),
         ({'state': ['25'], 'county': ['005']}, ['000300'])]
-    assert _data_requests(_inside('02901', '02902'),
+    assert _requests(_inside('02901', '02902'),
                           'zip code tabulation area') == [
         ({}, ['02901', '02902'])]
-    assert _data_requests(_inside('4459000', '4419180'), 'place') == [
+    assert _requests(_inside('4459000', '4419180'), 'place') == [
         ({'state': ['44']}, ['59000', '19180'])]
 
 
 def test_data_requests_merge_counties_of_a_state():
     # One request for the tracts of two counties: the API takes a list
     # of counties only with a wildcard for the tracts.
-    requests = _data_requests(
+    requests = _requests(
         _inside('44007000100', '44009000300', '44007000200'), 'tract')
     assert requests == [
         ({'state': ['44'], 'county': ['007', '009']}, ['*'])]
     # Block groups in two tracts of a county likewise.
-    assert _data_requests(_inside('440070001001', '440070002002'),
+    assert _requests(_inside('440070001001', '440070002002'),
                           'block group') == [
         ({'state': ['44'], 'county': ['007'], 'tract': ['000100', '000200']},
          ['*'])]
@@ -364,13 +401,13 @@ def test_data_requests_merge_counties_of_a_state():
 
 def test_data_requests_use_a_wildcard_for_many_codes():
     many = _inside(*(f'44007{i:06d}' for i in range(MAX_CODES + 1)))
-    assert _data_requests(many, 'tract') == [
+    assert _requests(many, 'tract') == [
         ({'state': ['44'], 'county': ['007']}, ['*'])]
 
 
 def test_data_requests_check_geoids():
     with pytest.raises(ValueError, match='not a tract GEOID'):
-        _data_requests(_inside('4400100'), 'tract')
+        _requests(_inside('4400100'), 'tract')
 
 
 def test_join_data_filters_and_adds_shares():
@@ -381,7 +418,7 @@ def test_join_data_filters_and_adds_shares():
                   'level': 'tract'}
     inside = _inside('44007000100', '44007000200')
     inside.loc[1, 'SHARE'] = 0.6
-    joined = _join_data(data, inside, 'tract')
+    joined = _join_data(data, inside, GEOID_PARTS['tract'])
     assert joined.to_dict('list') == {
         'B01003_001E': [10, 20], 'state': ['44', '44'],
         'county': ['007', '007'], 'tract': ['000100', '000200'],
@@ -392,7 +429,7 @@ def test_join_data_filters_and_adds_shares():
 def test_join_data_needs_the_geography_columns():
     with pytest.raises(ValueError, match="not in data: \\['tract'\\]"):
         _join_data(pd.DataFrame({'state': ['44'], 'county': ['007']}),
-                   _inside('44007000100'), 'tract')
+                   _inside('44007000100'), GEOID_PARTS['tract'])
 
 
 @pytest.mark.network

@@ -87,6 +87,7 @@ from uscensus.geo.containment import (
     AIANNH,
     AIANNH_RESERVATION,
     AIANNH_TRUST_LAND,
+    URBAN_AREA,
     acontained_within,
     contained_within,
 )
@@ -159,6 +160,7 @@ __all__ = [
     'CBSA',
     'CSA',
     'METRO_DIVISION',
+    'URBAN_AREA',
     'Layer',
     'TigerWebError',
     'aassign_zips',

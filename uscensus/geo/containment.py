@@ -17,6 +17,12 @@ statistical area, together with any off-reservation trust land, as in
 the Census Data API; `AIANNH_RESERVATION` and `AIANNH_TRUST_LAND` are
 the parts by themselves.
 
+Urban areas (level `'urban area'`) are redefined after each census, so
+their boundaries are those of the definition the data uses: the 2010
+census's for the ACS of 2012 to 2021, and the 2020 census's from 2022
+and for the 2020 census.  The ACS of 2011 and earlier uses the 2000
+census's, which TIGERweb does not have.
+
 Each function has an `a`-prefixed async twin for async clients.
 """
 import asyncio
@@ -64,11 +70,30 @@ _RESERVATION_LAYERS = (
 )
 _TRUST_LAND_LAYERS = ('Off-Reservation Trust Lands', 'Hawaiian Home Lands')
 
+# The urban area level, as the Census Data API names it.
+URBAN_AREA = 'urban area'
+
+# The TIGERweb layers, with a vintage that has them, of the urban areas
+# each census defined.  They do not change between censuses, and the
+# services of some years (2021 and 2022) lack them.
+_URBAN_LAYERS: dict[int, tuple[tuple[str, int], ...]] = {
+    2010: (('2010 Census Urbanized Areas', 2019),
+           ('2010 Census Urban Clusters', 2019)),
+    2020: (('Urban Areas', 2023),),
+}
+
+# Those of the 2020 census itself, whose data uses the areas as first
+# published; one was corrected before the ACS used them.
+_URBAN_2020_CENSUS_LAYERS = (('2020 Urban Areas', 2020),)
+
+# The first ACS vintage to use the urban areas of each census.
+_URBAN_ACS_YEARS = {2010: 2012, 2020: 2022}
+
 # The TIGERweb layers of each Census Data API geography level.  Places
 # and core-based statistical areas each span two layers.  Names are
 # matched as by `find_layer` (an exact name, or a unique layer containing
 # it), since some change with the vintage (e.g. "118th Congressional
-# Districts").
+# Districts").  Those of urban areas are the latest: see `level_layers`.
 LAYERS: dict[str, tuple[str, ...]] = {
     'state': ('States',),
     'county': ('Counties',),
@@ -93,6 +118,7 @@ LAYERS: dict[str, tuple[str, ...]] = {
     AIANNH: _RESERVATION_LAYERS + _TRUST_LAND_LAYERS,
     AIANNH_RESERVATION: _RESERVATION_LAYERS,
     AIANNH_TRUST_LAND: _TRUST_LAND_LAYERS,
+    URBAN_AREA: ('Urban Areas',),
 }
 
 # The parts of each level's GEOID, outermost first, as (Census Data API
@@ -129,6 +155,7 @@ GEOID_PARTS: dict[str, tuple[tuple[str, int], ...]] = {
     AIANNH: ((AIANNH, 4),),
     AIANNH_RESERVATION: ((AIANNH_RESERVATION, 5),),
     AIANNH_TRUST_LAND: ((AIANNH_TRUST_LAND, 5),),
+    URBAN_AREA: ((URBAN_AREA, 5),),
 }
 
 # An equal-area projection (CONUS Albers), for comparing areas and for
@@ -153,6 +180,32 @@ MAX_CODES = 50
 # ---------------------------------------------------------------------------
 # TIGERweb's features for a level's geographies
 # ---------------------------------------------------------------------------
+
+def level_layers(level: str, vintage: int | str, dataset: str | None = None
+                 ) -> list[tuple[str, int | str]]:
+    """The names of a level's TIGERweb layers, and the vintage to find
+    each in, for data of a vintage.
+
+    `dataset` (e.g. `'acs/acs5'`) matters only for urban areas in 2010
+    and 2020, when the ACS still used the previous census's.  Without
+    it, they are the ones that year's census defined.
+    """
+    if level != URBAN_AREA or vintage == 'current':
+        return [(name, vintage) for name in LAYERS[level]]
+    year = int(vintage)
+    if not (dataset or '').startswith('acs/'):
+        if year == 2020:
+            return list(_URBAN_2020_CENSUS_LAYERS)
+        if year == 2010:
+            return list(_URBAN_LAYERS[2010])
+    censuses = [census for census, first in _URBAN_ACS_YEARS.items()
+                if year >= first]
+    if not censuses:
+        raise ValueError(
+            f'No urban area boundaries for {vintage}: its data uses the 2000 '
+            "census's urban areas, which TIGERweb does not have")
+    return list(_URBAN_LAYERS[max(censuses)])
+
 
 def _where_geoids(level: str, geoids: Iterable[str]) -> str:
     """The TIGERweb condition for geographies of a level by GEOID."""
@@ -323,6 +376,7 @@ def contained_within(
         *geoids: str,
         vintage: int | str = 'current',
         min_share: float = 0.5,
+        dataset: str | None = None,
 ) -> pd.DataFrame:
     """Find the geographies of one level inside others, by area.
 
@@ -344,6 +398,11 @@ def contained_within(
             geography to the one holding most of it; 1 only wholly
             contained ones (allowing for rounding, use e.g. 0.99); 0
             every one that overlaps.
+        dataset: The data you'll join to, e.g. `'acs/acs5'` (as in
+            `df.attrs['dataset']`).  It matters only for urban areas in
+            2010 and 2020, when the ACS still used those of the previous
+            census; by default, they are the ones that year's census
+            defined.
 
     Returns:
         A row per geography inside each containing one: `GEOID`,
@@ -353,7 +412,8 @@ def contained_within(
 
     Raises:
         ValueError: An unsupported level, no or invalid GEOIDs,
-            `min_share` outside 0 to 1, or a GEOID TIGERweb doesn't have.
+            `min_share` outside 0 to 1, a GEOID TIGERweb doesn't have, or
+            urban areas of a vintage it doesn't have.
         uscensus.geo.TigerWebError: TIGERweb reported an error.
 
     Example:
@@ -364,8 +424,10 @@ def contained_within(
         ```
     """
     request = _Request(level, within, geoids, min_share)
-    parent_layers = [find_layer(client, name, vintage) for name in LAYERS[request.within]]
-    child_layers = [find_layer(client, name, vintage) for name in LAYERS[request.level]]
+    parent_names = level_layers(request.within, vintage, dataset)
+    child_names = level_layers(request.level, vintage, dataset)
+    parent_layers = [find_layer(client, *name) for name in parent_names]
+    child_layers = [find_layer(client, *name) for name in child_names]
     parents = request.check_parents(_concat([
         query_features(client, layer, where=request.parent_where(),
                        fields=_FIELDS) for layer in parent_layers]))
@@ -382,14 +444,16 @@ async def acontained_within(
         *geoids: str,
         vintage: int | str = 'current',
         min_share: float = 0.5,
+        dataset: str | None = None,
 ) -> pd.DataFrame:
     """See `contained_within`."""
     request = _Request(level, within, geoids, min_share)
+    parent_names = level_layers(request.within, vintage, dataset)
+    child_names = level_layers(request.level, vintage, dataset)
     layers: list[Layer] = await asyncio.gather(*(
-        afind_layer(client, name, vintage)
-        for name in LAYERS[request.within] + LAYERS[request.level]))
-    parent_layers = layers[:len(LAYERS[request.within])]
-    child_layers = layers[len(LAYERS[request.within]):]
+        afind_layer(client, *name) for name in parent_names + child_names))
+    parent_layers = layers[:len(parent_names)]
+    child_layers = layers[len(parent_names):]
     parents = request.check_parents(_concat(await asyncio.gather(*(
         aquery_features(client, layer, where=request.parent_where(),
                         fields=_FIELDS) for layer in parent_layers))))
@@ -407,10 +471,25 @@ async def acontained_within(
 # Census Data API queries for the geographies found
 # ---------------------------------------------------------------------------
 
-def _data_requests(inside: pd.DataFrame, level: str
+def _query_parts(level: str, requires: list[str]
+                 ) -> tuple[tuple[str, int], ...]:
+    """The parts of a level's GEOID, as `GEOID_PARTS`, for a dataset in
+    which the level requires the `in` geographies `requires`.
+
+    Through 2018, the parts of American Indian areas were in the whole
+    area (e.g. `0010` and `R`); since then, one code has both (`0010R`).
+    """
+    if requires == [AIANNH]:
+        return ((AIANNH, 4), (level, 1))
+    return GEOID_PARTS[level]
+
+
+def _data_requests(inside: pd.DataFrame, level: str,
+                   parts: tuple[tuple[str, int], ...]
                    ) -> list[tuple[dict[str, list[str]], list[str]]]:
     """Group `contained_within` results into Census Data API requests:
-    (`in` geographies, `for` codes) pairs.
+    (`in` geographies, `for` codes) pairs, with the GEOIDs split into
+    `parts`.
 
     Geographies sharing their enclosing codes are one request for their
     own codes (`['*']` for too many).  Those whose enclosing codes
@@ -419,7 +498,6 @@ def _data_requests(inside: pd.DataFrame, level: str
     (the API allows a list there only with a `for` wildcard), whose
     results `_join_data` filters.
     """
-    parts = GEOID_PARTS[level]
     groups: dict[tuple[str, ...], list[str]] = {}
     for geoid in dict.fromkeys(inside['GEOID']):
         if len(geoid) != sum(width for _, width in parts):
@@ -451,12 +529,12 @@ def _data_requests(inside: pd.DataFrame, level: str
     return requests
 
 
-def _join_data(data: pd.DataFrame, inside: pd.DataFrame, level: str
-               ) -> pd.DataFrame:
+def _join_data(data: pd.DataFrame, inside: pd.DataFrame,
+               parts: tuple[tuple[str, int], ...]) -> pd.DataFrame:
     """Keep the rows of Census Data API results for the geographies
     `inside` holds, adding its `WITHIN` and `SHARE` columns.
     """
-    columns = [name for name, _ in GEOID_PARTS[level]]
+    columns = [name for name, _ in parts]
     missing = [c for c in columns if c not in data.columns]
     if missing:
         raise ValueError(f'Geography columns not in data: {missing}')
