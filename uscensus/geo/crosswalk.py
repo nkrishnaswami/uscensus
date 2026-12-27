@@ -279,17 +279,29 @@ def _population_weights(
 # Applying a crosswalk
 # ---------------------------------------------------------------------------
 
-def _check_unique(geoids: pd.Series) -> None:
+def _by_columns(by: str | Sequence[str]) -> list[str]:
+    return [by] if isinstance(by, str) else list(by)
+
+
+def _check_unique(df: pd.DataFrame, geoid: str, by: Sequence[str]) -> None:
     """Refuse data with several rows for a geography, e.g. one for each
-    variable, which would be added up as if they were parts of it."""
-    known = geoids.dropna()
-    repeated = known[known.duplicated()].unique()
+    variable, which would be added up as if they were parts of it, unless
+    the columns `by` tell them apart."""
+    if geoid in by:
+        raise ValueError(f'Leave {geoid!r} out of by: rows are always moved by '
+                         'geography')
+    missing = [column for column in by if column not in df.columns]
+    if missing:
+        raise ValueError(f'Columns in by missing from df: {missing}')
+    known = df.loc[df[geoid].notna(), [geoid, *by]]
+    repeated = known.loc[known.duplicated(), geoid].unique()
     if len(repeated):
         raise ValueError(
             'df has more than one row for some geographies, e.g. '
             f'{sorted(map(str, repeated))[:3]}.  If the rows are different '
-            'variables, move one variable at a time; if they are parts of '
-            'the geography, add them up first')
+            "variables, pass the column that tells them apart, e.g. "
+            "by='VARIABLE'; if they are parts of the geography, add them "
+            'up first')
 
 
 def apply_crosswalk(
@@ -299,6 +311,7 @@ def apply_crosswalk(
         geoid: str = 'GEOID',
         counts: Sequence[str] = (),
         moes: Sequence[str] = (),
+        by: str | Sequence[str] = (),
         level: str | None = None,
         vintage: int | None = None,
 ) -> pd.DataFrame:
@@ -335,7 +348,8 @@ def apply_crosswalk(
     `uscensus.geo.with_geometry` or `uscensus.geo.harmonize`.
 
     Args:
-        df: The data, one row per geography.
+        df: The data, one row per geography, or for each combination of
+            geography and `by`.
         crosswalk: From `get_crosswalk` or
             `uscensus.geo.county_crosswalk`: `FROM_GEOID`, `TO_GEOID` and
             `WEIGHT`.
@@ -345,6 +359,12 @@ def apply_crosswalk(
             aggregate income, ...) to split and add up.
         moes: The columns of the margins of error of counts, to move as
             described above.
+        by: The column or columns that tell apart the rows for a
+            geography, e.g. `'VARIABLE'` for a table from
+            `uscensus.data.get_variance_replicates`.  Each value's rows
+            are moved separately, and the columns are kept.  Include
+            columns that describe the value to keep them too, e.g.
+            `['VARIABLE', 'TITLE']`.
         level: The Census Data API level of the targets (e.g.
             `'tract'`), to record in `attrs['level']`.  Its geography
             code columns that `df` has (e.g. `state`, `county` and
@@ -355,12 +375,14 @@ def apply_crosswalk(
             `attrs['vintage']`.
 
     Returns:
-        A DataFrame with a row per target geography in the data, with
-        the same columns.
+        A DataFrame with a row per target geography in the data (for
+        each value of `by`), with the same columns.
 
     Raises:
-        ValueError: `df` has more than one row for a geography, a column
-            is in both `counts` and `moes`, or `level` is not a level
+        ValueError: `df` has more than one row for a geography (and value
+            of `by`), a column is in more than one of `counts`, `moes` and
+            `by`, a `by` column is missing or identifies the geography,
+            or `level` is not a level
             whose GEOIDs can be split into codes.
 
     Example:
@@ -376,12 +398,18 @@ def apply_crosswalk(
     both = sorted(set(counts) & set(moes))
     if both:
         raise ValueError(f'Columns in both counts and moes: {both}')
+    by = _by_columns(by)
     if level is not None and level not in GEOID_PARTS:
         raise ValueError(
             f'Cannot split GEOIDs of level {level!r} into codes: expected '
             f'one of {", ".join(map(repr, GEOID_PARTS))}')
-    _check_unique(df[geoid])
+    _check_unique(df, geoid, by)
     parts = [part for part, _ in GEOID_PARTS[level]] if level else []
+    identifying = {*_IDENTIFIERS, *df.attrs.get('geography', ()), *parts}
+    wrong = sorted({*by} & {*identifying, *counts, *moes})
+    if wrong:
+        raise ValueError(f'Columns in by that identify the geography, or are '
+                         f'in counts or moes: {wrong}')
     merged = df.merge(crosswalk[['FROM_GEOID', 'TO_GEOID', 'WEIGHT']],
                       how='left', left_on=geoid, right_on='FROM_GEOID',
                       indicator=True)
@@ -394,7 +422,10 @@ def apply_crosswalk(
     for column in moes:
         merged[column] = (pd.to_numeric(merged[column])
                           * merged['WEIGHT']) ** 2
-    groups = merged.groupby('TO_GEOID', sort=False)
+    # Parts with no target are dropped, but not rows with a missing value
+    # in `by`.
+    groups = merged[merged['TO_GEOID'].notna()].groupby(
+        ['TO_GEOID', *by], sort=False, dropna=False)
     result = groups[list(counts)].sum(min_count=1)
     for column in moes:
         result[column] = groups[column].sum(min_count=1) ** 0.5
@@ -402,14 +433,13 @@ def apply_crosswalk(
     # identifying ones only if it also keeps the source's GEOID.
     whole = (groups.size() == 1) & (groups['WEIGHT'].first() == 1.0)
     sources = groups[geoid].first()
-    same = whole & (sources == sources.index)
-    identifying = {*_IDENTIFIERS, *df.attrs.get('geography', ()), *parts}
+    same = whole & (sources == sources.index.get_level_values('TO_GEOID'))
     for column in df.columns:
-        if column != geoid and column not in counts and column not in moes:
+        if column not in (geoid, *by, *counts, *moes):
             result[column] = groups[column].first().where(
                 same if column in identifying else whole)
-    result.index.name = geoid
-    out = result.reset_index()[list(df.columns)]
+    out = result.reset_index().rename(columns={'TO_GEOID': geoid})[
+        list(df.columns)]
     attrs = {key: value for key, value in df.attrs.items()
              if key not in _GEOGRAPHY_ATTRS}
     if df.attrs.get('vintage') is not None:

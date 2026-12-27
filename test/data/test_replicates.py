@@ -218,6 +218,17 @@ def test_combine_replicates_special_cases():
         'controlled': True, 'one': False, 'zeros': False}
 
 
+def test_unknown_controls_are_not_controlled():
+    # As harmonize leaves them for geographies split or merged.
+    df = _estimates(('a', 10, 5, False, _around(10, 1)),
+                    ('a', 20, 5, False, _around(20, 2)))
+    df['CONTROLLED'] = pd.Series([None, True], dtype=object)
+    assert combine_replicates(df, 'KEY')['MOE'].tolist() == pytest.approx(
+        [9.87])
+    out = replicate_ratio(df, df.assign(CONTROLLED=True, ESTIMATE=40))
+    assert out['CONTROLLED'].tolist() == [False, True]
+
+
 def test_attrs_kept_for_maps(client):
     df = get_variance_replicates(client, 'B25003', 'county', 2023)
     assert combine_replicates(df, ['GEOID', 'VARIABLE']).attrs == df.attrs

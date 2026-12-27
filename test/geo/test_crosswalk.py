@@ -388,6 +388,48 @@ def test_apply_crosswalk_refuses_repeated_geographies():
     assert apply_crosswalk(df, crosswalk, counts=['pop'])['pop'].tolist() == [10]
 
 
+def test_apply_crosswalk_by():
+    crosswalk = pd.DataFrame({'FROM_GEOID': ['A', 'A', 'B', 'C', 'C'],
+                              'TO_GEOID': ['X', 'Y', 'Y', 'Z', None],
+                              'WEIGHT': [0.5, 0.5, 1.0, 0.4, 0.6]})
+    df = pd.DataFrame({
+        'VARIABLE': ['all', 'part'] * 3 + ['all', None],
+        'GEOID': ['A', 'A', 'B', 'B', 'C', 'C', 'D', 'D'],
+        'pop': [10, 4, 7, 2, 5, 10, 1, 3], 'moe': [6, 8, 4, 3, 5, 10, 1, 2],
+        'note': list('abcdefgh')})
+    out = apply_crosswalk(df, crosswalk, counts=['pop'], moes=['moe'],
+                          by='VARIABLE')
+    assert list(out.columns) == list(df.columns)
+    # The same as each variable by itself.
+    for variable in ('all', 'part'):
+        one = apply_crosswalk(df[df.VARIABLE == variable], crosswalk,
+                              counts=['pop'], moes=['moe'])
+        pd.testing.assert_frame_equal(
+            out[out.VARIABLE == variable].reset_index(drop=True),
+            one.assign(VARIABLE=variable), check_dtype=False)
+    # A row with a missing value is moved too.
+    assert out[out.VARIABLE.isna()][['GEOID', 'pop', 'note']].values.tolist(
+        ) == [['D', 3, 'h']]
+    assert len(out) == 8
+
+
+@pytest.mark.parametrize('by,match', [
+    ('nothing', 'missing from df'),
+    (['VARIABLE', 'pop'], "counts or moes: .'pop'"),
+    ('GEOID', 'Leave .* out of by'),
+    ('ucgid', 'identify the geography'),
+    ('YEAR', 'more than one row'),
+])
+def test_apply_crosswalk_invalid_by(by, match):
+    crosswalk = pd.DataFrame({'FROM_GEOID': ['A'], 'TO_GEOID': ['X'],
+                              'WEIGHT': [1.0]})
+    df = pd.DataFrame({'GEOID': ['A', 'A'], 'VARIABLE': ['a', 'b'],
+                       'YEAR': [1, 1], 'pop': [1, 2],
+                       'ucgid': ['0500000USA', '0500000USB']})
+    with pytest.raises(ValueError, match=match):
+        apply_crosswalk(df, crosswalk, counts=['pop'], by=by)
+
+
 def test_apply_crosswalk_margins_of_error():
     crosswalk = pd.DataFrame({
         'FROM_GEOID': ['A', 'A', 'A', 'B', 'C'],

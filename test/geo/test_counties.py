@@ -77,6 +77,13 @@ def test_recode_counties():
     assert recoded.loc['36061', 'median_age'] == 37.0
 
 
+def test_recode_counties_by():
+    df = pd.DataFrame({'GEOID': ['46113'] * 2, 'VARIABLE': ['a', 'b'],
+                       'pop': [5, 2]})
+    recoded = recode_counties(df, 2010, 2022, counts=['pop'], by='VARIABLE')
+    assert recoded.values.tolist() == [['46102', 'a', 5], ['46102', 'b', 2]]
+
+
 def test_recode_counties_codes_margins_and_attrs():
     df = pd.DataFrame({'state': ['46', '02'], 'county': ['113', '261'],
                        'GEOID': ['46113', '02261'],

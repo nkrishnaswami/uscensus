@@ -244,6 +244,7 @@ def recode_counties(
         geoid: str = 'GEOID',
         counts: Sequence[str] = (),
         moes: Sequence[str] = (),
+        by: str | Sequence[str] = (),
 ) -> pd.DataFrame:
     """Recode county data from `from_year`'s counties to `to_year`'s.
 
@@ -271,6 +272,8 @@ def recode_counties(
             aggregate income, ...) to split and add up.
         moes: The columns of the margins of error of counts, to move as
             `uscensus.geo.apply_crosswalk` does.
+        by: The column or columns that tell apart the rows for a county,
+            as for `uscensus.geo.apply_crosswalk`.
 
     Returns:
         A DataFrame with a row per county of `to_year` in the data, with
@@ -278,7 +281,7 @@ def recode_counties(
 
     Raises:
         ValueError: `to_year` is before `from_year`, or `df` has more
-            than one row for a county.
+            than one row for a county (and value of `by`).
 
     Example:
         ```python
@@ -289,5 +292,5 @@ def recode_counties(
         ```
     """
     return apply_crosswalk(df, county_crosswalk(from_year, to_year),
-                           geoid=geoid, counts=counts, moes=moes,
+                           geoid=geoid, counts=counts, moes=moes, by=by,
                            level='county', vintage=to_year)

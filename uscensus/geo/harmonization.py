@@ -51,6 +51,7 @@ from uscensus.geo.containment import GEOID_PARTS
 from uscensus.geo.counties import county_changes, county_crosswalk
 from uscensus.geo.crosswalk import (
     _IDENTIFIERS,
+    _by_columns,
     _chain,
     _check_unique,
     _fill_geography,
@@ -446,6 +447,7 @@ def _prepare(
         dataset: str | None,
         vintage: int | None,
         weight: str | None,
+        by: Sequence[str],
 ) -> tuple[_Plan, pd.DataFrame]:
     src = _Side.of(df, level, dataset, vintage)
     if isinstance(to, pd.DataFrame):
@@ -475,33 +477,35 @@ def _prepare(
         data = data.drop_duplicates(
             [c for c in data.columns
              if c not in ('state', 'NAME', *_IDENTIFIERS)])
-    _check_unique(data['GEOID'])
+    _check_unique(data, 'GEOID', by)
     states = [] if src.level == ZCTA else sorted(ids.str[:2].unique())
     return _Plan(src, dst, weight, states), data
 
 
 def _finish(plan: _Plan, data: pd.DataFrame, data_downloads: dict,
             counts: Sequence[str], moes: Sequence[str],
-            keep_geoid: bool) -> pd.DataFrame:
+            by: Sequence[str], keep_geoid: bool) -> pd.DataFrame:
     columns = ['GEOID', *[c for c in data.columns if c != 'GEOID']]
     data = data[columns]
     # The steps make one crosswalk, applied once, so that a geography
     # split by one step and put back together by another keeps its
     # whole margin of error.
-    walk = pd.DataFrame({'FROM_GEOID': data['GEOID'],
-                         'TO_GEOID': data['GEOID'], 'WEIGHT': 1.0})
+    ids = data['GEOID'].drop_duplicates()
+    walk = pd.DataFrame({'FROM_GEOID': ids, 'TO_GEOID': ids, 'WEIGHT': 1.0})
     for step in plan.steps(data_downloads):
         reached = walk['TO_GEOID'].dropna().drop_duplicates()
         walk = _chain(walk, _expand(step, reached))
     source = data.attrs.get('source_vintage', plan.src.vintage)
-    data = apply_crosswalk(data, walk, counts=counts, moes=moes,
+    data = apply_crosswalk(data, walk, counts=counts, moes=moes, by=by,
                            level=plan.level, vintage=plan.dst.vintage)
     _fill_geography(data, 'GEOID', plan.level, insert=True)
     if not keep_geoid:
         data = data.drop(columns='GEOID')
     data.attrs.update(dataset=plan.dst.dataset, source_vintage=source,
                       geography=_LEVELS[plan.level])
-    return data.sort_values(_LEVELS[plan.level]).reset_index(drop=True)
+    # Each geography's rows keep their order.
+    return data.sort_values(_LEVELS[plan.level], kind='stable',
+                            ignore_index=True)
 
 
 def harmonize(
@@ -511,6 +515,7 @@ def harmonize(
         *,
         counts: Sequence[str] = (),
         moes: Sequence[str] = (),
+        by: str | Sequence[str] = (),
         weight: str | None = None,
         level: str | None = None,
         dataset: str | None = None,
@@ -534,13 +539,17 @@ def harmonize(
             weights query the Census Data API, so give it an API key.
         df: The results to move: counties, tracts, block groups, county
             subdivisions, places, ZCTAs, or congressional or state
-            legislative districts.  One row per geography, identified by
+            legislative districts.  One row per geography
+            (and value of `by`), identified by
             the geography code columns, or without them by a `GEOID`
             column.
         to: The results to join to, or a year of the same dataset.
         counts: The columns of counts to split and add up.
         moes: The columns of the counts' margins of error, moved as
             `uscensus.geo.apply_crosswalk` moves them.
+        by: The column or columns that tell apart the rows for a
+            geography, e.g. `'VARIABLE'`, as for
+            `uscensus.geo.apply_crosswalk`.
         weight: `'population'` (the default for tracts and block groups,
             and the only choice for districts) or `'land'` (the default,
             and only choice, for others).
@@ -562,7 +571,8 @@ def harmonize(
     Raises:
         ValueError: The level, dataset or vintage is unknown or
             unsupported, the levels differ, `df` has more than one row
-            for a geography, or a district plan is not on 2020 census
+            for a geography (and value of `by`), a `by` column is missing
+            or not allowed, or a district plan is not on 2020 census
             blocks.
 
     Example:
@@ -577,7 +587,8 @@ def harmonize(
                           counts=['B01003_001E'], moes=['B01003_001M'])
         ```
     """
-    plan, data = _prepare(df, to, level, dataset, vintage, weight)
+    by = _by_columns(by)
+    plan, data = _prepare(df, to, level, dataset, vintage, weight, by)
     downloads = {}
     for need in plan.downloads():
         if need[0] == 'crosswalk':
@@ -588,7 +599,8 @@ def harmonize(
                                               **plan.district_args(need[1]))
         else:
             downloads[need] = _get_table(client, need[1])
-    return _finish(plan, data, downloads, counts, moes, _has(df, 'GEOID'))
+    return _finish(plan, data, downloads, counts, moes, by,
+                   _has(df, 'GEOID'))
 
 
 async def aharmonize(
@@ -598,13 +610,15 @@ async def aharmonize(
         *,
         counts: Sequence[str] = (),
         moes: Sequence[str] = (),
+        by: str | Sequence[str] = (),
         weight: str | None = None,
         level: str | None = None,
         dataset: str | None = None,
         vintage: int | None = None,
 ) -> pd.DataFrame:
     """See `harmonize`."""
-    plan, data = _prepare(df, to, level, dataset, vintage, weight)
+    by = _by_columns(by)
+    plan, data = _prepare(df, to, level, dataset, vintage, weight, by)
     needs = plan.downloads()
     results = await asyncio.gather(*(
         aget_crosswalk(client, **plan.crosswalk_args(n[1]))
@@ -612,5 +626,5 @@ async def aharmonize(
         else ablock_crosswalk(client, **plan.district_args(n[1]))
         if n[0] == 'districts' else _aget_table(client, n[1])
         for n in needs))
-    return _finish(plan, data, dict(zip(needs, results)), counts, moes,
+    return _finish(plan, data, dict(zip(needs, results)), counts, moes, by,
                    _has(df, 'GEOID'))
