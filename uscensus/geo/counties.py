@@ -277,7 +277,8 @@ def recode_counties(
         the same columns.
 
     Raises:
-        ValueError: `to_year` is before `from_year`.
+        ValueError: `to_year` is before `from_year`, or `df` has more
+            than one row for a county.
 
     Example:
         ```python

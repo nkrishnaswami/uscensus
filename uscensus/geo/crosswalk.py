@@ -279,6 +279,19 @@ def _population_weights(
 # Applying a crosswalk
 # ---------------------------------------------------------------------------
 
+def _check_unique(geoids: pd.Series) -> None:
+    """Refuse data with several rows for a geography, e.g. one for each
+    variable, which would be added up as if they were parts of it."""
+    known = geoids.dropna()
+    repeated = known[known.duplicated()].unique()
+    if len(repeated):
+        raise ValueError(
+            'df has more than one row for some geographies, e.g. '
+            f'{sorted(map(str, repeated))[:3]}.  If the rows are different '
+            'variables, move one variable at a time; if they are parts of '
+            'the geography, add them up first')
+
+
 def apply_crosswalk(
         df: pd.DataFrame,
         crosswalk: pd.DataFrame,
@@ -346,8 +359,9 @@ def apply_crosswalk(
         the same columns.
 
     Raises:
-        ValueError: A column is in both `counts` and `moes`, or `level`
-            is not a level whose GEOIDs can be split into codes.
+        ValueError: `df` has more than one row for a geography, a column
+            is in both `counts` and `moes`, or `level` is not a level
+            whose GEOIDs can be split into codes.
 
     Example:
         ```python
@@ -366,6 +380,7 @@ def apply_crosswalk(
         raise ValueError(
             f'Cannot split GEOIDs of level {level!r} into codes: expected '
             f'one of {", ".join(map(repr, GEOID_PARTS))}')
+    _check_unique(df[geoid])
     parts = [part for part, _ in GEOID_PARTS[level]] if level else []
     merged = df.merge(crosswalk[['FROM_GEOID', 'TO_GEOID', 'WEIGHT']],
                       how='left', left_on=geoid, right_on='FROM_GEOID',

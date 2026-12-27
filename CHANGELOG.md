@@ -6,6 +6,15 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 [MIGRATING.md](https://github.com/nkrishnaswami/uscensus/blob/main/MIGRATING.md), which describes the changes by task.
 
+## [1.8.1] - 2026-12-27
+
+### Fixed
+- `harmonize`, `apply_crosswalk` and `recode_counties` raise a `ValueError` for
+  data with more than one row for a geography, such as a table from
+  `get_variance_replicates` with several variables.  `harmonize` kept only the
+  first row for each geography, and the others added the variables together.
+  If the rows are parts of a geography, add them up first.
+
 ## [1.8.0] - 2026-12-27
 
 ### Added

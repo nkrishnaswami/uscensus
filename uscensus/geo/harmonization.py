@@ -50,7 +50,9 @@ from uscensus.geo.codes import _aget_table, _get_table
 from uscensus.geo.containment import GEOID_PARTS
 from uscensus.geo.counties import county_changes, county_crosswalk
 from uscensus.geo.crosswalk import (
+    _IDENTIFIERS,
     _chain,
+    _check_unique,
     _fill_geography,
     _shares,
     aget_crosswalk,
@@ -458,9 +460,13 @@ def _prepare(
     geography = {*df.attrs.get('geography', []), *_LEVELS[src.level]}
     data = df.drop(columns=[c for c in df.columns
                             if c in geography]).assign(GEOID=ids)
-    # Before 2020, the ACS lists ZCTAs within states, so a ZCTA in two
-    # states is listed twice.
-    data = data.drop_duplicates('GEOID')
+    if src.level == ZCTA:
+        # Before 2020, the ACS lists ZCTAs within states, so a ZCTA in two
+        # states can be listed twice, with the same data.
+        data = data.drop_duplicates(
+            [c for c in data.columns
+             if c not in ('state', 'NAME', *_IDENTIFIERS)])
+    _check_unique(data['GEOID'])
     states = [] if src.level == ZCTA else sorted(ids.str[:2].unique())
     return _Plan(src, dst, weight, states), data
 
@@ -517,7 +523,7 @@ def harmonize(
             weights query the Census Data API, so give it an API key.
         df: The results to move: counties, tracts, block groups, county
             subdivisions, places, ZCTAs, or congressional or state
-            legislative districts.
+            legislative districts.  One row per geography.
         to: The results to join to, or a year of the same dataset.
         counts: The columns of counts to split and add up.
         moes: The columns of the counts' margins of error, moved as
@@ -542,8 +548,9 @@ def harmonize(
 
     Raises:
         ValueError: The level, dataset or vintage is unknown or
-            unsupported, the levels differ, or a district plan is not on
-            2020 census blocks.
+            unsupported, the levels differ, `df` has more than one row
+            for a geography, or a district plan is not on 2020 census
+            blocks.
 
     Example:
         ```python
