@@ -6,6 +6,21 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 [MIGRATING.md](https://github.com/nkrishnaswami/uscensus/blob/main/MIGRATING.md), which describes the changes by task.
 
+## [Unreleased]
+
+### Added
+- `get_lodes` and `get_lodes_crosswalk` (`uscensus.lodes`, with async
+  twins): the LEHD Origin-Destination Employment Statistics (LODES 8),
+  jobs by workplace (`wac`), home (`rac`) and both (`od`, with the
+  `main` and `aux` parts) for every 2020 block from 2002, by job type
+  and segment.  `level=` adds blocks up while reading, by GEOID prefix
+  (block groups, tracts, counties, states) or each state's LODES
+  crosswalk (places, county subdivisions, ZCTAs, CBSAs, congressional
+  and state legislative districts), and `within`, `home_within` and
+  `work_within` keep blocks by GEOID prefix, so files larger than
+  memory can be used.  The new `lodes` extra installs pyarrow, which
+  reads the crosswalks about three times as fast.
+
 ## [1.6.0] - 2026-12-27
 
 ### Added

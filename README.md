@@ -3,7 +3,7 @@
 [![PyPI](https://img.shields.io/pypi/v/uscensus)](https://pypi.org/project/uscensus/)
 [![Docs](https://img.shields.io/badge/docs-API-blue)](https://nkrishnaswami.github.io/uscensus/)
 
-uscensus wraps the Census Bureau's web services (the Census Data API, TIGERweb and the geocoder) and returns pandas DataFrames and GeoDataFrames.
+uscensus wraps the Census Bureau's web services (the Census Data API, TIGERweb, the geocoder and the LODES employment files) and returns pandas DataFrames and GeoDataFrames.
 
 | | What uscensus provides |
 |---|---|
@@ -15,6 +15,7 @@ uscensus wraps the Census Bureau's web services (the Census Data API, TIGERweb a
 | **Custom crosswalks** | Exact block-based crosswalks between places, county subdivisions, voting districts, school districts, American Indian areas, ZCTAs and district plans; weights by area or by block population for any other geographies, optionally scaled to population estimates |
 | **Boundaries and maps** | Any TIGERweb layer for any vintage, or the cartographic boundary files; boundaries attached to query results; national maps with Alaska, Hawaii and Puerto Rico moved into view, water removed, and choropleth plotting |
 | **Codes, names and ZIP codes** | State, county, county subdivision, place and GNIS code tables; land and water areas and internal points from the Gazetteer files; the counties of metropolitan areas in each delineation; fuzzy matching of place names to codes; ZCTA relationships and assigning ZIP codes to geographies |
+| **Jobs and commutes** | LODES jobs by workplace, by home and between them, for every block from 2002, added up to tracts, counties, places, ZCTAs, CBSAs or districts while reading, so even California's gigabyte of commutes fits in memory |
 | **Geocoding** | The Census bulk geocoder (chunked, concurrent, with results saved as it goes), plus single address and coordinate lookups |
 | **Engineering** | Every operation in both synchronous and asynchronous forms; a SQLite cache that never stores the API key; one error hierarchy with retries; full type annotations; 100% line and branch test coverage; Python 3.11–3.15 |
 
@@ -31,6 +32,9 @@ The example notebooks show every part of the package:
 * [Maps example.ipynb](https://github.com/nkrishnaswami/uscensus/blob/main/Maps%20example.ipynb): mapping Census Data API results:
   attaching boundaries, national maps with Alaska, Hawaii and Puerto Rico moved,
   removing water, and choropleth maps.
+* [LODES example.ipynb](https://github.com/nkrishnaswami/uscensus/blob/main/LODES%20example.ipynb): jobs by
+  workplace and home, commuting flows, and joining them to Census Data API
+  results and Gazetteer areas.
 * [Geocoder example.ipynb](https://github.com/nkrishnaswami/uscensus/blob/main/Geocoder%20example.ipynb): batch geocoding with
   `uscensus.geocode`.
 
@@ -61,6 +65,12 @@ too, to read the metropolitan area delineation files; the `metro` extra
 installs it:
 ```bash
 pip install "uscensus[metro]"
+```
+
+`uscensus.lodes` reads the LODES crosswalks about three times as fast with
+pyarrow; the `lodes` extra installs it (the results are the same without it):
+```bash
+pip install "uscensus[lodes]"
 ```
 
 To install a particular [GitHub release](https://github.com/nkrishnaswami/uscensus/releases),

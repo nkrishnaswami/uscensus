@@ -78,6 +78,11 @@ maps = [
 inflation = [
     "python-calamine>=0.11",
 ]
+# A faster parser for LODES crosswalks in uscensus.lodes (optional:
+# pandas' own parser gives the same results).
+lodes = [
+    "pyarrow>=21",
+]
 # For the metropolitan area delineation spreadsheets in uscensus.geo.metro
 # (old .xls and newer .xlsx files alike; the same reader as inflation).
 metro = [
@@ -88,6 +93,7 @@ metro = [
 dev = [
     "matplotlib>=3.10",
     "mapclassify>=2.10",
+    "pyarrow>=21",
     # Writes the test spreadsheets, which python-calamine cannot.
     "openpyxl>=3.1",
     "pytest~=9.0",

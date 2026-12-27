@@ -38,6 +38,7 @@ MODULES = [
     'uscensus.geo.metro',
     'uscensus.geo.names',
     'uscensus.geo.zcta',
+    'uscensus.lodes',
     'uscensus.geocode',
     'uscensus.geocode.bulk',
     'uscensus.geocode.single',
