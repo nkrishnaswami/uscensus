@@ -12,7 +12,13 @@ from uscensus.util.errors import (
     CensusHTTPError,
     CensusKeyError,
 )
-from uscensus.util.webcache import afetch, fetch, make_client
+from uscensus.util.webcache import (
+    DEFAULT_CACHE,
+    afetch,
+    default_cache_path,
+    fetch,
+    make_client,
+)
 
 
 class MockAsyncTransport(httpx.AsyncBaseTransport):
@@ -370,10 +376,39 @@ def test_make_client_kinds():
     assert isinstance(make_client(sync=False), httpx.AsyncClient)
 
 
-def test_make_client_without_cache_has_no_caching_transport():
-    assert not isinstance(make_client()._transport, _CachingTransport)
-    assert not isinstance(make_client(sync=False)._transport,
+def test_make_client_without_cache_has_no_caching_transport(monkeypatch):
+    # Explicitly, and by default with USCENSUS_CACHE empty (as conftest
+    # sets it).
+    monkeypatch.setenv('USCENSUS_CACHE', 'unused.db')
+    assert not isinstance(make_client(cache=None)._transport,
+                          _CachingTransport)
+    assert not isinstance(make_client(cache=None, sync=False)._transport,
                           _AsyncCachingTransport)
+    monkeypatch.setenv('USCENSUS_CACHE', '')
+    assert default_cache_path() is None
+    assert not isinstance(make_client()._transport, _CachingTransport)
+
+
+def test_default_cache_in_home(monkeypatch, tmp_path):
+    monkeypatch.delenv('USCENSUS_CACHE')
+    monkeypatch.setenv('HOME', str(tmp_path))
+    assert default_cache_path() == str(tmp_path / '.uscensus-cache.db')
+    client = make_client(transport=MockSyncTransport())
+    assert isinstance(client._transport, _CachingTransport)
+    assert client._transport.policy.owned
+    assert (tmp_path / '.uscensus-cache.db').exists()
+    client.close()
+
+
+def test_default_cache_from_environment(monkeypatch, tmp_path):
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('USCENSUS_CACHE', '~/census/cache.db')
+    assert default_cache_path() == str(tmp_path / 'census' / 'cache.db')
+    client = make_client(cache=DEFAULT_CACHE, transport=MockSyncTransport())
+    assert isinstance(client._transport, _CachingTransport)
+    assert (tmp_path / 'census' / 'cache.db').exists()
+    assert repr(DEFAULT_CACHE) == 'DEFAULT_CACHE'
+    client.close()
 
 
 @pytest.mark.parametrize('sync,transport', [

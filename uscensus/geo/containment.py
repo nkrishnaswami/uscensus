@@ -313,10 +313,16 @@ async def acontained_within(
 # ---------------------------------------------------------------------------
 
 def _data_requests(inside: pd.DataFrame, level: str
-                   ) -> list[tuple[dict[str, str], list[str]]]:
+                   ) -> list[tuple[dict[str, list[str]], list[str]]]:
     """Group `contained_within` results into Census Data API requests:
-    an (`in` geographies, `for` codes) pair for each combination of the
-    enclosing parts of their GEOIDs, with `['*']` for too many codes.
+    (`in` geographies, `for` codes) pairs.
+
+    Geographies sharing their enclosing codes are one request for their
+    own codes (`['*']` for too many).  Those whose enclosing codes
+    differ only in the innermost (e.g. tracts in several counties of a
+    state) are one request for all of them, listing the innermost codes
+    (the API allows a list there only with a `for` wildcard), whose
+    results `_join_data` filters.
     """
     parts = GEOID_PARTS[level]
     groups: dict[tuple[str, ...], list[str]] = {}
@@ -328,10 +334,26 @@ def _data_requests(inside: pd.DataFrame, level: str
             codes.append(geoid[start:start + width])
             start += width
         groups.setdefault(tuple(codes[:-1]), []).append(codes[-1])
-    return [({name: code for (name, _), code in zip(parts, enclosing,
-                                                    strict=False)},
-             codes if len(codes) <= MAX_CODES else ['*'])
-            for enclosing, codes in groups.items()]
+    names = [name for name, _ in parts[:-1]]
+    # The groups under each outer geography (all but the innermost
+    # enclosing code).
+    outer: dict[tuple[str, ...], list[tuple[str, ...]]] = {}
+    for enclosing in groups:
+        outer.setdefault(enclosing[:-1], []).append(enclosing)
+    requests = []
+    for prefix, members in outer.items():
+        geo_in = {name: [code] for name, code in zip(names, prefix,
+                                                     strict=False)}
+        if len(members) == 1:
+            codes = groups[members[0]]
+            if names:
+                geo_in[names[-1]] = [members[0][-1]]
+            requests.append(
+                (geo_in, codes if len(codes) <= MAX_CODES else ['*']))
+        else:
+            geo_in[names[-1]] = [member[-1] for member in members]
+            requests.append((geo_in, ['*']))
+    return requests
 
 
 def _join_data(data: pd.DataFrame, inside: pd.DataFrame, level: str

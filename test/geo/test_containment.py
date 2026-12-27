@@ -269,19 +269,35 @@ def _inside(*geoids):
 
 def test_data_requests_group_by_enclosing_geographies():
     requests = _data_requests(
-        _inside('44007000100', '44007000200', '44009000300'), 'tract')
+        _inside('44007000100', '44007000200', '25005000300'), 'tract')
     assert requests == [
-        ({'state': '44', 'county': '007'}, ['000100', '000200']),
-        ({'state': '44', 'county': '009'}, ['000300'])]
+        ({'state': ['44'], 'county': ['007']}, ['000100', '000200']),
+        ({'state': ['25'], 'county': ['005']}, ['000300'])]
     assert _data_requests(_inside('02901', '02902'),
                           'zip code tabulation area') == [
         ({}, ['02901', '02902'])]
+    assert _data_requests(_inside('4459000', '4419180'), 'place') == [
+        ({'state': ['44']}, ['59000', '19180'])]
+
+
+def test_data_requests_merge_counties_of_a_state():
+    # One request for the tracts of two counties: the API takes a list
+    # of counties only with a wildcard for the tracts.
+    requests = _data_requests(
+        _inside('44007000100', '44009000300', '44007000200'), 'tract')
+    assert requests == [
+        ({'state': ['44'], 'county': ['007', '009']}, ['*'])]
+    # Block groups in two tracts of a county likewise.
+    assert _data_requests(_inside('440070001001', '440070002002'),
+                          'block group') == [
+        ({'state': ['44'], 'county': ['007'], 'tract': ['000100', '000200']},
+         ['*'])]
 
 
 def test_data_requests_use_a_wildcard_for_many_codes():
     many = _inside(*(f'44007{i:06d}' for i in range(MAX_CODES + 1)))
     assert _data_requests(many, 'tract') == [
-        ({'state': '44', 'county': '007'}, ['*'])]
+        ({'state': ['44'], 'county': ['007']}, ['*'])]
 
 
 def test_data_requests_check_geoids():

@@ -1,5 +1,6 @@
 """HTTP clients for Census services (`make_client`) and the cache they
-keep responses in (`SqliteCache`; see `uscensus.util.cache`), the
+keep responses in (by default `~/.uscensus-cache.db`, see
+`default_cache_path`; `SqliteCache`; see `uscensus.util.cache`), the
 requests made with them (`fetch`, `afetch`), and the package's errors
 (`CensusError` and its subclasses; see `uscensus.util.errors`).
 """
@@ -10,9 +11,16 @@ from .errors import (
     CensusHTTPError,
     CensusKeyError,
 )
-from .webcache import afetch, fetch, make_client
+from .webcache import (
+    DEFAULT_CACHE,
+    afetch,
+    default_cache_path,
+    fetch,
+    make_client,
+)
 
 __all__ = [
+    'DEFAULT_CACHE',
     'Cache',
     'CensusConnectionError',
     'CensusError',
@@ -20,6 +28,7 @@ __all__ = [
     'CensusKeyError',
     'SqliteCache',
     'afetch',
+    'default_cache_path',
     'fetch',
     'make_client',
 ]

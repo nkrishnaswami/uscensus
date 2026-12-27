@@ -158,11 +158,44 @@ class _AsyncKeyTransport(httpx.AsyncBaseTransport):
 # Seconds in a day, for cache_days.
 _DAY = 24 * 60 * 60
 
+# The environment variable naming the default cache file, or, when set
+# but empty, turning the default cache off (as the tests do, so fake
+# responses never reach a real cache).
+CACHE_ENVIRONMENT_VARIABLE = 'USCENSUS_CACHE'
+
+# The default cache file, when that variable is not set: in the home
+# directory, so every session and notebook shares one.
+DEFAULT_CACHE_PATH = '~/.uscensus-cache.db'
+
+
+class _DefaultCache:
+    """The type of `DEFAULT_CACHE`."""
+
+    def __repr__(self) -> str:
+        return 'DEFAULT_CACHE'
+
+
+# `make_client`'s default `cache`: `default_cache_path()`, found when
+# the client is made.
+DEFAULT_CACHE = _DefaultCache()
+
+
+def default_cache_path() -> str | None:
+    """Return the cache file `make_client` uses by default.
+
+    Returns:
+        The path in the `USCENSUS_CACHE` environment variable (with `~`
+        expanded), None if it is set but empty (no cache), or
+        `~/.uscensus-cache.db` (expanded) if it is not set.
+    """
+    path = os.environ.get(CACHE_ENVIRONMENT_VARIABLE, DEFAULT_CACHE_PATH)
+    return os.path.expanduser(path) if path else None
+
 
 @overload
 def make_client(
         *,
-        cache: str | os.PathLike[str] | Cache | None = None,
+        cache: str | os.PathLike[str] | Cache | _DefaultCache | None = DEFAULT_CACHE,
         key: str | None = None,
         cache_days: float = 30,
         max_connections: int = 10,
@@ -174,7 +207,7 @@ def make_client(
 @overload
 def make_client(
         *,
-        cache: str | os.PathLike[str] | Cache | None = None,
+        cache: str | os.PathLike[str] | Cache | _DefaultCache | None = DEFAULT_CACHE,
         key: str | None = None,
         cache_days: float = 30,
         max_connections: int = 10,
@@ -185,7 +218,7 @@ def make_client(
 
 def make_client(
         *,
-        cache: str | os.PathLike[str] | Cache | None = None,
+        cache: str | os.PathLike[str] | Cache | _DefaultCache | None = DEFAULT_CACHE,
         key: str | None = None,
         cache_days: float = 30,
         max_connections: int = 10,
@@ -196,14 +229,22 @@ def make_client(
 
     Census metadata and data change rarely, so caching avoids
     refetching them: successful responses are kept for `cache_days`
-    days (see `uscensus.util.cache` for exactly what's kept).
+    days (see `uscensus.util.cache` for exactly what's kept).  By
+    default they are kept in `~/.uscensus-cache.db`, shared by every
+    session, so repeating work (e.g. rerunning a notebook) sends few
+    requests to the Census Bureau's shared services.
 
     Args:
-        cache: Where to cache responses: the path of an SQLite database
-            file, e.g. `'census-cache.db'`, to keep the cache between
-            sessions; `':memory:'` to keep it only as long as the
-            client; a `Cache`, e.g. a `SqliteCache` to share between
-            clients; or None not to cache.
+        cache: Where to cache responses: by default, the file
+            `default_cache_path()` gives (`~/.uscensus-cache.db`,
+            unless the `USCENSUS_CACHE` environment variable names
+            another file, or is empty for no cache); the path of
+            another SQLite database file, e.g. `'census-cache.db'`;
+            `':memory:'` to keep responses only as long as the client;
+            a `Cache`, e.g. a `SqliteCache` to share between clients;
+            or None not to cache.  For results newer than `cache_days`
+            (e.g. soon after the Census Bureau corrects a release),
+            pass a smaller `cache_days` or None.
         key: A Census Data API key
             (https://api.census.gov/data/key_signup.html).  It's added
             to https requests to api.census.gov as they're sent, and
@@ -232,11 +273,13 @@ def make_client(
         ```python
         from uscensus.util import make_client
 
-        client = make_client(cache='census-cache.db', key=api_key)
+        client = make_client(key=api_key)  # cached in ~/.uscensus-cache.db
         ```
     """
     if not cache_days > 0:
         raise ValueError(f'cache_days must be positive, not {cache_days}')
+    if isinstance(cache, _DefaultCache):
+        cache = default_cache_path()
     limits = httpx.Limits(max_connections=max_connections)
     policy = None
     if isinstance(cache, Cache):

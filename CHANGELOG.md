@@ -30,6 +30,16 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
   `contained_within`.
 
 ### Changed
+- `make_client` caches responses by default, in `~/.uscensus-cache.db`
+  (shared by every session), so repeated work sends few requests to the
+  Census Bureau's shared services.  The `USCENSUS_CACHE` environment
+  variable names another file, or turns the default off when empty;
+  `cache=None` still means no cache.  `DEFAULT_CACHE` and
+  `default_cache_path` (`uscensus.util`) name the default.
+- `QueryBuilder.set_geo_within` sends one Census Data API request for
+  geographies in several counties of a state (or block groups in
+  several tracts), listing the counties with a wildcard for the tracts,
+  instead of one request per county.
 - The `inflation` extra installs python-calamine instead of openpyxl, to
   read the R-CPI-U-RS spreadsheet: the same reader as the metropolitan
   area delineation files, which include old `.xls` files that openpyxl
