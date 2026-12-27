@@ -6,7 +6,7 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 [MIGRATING.md](https://github.com/nkrishnaswami/uscensus/blob/main/MIGRATING.md), which describes the changes by task.
 
-## [Unreleased]
+## [1.8.0] - 2026-12-27
 
 ### Added
 - `TabulationQueryBuilder.with_moe`: margins of error for tabulations of
@@ -16,7 +16,6 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
   checks them against the Census Data API's tabulation.
 - `replicate_moe`: the method's formula, for other statistics computed
   from microdata, or from the ACS Variance Replicate Tables.
-
 - `with_geometry`, `contained_within` and `QueryBuilder.set_geo_within`
   support American Indian, Alaska Native and Native Hawaiian areas,
   joining each one's reservation and off-reservation trust land, and
