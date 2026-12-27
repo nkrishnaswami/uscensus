@@ -24,6 +24,11 @@ a gigabyte.  A block's ZCTA is instead the one containing its internal
 point, from TIGERweb's 2020 boundaries, which is exact because 2020
 ZCTAs are made of whole 2020 blocks.
 
+American Indian, Alaska Native and Native Hawaiian areas are as of the
+2020 census here, but the ACS uses their boundaries on January 1 of its
+last year, so its data may be for different boundaries where an area
+has changed since.
+
 `get_block_assignments` reads them.  `block_crosswalk` combines them
 with the blocks' 2020 census populations (or housing units) into exact
 crosswalks for `uscensus.geo.apply_crosswalk`, between any two of these
@@ -59,6 +64,11 @@ import numpy as np
 import pandas as pd
 import shapely
 
+from uscensus.geo.containment import (
+    AIANNH,
+    AIANNH_RESERVATION,
+    AIANNH_TRUST_LAND,
+)
 from uscensus.geo.crosswalk import _shares, _with_remainder
 from uscensus.geo.tigerweb import (
     _STATE_FIPS,
@@ -80,11 +90,6 @@ CONGRESSIONAL = 'congressional district'
 UPPER = 'state legislative district (upper chamber)'
 LOWER = 'state legislative district (lower chamber)'
 ZCTA = 'zip code tabulation area'
-AIANNH = 'american indian area/alaska native area/hawaiian home land'
-AIANNH_RESERVATION = ('american indian area/alaska native area '
-                      '(reservation or statistical entity only)')
-AIANNH_TRUST_LAND = ('american indian area (off-reservation trust land '
-                     'only)/hawaiian home land')
 
 # Each geography in the block assignment files (by the Census Data API's
 # name): the file's suffix, and the columns that follow the state code

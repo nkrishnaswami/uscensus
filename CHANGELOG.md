@@ -17,6 +17,12 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 - `replicate_moe`: the method's formula, for other statistics computed
   from microdata, or from the ACS Variance Replicate Tables.
 
+- `with_geometry`, `contained_within` and `QueryBuilder.set_geo_within`
+  support American Indian, Alaska Native and Native Hawaiian areas,
+  joining each one's reservation and off-reservation trust land, and
+  either part by itself.  The documentation of `uscensus.geo` has the
+  Census Bureau's advice on using data for these areas.
+
 ### Fixed
 - Tabulations by geography (`'for'` in `set_rows` or `set_cols`) raised
   a `KeyError`.  They are now indexed by the geography's code columns,

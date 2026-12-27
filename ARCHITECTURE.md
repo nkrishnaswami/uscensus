@@ -195,7 +195,7 @@ These tables need an entry when a new ACS vintage changes boundaries. District l
 ### Other modules
 
 - **`tigerweb.py`** calls the ArcGIS REST services directly, to avoid depending on arcgis.
-- **`containment.py`** selects geographies inside others by share of area, from full-resolution boundaries in an equal-area projection.
+- **`containment.py`** selects geographies inside others by share of area, from full-resolution boundaries in an equal-area projection. American Indian areas are in nine TIGERweb layers, and an area's reservation and trust land are separate features, which are joined. An area found in a bounding box is requested again by its code, since it may have parts outside the box.
 - **`names.py`** matches names in progressively looser steps. The first step with a match decides, and ties are left ambiguous. It never substitutes another level, such as a county subdivision for a place.
 - **`gazetteer.py`** reads the directory listing for each year, because file names and formats vary.
 - **`maps.py`** moves distant states and areas by location, each in its own projection, and draws with matplotlib.

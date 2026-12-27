@@ -12,10 +12,16 @@ for them.
 Shares are of total area, land and water: a coastal tract whose water
 lies outside a city counts that water against its share.
 
+An American Indian area (level `AIANNH`) is its reservation, or
+statistical area, together with any off-reservation trust land, as in
+the Census Data API; `AIANNH_RESERVATION` and `AIANNH_TRUST_LAND` are
+the parts by themselves.
+
 Each function has an `a`-prefixed async twin for async clients.
 """
 import asyncio
 import re
+from collections.abc import Iterable
 
 import geopandas as gpd
 import httpx
@@ -34,6 +40,29 @@ from uscensus.geo.tigerweb import (
 # Short names accepted for Census Data API geography levels, as by
 # `uscensus.geo.get_crosswalk`.
 LEVEL_ALIASES = {'zcta': 'zip code tabulation area'}
+
+# The American Indian, Alaska Native and Native Hawaiian area levels, as
+# the Census Data API names them: whole areas, and their two parts.
+AIANNH = 'american indian area/alaska native area/hawaiian home land'
+AIANNH_RESERVATION = ('american indian area/alaska native area '
+                      '(reservation or statistical entity only)')
+AIANNH_TRUST_LAND = ('american indian area (off-reservation trust land '
+                     'only)/hawaiian home land')
+
+# TIGERweb has a layer for each kind of area, and an area's reservation
+# and off-reservation trust land are separate features.  Their GEOIDs
+# are the area's code and 'R' (reservations and statistical areas) or
+# 'T' (trust land and Hawaiian home lands).
+_RESERVATION_LAYERS = (
+    'Federal American Indian Reservations',
+    'State American Indian Reservations',
+    'American Indian Joint-Use Areas',
+    'Alaska Native Village Statistical Areas',
+    'Oklahoma Tribal Statistical Areas',
+    'State Designated Tribal Statistical Areas',
+    'Tribal Designated Statistical Areas',
+)
+_TRUST_LAND_LAYERS = ('Off-Reservation Trust Lands', 'Hawaiian Home Lands')
 
 # The TIGERweb layers of each Census Data API geography level.  Places
 # and core-based statistical areas each span two layers.  Names are
@@ -61,6 +90,9 @@ LAYERS: dict[str, tuple[str, ...]] = {
         'Metropolitan Statistical Areas', 'Micropolitan Statistical Areas'),
     'metropolitan division': ('Metropolitan Divisions',),
     'combined statistical area': ('Combined Statistical Areas',),
+    AIANNH: _RESERVATION_LAYERS + _TRUST_LAND_LAYERS,
+    AIANNH_RESERVATION: _RESERVATION_LAYERS,
+    AIANNH_TRUST_LAND: _TRUST_LAND_LAYERS,
 }
 
 # The parts of each level's GEOID, outermost first, as (Census Data API
@@ -94,6 +126,9 @@ GEOID_PARTS: dict[str, tuple[tuple[str, int], ...]] = {
         ('metropolitan statistical area/micropolitan statistical area', 5),
         ('metropolitan division', 5)),
     'combined statistical area': (('combined statistical area', 3),),
+    AIANNH: ((AIANNH, 4),),
+    AIANNH_RESERVATION: ((AIANNH_RESERVATION, 5),),
+    AIANNH_TRUST_LAND: ((AIANNH_TRUST_LAND, 5),),
 }
 
 # An equal-area projection (CONUS Albers), for comparing areas and for
@@ -113,6 +148,30 @@ _COLUMNS = ['GEOID', 'NAME', 'WITHIN', 'SHARE']
 # the enclosing geography's (`*`) and the results are filtered, keeping
 # URLs short.
 MAX_CODES = 50
+
+
+# ---------------------------------------------------------------------------
+# TIGERweb's features for a level's geographies
+# ---------------------------------------------------------------------------
+
+def _where_geoids(level: str, geoids: Iterable[str]) -> str:
+    """The TIGERweb condition for geographies of a level by GEOID."""
+    # Whole areas' codes are in a field of their own: GEOID is a part's.
+    field = 'AIANNH' if level == AIANNH else 'GEOID'
+    return '{} IN ({})'.format(
+        field, ','.join(f"'{geoid}'" for geoid in geoids))
+
+
+def _whole(level: str, features: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """One feature for each geography of a level, by its GEOID: the
+    parts of an American Indian area are joined, with the name of the
+    first (its reservation, if it has one).
+    """
+    if level != AIANNH or features.empty:
+        return features
+    parts = features.assign(GEOID=features['GEOID'].str[:4],
+                            geometry=features.geometry.make_valid())
+    return parts.dissolve('GEOID', as_index=False)
 
 
 # ---------------------------------------------------------------------------
@@ -144,10 +203,10 @@ class _Request:
         self.min_share = min_share
 
     def parent_where(self) -> str:
-        return 'GEOID IN ({})'.format(
-            ','.join(f"'{geoid}'" for geoid in self.geoids))
+        return _where_geoids(self.within, self.geoids)
 
     def check_parents(self, parents: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+        parents = _whole(self.within, parents)
         missing = sorted(set(self.geoids) - set(parents['GEOID']))
         if missing:
             raise ValueError(f'No {self.within} with GEOID {missing} in TIGERweb '
@@ -175,6 +234,15 @@ class _Request:
                   and GEOID_PARTS[self.within][0][0] == 'state')
         return parent_geoid[:2] if nested else None
 
+    def whole_where(self, found: list[gpd.GeoDataFrame]) -> list[str]:
+        """The conditions to get all of the areas `found` in a bounding
+        box, which may have parts outside it.
+        """
+        codes = sorted({geoid[:4] for frame in found
+                        for geoid in frame['GEOID']})
+        return [_where_geoids(self.level, codes[start:start + MAX_CODES])
+                for start in range(0, len(codes), MAX_CODES)]
+
     def shares(self, parents: gpd.GeoDataFrame,
                children: dict[str, gpd.GeoDataFrame]) -> pd.DataFrame:
         """Each child's share of its area inside its parent, for the
@@ -185,6 +253,7 @@ class _Request:
         for parent_geoid, kids in children.items():
             if kids.empty:
                 continue
+            kids = _whole(self.level, kids)
             kids = kids.drop_duplicates('GEOID').to_crs(EQUAL_AREA)
             parent = shapely.make_valid(projected.geometry[parent_geoid])
             geometry = shapely.make_valid(kids.geometry.values)
@@ -210,6 +279,37 @@ class _Request:
 def _concat(frames: list[gpd.GeoDataFrame]) -> gpd.GeoDataFrame:
     return gpd.GeoDataFrame(pd.concat(frames, ignore_index=True),
                             crs=frames[0].crs)
+
+
+def _children(client: httpx.Client, request: _Request, layers: list[Layer],
+              bbox: tuple[float, float, float, float],
+              state: str | None) -> gpd.GeoDataFrame:
+    """The features of a request's level that meet a bounding box."""
+    whole = request.level == AIANNH
+    found = [query_features(client, layer, bbox=bbox, state=state,
+                            fields=_FIELDS, geometry=not whole)
+             for layer in layers]
+    if whole and (wheres := request.whole_where(found)):
+        found = [query_features(client, layer, where=where, fields=_FIELDS)
+                 for where in wheres for layer in layers]
+    return _concat(found)
+
+
+async def _achildren(client: httpx.AsyncClient, request: _Request,
+                     layers: list[Layer],
+                     bbox: tuple[float, float, float, float],
+                     state: str | None) -> gpd.GeoDataFrame:
+    """See `_children`."""
+    whole = request.level == AIANNH
+    found = list(await asyncio.gather(*(
+        aquery_features(client, layer, bbox=bbox, state=state,
+                        fields=_FIELDS, geometry=not whole)
+        for layer in layers)))
+    if whole and (wheres := request.whole_where(found)):
+        found = list(await asyncio.gather(*(
+            aquery_features(client, layer, where=where, fields=_FIELDS)
+            for where in wheres for layer in layers)))
+    return _concat(found)
 
 
 # ---------------------------------------------------------------------------
@@ -270,10 +370,7 @@ def contained_within(
         query_features(client, layer, where=request.parent_where(),
                        fields=_FIELDS) for layer in parent_layers]))
     children = {
-        parent_geoid: _concat([
-            query_features(client, layer, bbox=bbox, state=state,
-                           fields=_FIELDS)
-            for layer in child_layers])
+        parent_geoid: _children(client, request, child_layers, bbox, state)
         for parent_geoid, bbox, state in request.searches(parents)}
     return request.shares(parents, children)
 
@@ -298,13 +395,11 @@ async def acontained_within(
                         fields=_FIELDS) for layer in parent_layers))))
     searches = request.searches(parents)
     found = await asyncio.gather(*(
-        aquery_features(client, layer, bbox=bbox, state=state,
-                        fields=_FIELDS)
-        for _, bbox, state in searches for layer in child_layers))
-    per_parent = len(child_layers)
+        _achildren(client, request, child_layers, bbox, state)
+        for _, bbox, state in searches))
     children = {
-        parent_geoid: _concat(list(found[i * per_parent:(i + 1) * per_parent]))
-        for i, (parent_geoid, _, _) in enumerate(searches)}
+        parent_geoid: features
+        for (parent_geoid, _, _), features in zip(searches, found, strict=True)}
     return request.shares(parents, children)
 
 

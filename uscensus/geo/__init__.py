@@ -31,6 +31,33 @@
    those codes.
  * `uscensus.geo.zcta`: how ZIP Code Tabulation Areas overlap counties,
    county subdivisions and places, and assigning ZIP codes to them.
+
+American Indian, Alaska Native and Native Hawaiian areas:
+
+The Census Data API's level for these areas is `'american indian
+area/alaska native area/hawaiian home land'`
+(`AIANNH`).  An area's code covers its
+reservation, or statistical area, and any off-reservation trust land.
+The Census Bureau's
+[handbook for users of these data](https://www.census.gov/content/dam/Census/library/publications/2021/acs/acs_aian_handbook_2021.pdf)
+gives more advice, including:
+
+ * **The area is not the population.** Many areas have large populations
+   that are neither American Indian nor Alaska Native, so an estimate
+   for everyone in an area, such as its poverty rate, does not describe
+   its American Indian and Alaska Native residents.  Use the ACS tables
+   repeated by race: those ending in C, such as B17001C for B17001, are
+   for people who are American Indian and Alaska Native alone.
+ * **"Alone" and "alone or in combination" are different populations.**
+   The first is people who reported no other race, and the second adds
+   those who also reported others.  Table B02010 counts the second.  Say
+   which one an estimate is for, and do not compare one with the other.
+ * **Most areas have only 5-year estimates**, since the 1-year estimates
+   are for areas of 65,000 people or more.  Compare 5-year estimates only
+   with each other, preferably for periods that do not overlap.
+ * **Boundaries change.** The ACS uses boundaries on January 1 of an
+   estimate's last year.  `with_geometry` and `contained_within` use the
+   vintage's own; `get_block_assignments` has only the 2020 census's.
 """
 from uscensus.geo.assignments import (
     ablock_crosswalk,
@@ -56,7 +83,13 @@ from uscensus.geo.codes import (
     get_gnis_codes,
     get_place_codes,
 )
-from uscensus.geo.containment import acontained_within, contained_within
+from uscensus.geo.containment import (
+    AIANNH,
+    AIANNH_RESERVATION,
+    AIANNH_TRUST_LAND,
+    acontained_within,
+    contained_within,
+)
 from uscensus.geo.counties import (
     county_changes,
     county_crosswalk,
@@ -120,6 +153,9 @@ from uscensus.geo.zcta import (
 )
 
 __all__ = [
+    'AIANNH',
+    'AIANNH_RESERVATION',
+    'AIANNH_TRUST_LAND',
     'CBSA',
     'CSA',
     'METRO_DIVISION',
