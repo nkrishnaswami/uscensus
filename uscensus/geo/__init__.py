@@ -16,6 +16,8 @@
    recoding county data to a later year's counties.
  * `uscensus.geo.crosswalk`: crosswalks between 2010 and 2020 census
    geographies, by land or population, and moving data with them.
+ * `uscensus.geo.gazetteer`: the land and water area and internal point
+   of every geography of a level, for a year (the Gazetteer files).
  * `uscensus.geo.harmonization`: moving Census Data API results onto another
    year's geographies, to join them.
  * `uscensus.geo.interpolation`: weights for moving data between
@@ -62,6 +64,7 @@ from uscensus.geo.crosswalk import (
     apply_crosswalk,
     get_crosswalk,
 )
+from uscensus.geo.gazetteer import aget_gazetteer, get_gazetteer
 from uscensus.geo.harmonization import (
     aharmonize,
     census_geography,
@@ -117,6 +120,7 @@ __all__ = [
     'aget_county_codes',
     'aget_county_subdivision_codes',
     'aget_crosswalk',
+    'aget_gazetteer',
     'aget_gnis_codes',
     'aget_place_codes',
     'aget_state_boundaries',
@@ -146,6 +150,7 @@ __all__ = [
     'get_county_codes',
     'get_county_subdivision_codes',
     'get_crosswalk',
+    'get_gazetteer',
     'get_gnis_codes',
     'get_place_codes',
     'get_state_boundaries',

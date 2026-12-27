@@ -14,7 +14,7 @@ uscensus wraps the Census Bureau's web services (the Census Data API, TIGERweb a
 | **Changing geographies** | `harmonize` moves counts and margins of error between vintages: county code changes since 1990, Connecticut's planning regions, the 2010–2020 census crosswalks, and congressional and state legislative districts across redistricting (116th–120th Congress) |
 | **Custom crosswalks** | Exact block-based crosswalks between places, county subdivisions, voting districts, school districts, American Indian areas, ZCTAs and district plans; weights by area or by block population for any other geographies, optionally scaled to population estimates |
 | **Boundaries and maps** | Any TIGERweb layer for any vintage, or the cartographic boundary files; boundaries attached to query results; national maps with Alaska, Hawaii and Puerto Rico moved into view, water removed, and choropleth plotting |
-| **Codes, names and ZIP codes** | State, county, county subdivision, place and GNIS code tables; fuzzy matching of place names to codes; ZCTA relationships and assigning ZIP codes to geographies |
+| **Codes, names and ZIP codes** | State, county, county subdivision, place and GNIS code tables; land and water areas and internal points from the Gazetteer files; fuzzy matching of place names to codes; ZCTA relationships and assigning ZIP codes to geographies |
 | **Geocoding** | The Census bulk geocoder (chunked, concurrent, with results saved as it goes), plus single address and coordinate lookups |
 | **Engineering** | Every operation in both synchronous and asynchronous forms; a SQLite cache that never stores the API key; one error hierarchy with retries; full type annotations; 100% line and branch test coverage; Python 3.11–3.14 |
 
@@ -194,6 +194,10 @@ Each match says how it was made (`exact`, `normalized`, `compact` or
 `fuzzy`, with a score). A name that fits several areas equally well, such
 as a city and a township of the same name, is left `ambiguous` unless you
 pass `prefer`; `find_names` lists the candidates.
+
+`get_gazetteer` reads the Gazetteer files: every geography's land and
+water area and internal point, for a level and year (e.g. for population
+densities without downloading boundaries).
 
 `assign_zips` assigns ZIP codes to the county, county subdivision or place
 with the most of their ZIP Code Tabulation Area's land, and
