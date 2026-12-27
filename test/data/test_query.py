@@ -1191,7 +1191,8 @@ def fake_contained_within(monkeypatch):
         'GEOID': ['36001000100', '36005000200', '36005000100'],
         'NAME': '', 'WITHIN': '3651000', 'SHARE': [1.0, 0.75, 0.5]})
 
-    def fake(client, level, within, *geoids, vintage, min_share):
+    def fake(client, level, within, *geoids, vintage, min_share,
+             dataset=None):
         calls.append((level, within, geoids, vintage, min_share))
         return inside
 

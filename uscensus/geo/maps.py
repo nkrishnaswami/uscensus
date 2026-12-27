@@ -42,9 +42,11 @@ from uscensus.geo.containment import (
     GEOID_PARTS,
     LAYERS,
     LEVEL_ALIASES,
+    URBAN_AREA,
     _concat,
     _where_geoids,
     _whole,
+    level_layers,
 )
 from uscensus.geo.tigerweb import (
     Layer,
@@ -71,6 +73,7 @@ _SIMPLIFY = {
     'metropolitan statistical area/micropolitan statistical area': 0.001,
     'metropolitan division': 0.001,
     'combined statistical area': 0.001,
+    URBAN_AREA: 0.001,
 }
 _DEFAULT_SIMPLIFY = 0.0001
 
@@ -78,10 +81,14 @@ _DEFAULT_SIMPLIFY = 0.0001
 # fetched whole, with a state filter, instead.
 _MAX_GEOIDS = 100
 
-# The levels with at most a few hundred geographies in each of many
-# layers: more than `_MAX_GEOIDS` are fetched as whole layers, since
-# listing them would repeat the query of every layer for each list.
-_WHOLE_LAYERS = {AIANNH, AIANNH_RESERVATION, AIANNH_TRUST_LAND}
+# The levels not in states: more than `_MAX_GEOIDS` are fetched as whole
+# layers, which have a few thousand geographies at most, since listing
+# them would repeat the query of every layer for each list.
+_WHOLE_LAYERS = {AIANNH, AIANNH_RESERVATION, AIANNH_TRUST_LAND, URBAN_AREA}
+
+# The features per request of a whole layer: urban areas have detailed
+# boundaries, and TIGERweb can take longer than the timeout for 250.
+_WHOLE_PAGE_SIZE = 100
 
 # TIGERweb's water bodies (current boundaries only), for `erase_water`.
 _WATER = Layer('TIGERweb/Hydro', 1, 'Areal Hydrography')
@@ -119,7 +126,7 @@ class _GeometryRequest:
         if found is None:
             raise ValueError("No vintage given or recorded in "
                              "df.attrs['vintage']; pass vintage")
-        self.vintage: int | str = found
+        self.layers = level_layers(name, found, df.attrs.get('dataset'))
         if simplify is None:
             simplify = _SIMPLIFY.get(self.level, _DEFAULT_SIMPLIFY)
         self.simplify = simplify
@@ -143,7 +150,7 @@ class _GeometryRequest:
                 queries.append({**common, 'state': state})
                 continue
             if self.level in _WHOLE_LAYERS and len(geoids) > _MAX_GEOIDS:
-                queries.append(common)
+                queries.append({**common, 'page_size': _WHOLE_PAGE_SIZE})
                 continue
             for start in range(0, len(geoids), _MAX_GEOIDS):
                 chunk = geoids[start:start + _MAX_GEOIDS]
@@ -182,7 +189,8 @@ def with_geometry(
 
     The boundaries come from TIGERweb, for the data's vintage, matched by
     GEOID (from `uscensus.geo.geoid`); only the states (or GEOIDs) the
-    data covers are fetched.
+    data covers are fetched.  Rows for part of a geography, such as its
+    rural part (a `GEOCOMP` predicate), get the whole one's boundary.
 
     Args:
         client: A sync client from `uscensus.util.make_client`.
@@ -195,7 +203,8 @@ def with_geometry(
             default `df.attrs['vintage']`.
         simplify: How far, in degrees, TIGERweb may simplify the
             boundaries; by default about 500 m for states, 100 m for
-            counties, congressional districts and metropolitan areas,
+            counties, congressional districts, and metropolitan and
+            urban areas,
             and 10 m for the rest (None, the default).  0 for full
             resolution.
 
@@ -216,8 +225,7 @@ def with_geometry(
         ```
     """
     request = _GeometryRequest(df, level, vintage, simplify)
-    layers = [find_layer(client, name, request.vintage)
-              for name in LAYERS[request.level]]
+    layers = [find_layer(client, *layer) for layer in request.layers]
     return request.result([
         query_features(client, layer, **query)
         for query in request.queries() for layer in layers])
@@ -234,8 +242,7 @@ async def awith_geometry(
     """See `with_geometry`."""
     request = _GeometryRequest(df, level, vintage, simplify)
     layers = await asyncio.gather(*(
-        afind_layer(client, name, request.vintage)
-        for name in LAYERS[request.level]))
+        afind_layer(client, *layer) for layer in request.layers))
     return request.result(list(await asyncio.gather(*(
         aquery_features(client, layer, **query)
         for query in request.queries() for layer in layers))))

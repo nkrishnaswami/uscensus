@@ -33,9 +33,11 @@ from uscensus.data.model import (
 )
 from uscensus.data.specialvalues import CONTROLLED_MOE, special_values
 from uscensus.geo.containment import (
-    GEOID_PARTS,
+    AIANNH_RESERVATION,
+    AIANNH_TRUST_LAND,
     _data_requests,
     _join_data,
+    _query_parts,
     _Request,
     acontained_within,
     contained_within,
@@ -89,6 +91,11 @@ _IMPLICIT_VARIABLES = {
 MAX_GET_VARIABLES = 50
 
 
+
+# The ACS vintage whose geography columns have only the last letter ('R'
+# or 'T') of the codes of reservations and trust land, which are then
+# the same for every area; only GEO_ID has the whole code.
+_TRUNCATED_CODES_VINTAGE = 2019
 
 # Variables describing the geography clauses rather than data.
 _GEOGRAPHY_VARIABLES = frozenset({'for', 'in', 'ucgid'})
@@ -329,6 +336,20 @@ class QueryBuilderBase(ABC):
         NOTE: "for" and "in" predicates should be set using the special-purpose
         `set_geo_for` and `add_geo_in` methods.
 
+        In the ACS and decennial census, the predicate `GEOCOMP` gets
+        part of each nation, region, division or state: `'01'` for its
+        urban part and `'43'` for its rural part, for example.
+
+        Example:
+            Median home value in rural Alabama:
+
+            ```python
+            (QueryBuilder(acs)
+             .set_fields('NAME', 'B25077_001E', 'B25077_001M')
+             .set_geo_for('state', '01')
+             .add_predicate('GEOCOMP', '43')
+             .query())
+            ```
         """
         if field == 'for' or field == 'in':
             raise ValueError(
@@ -760,7 +781,8 @@ class QueryBuilder(QueryBuilderBase):
                              'add_geo_in and set_ucgid; use one or the other')
         assert self.within is not None
         builders = []
-        for geo_in, codes in _data_requests(inside, self.within.level):
+        for geo_in, codes in _data_requests(inside, self.within.level,
+                                            self._within_parts()):
             builder = copy.copy(self)
             builder.within = None
             builder.geometry = None
@@ -770,6 +792,13 @@ class QueryBuilder(QueryBuilderBase):
                 builder.add_geo_in(name, *codes)
             builders.append(builder)
         return builders
+
+    def _within_parts(self) -> tuple[tuple[str, int], ...]:
+        """The parts of the GEOIDs of `set_geo_within`'s level."""
+        assert self.within is not None
+        level = self.within.level
+        return _query_parts(
+            level, self.dataset.geography.levels[level][0].requires)
 
     def _within_result(self, inside: pd.DataFrame,
                        frames: list[pd.DataFrame]) -> pd.DataFrame:
@@ -781,12 +810,12 @@ class QueryBuilder(QueryBuilderBase):
             # Nothing inside: an empty result with the usual columns.
             builder = copy.copy(self)
             builder.within = None
-            parts = [name for name, _ in GEOID_PARTS[self.within.level]]
-            builder.geo_in = {name: [] for name in parts[:-1]}
+            builder.geo_in = {
+                name: [] for name, _ in self._within_parts()[:-1]}
             builder.geo_for_level = self.within.level
             data = builder._with_geography(builder._empty_dataframe(
                 {'get': ','.join(self.fields)}))
-        return _join_data(data, inside, self.within.level)
+        return _join_data(data, inside, self._within_parts())
 
     def with_geometry(self, simplify: float | None = None) -> Self:
         """Return each row's boundary too, as a GeoDataFrame.
@@ -820,7 +849,8 @@ class QueryBuilder(QueryBuilderBase):
             inside = contained_within(
                 cast('httpx.Client', self.dataset.client), self.within.level,
                 self.within.within, *self.within.geoids,
-                vintage=self.within.vintage, min_share=self.within.min_share)
+                vintage=self.within.vintage, min_share=self.within.min_share,
+                dataset='/'.join(self.dataset.c_dataset))
             df = self._within_result(
                 inside, [b.query() for b in self._within_builders(inside)])
         if self.geometry is None:
@@ -836,7 +866,8 @@ class QueryBuilder(QueryBuilderBase):
             inside = await acontained_within(
                 cast('httpx.AsyncClient', self.dataset.client),
                 self.within.level, self.within.within, *self.within.geoids,
-                vintage=self.within.vintage, min_share=self.within.min_share)
+                vintage=self.within.vintage, min_share=self.within.min_share,
+                dataset='/'.join(self.dataset.c_dataset))
             frames = await asyncio.gather(
                 *(b.aquery() for b in self._within_builders(inside)))
             df = self._within_result(inside, list(frames))
@@ -869,23 +900,50 @@ class QueryBuilder(QueryBuilderBase):
                 f'Fields also in group {self.group}: {overlap}; the API '
                 'would return them twice')
 
+    def _truncated_codes(self) -> bool:
+        """Whether the API truncates this geography level's codes (see
+        `_TRUNCATED_CODES_VINTAGE`).
+        """
+        return (self.geo_for_level in (AIANNH_RESERVATION, AIANNH_TRUST_LAND)
+                and self.dataset.c_vintage == _TRUNCATED_CODES_VINTAGE
+                and self.dataset.c_dataset[0] == 'acs')
+
+    def _chunks(self) -> list[list[str]]:
+        """The fields to get in each request."""
+        # Leave room for GEO_ID where `_param_sets` adds it.
+        size = MAX_GET_VARIABLES - self._truncated_codes()
+        return [self.fields[i:i + size]
+                for i in range(0, len(self.fields), size)] or [[]]
+
     def _param_sets(self) -> list[dict[str, str]]:
         common = self._make_common_params()
+        truncated = self._truncated_codes()
+        if truncated:
+            # No area can be asked for by its code: `_make_dataframe`
+            # selects them, with the codes from GEO_ID.
+            common['for'] = f'{self.geo_for_level}:*'
         self._check_required_variables(self.fields)
         if not self.fields and not self.group:
             raise ValueError('No fields or group requested')
         self._check_group_overlap()
-        chunks = [self.fields[i:i + MAX_GET_VARIABLES]
-                  for i in range(0, len(self.fields), MAX_GET_VARIABLES)]
         group = [f'group({self.group})'] if self.group else []
         param_sets = []
-        for idx, chunk in enumerate(chunks or [[]]):
+        for idx, chunk in enumerate(self._chunks()):
             params = dict(common)
-            params['get'] = ','.join(chunk + (group if idx == 0 else []))
+            names = chunk + (group if idx == 0 else [])
+            if truncated and not self._has_geo_id(idx, chunk):
+                names = [*names, 'GEO_ID']
+            params['get'] = ','.join(names)
             if self.descriptive:
                 params['descriptive'] = 'true'
             param_sets.append(params)
         return param_sets
+
+    def _has_geo_id(self, idx: int, chunk: list[str]) -> bool:
+        """Whether the fields requested in a chunk include GEO_ID,
+        which every group does.
+        """
+        return 'GEO_ID' in chunk or (bool(self.group) and idx == 0)
 
     def _empty_dataframe(self, params: dict[str, str]) -> pd.DataFrame:
         # Mirror the API's column order: requested fields, predicates,
@@ -899,9 +957,17 @@ class QueryBuilder(QueryBuilderBase):
         return self._make_dataframe([columns])
 
     def _combine(self, frames: list[pd.DataFrame]) -> pd.DataFrame:
+        if self._truncated_codes():
+            # Without the GEO_ID columns that were not asked for.
+            frames = [frame if self._has_geo_id(idx, chunk)
+                      else frame.drop(columns='GEO_ID')
+                      for idx, (frame, chunk) in enumerate(
+                          zip(frames, self._chunks(), strict=True))]
         labels: dict[str, str] = {}
         for frame in frames:
-            labels |= frame.attrs.get('labels', {})
+            labels |= {column: label for column, label
+                       in frame.attrs.get('labels', {}).items()
+                       if column in frame.columns}
         ret = frames[0]
         if len(frames) > 1:
             # Join the chunks on the columns they share other than the
@@ -949,6 +1015,12 @@ class QueryBuilder(QueryBuilderBase):
                         values = values.mask(values == CONTROLLED_MOE, 0)
                     values = values.mask(values.isin(codes))
                 ret[column] = values
+        if self._truncated_codes() and 'GEO_ID' in ret.columns:
+            codes_in_full = ret['GEO_ID'].astype(str).str.split('US').str[-1]
+            ret[self.geo_for_level] = codes_in_full
+            if '*' not in self.geo_for_values:
+                ret = ret[codes_in_full.isin(self.geo_for_values)]
+                ret = ret.reset_index(drop=True)
         if labels:
             ret.attrs['labels'] = labels
         return ret

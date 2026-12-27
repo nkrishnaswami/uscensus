@@ -25,6 +25,25 @@ their 5 years.  For overlapping periods, give `difference_z_score` and
 `significant_difference` the fraction of shared years from
 `period_overlap`.
 
+Estimates of some years are not comparable even so, whatever the test
+says (handbook chapter 4):
+
+ * Numbers of people or housing units through 2009 are controlled to
+   the 2000 census, and those from 2010 on to later censuses (for the
+   5-year estimates, from 2006-2010).  Percentages and medians are generally
+   comparable across the change.
+ * Questions change.  Those on labor force participation and weeks
+   worked changed in 2008, so compare earlier estimates with caution,
+   and those on disability changed so much that earlier estimates should
+   not be compared.  `uscensus.data.history` shows changes to a table's
+   variables, but not to the questions behind them.
+
+Margins measure only sampling error.  For signs of other error, tables
+B98001 (housing units selected and interviewed), B98011 to B98014
+(coverage rates) and B98021 and B98022 (response rates) can be queried
+as any other, though each only for some geographies.  Those whose
+numbers begin with B99 have the share of answers that were allocated.
+
 The approximations for derived estimates ignore the covariance between
 the estimates combined, so a derived margin can be larger or smaller
 than one computed directly, and the difference grows with the number of

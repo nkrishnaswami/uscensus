@@ -22,12 +22,20 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
   joining each one's reservation and off-reservation trust land, and
   either part by itself.  The documentation of `uscensus.geo` has the
   Census Bureau's advice on using data for these areas.
+- They also support urban areas, with the boundaries of the definition the
+  data uses: the 2010 census's or the 2020 census's.  `contained_within` has a
+  `dataset` argument for 2010 and 2020, when the ACS and the census differ.
+- Documentation of urban and rural data (`GEOCOMP`), of changes that make ACS
+  years less comparable, and of the ACS data quality tables.
 
 ### Fixed
 - Tabulations by geography (`'for'` in `set_rows` or `set_cols`) raised
   a `KeyError`.  They are now indexed by the geography's code columns,
   e.g. `state`, and the invalid JSON the Census Data API returns for
   geographies inside others, such as PUMAs, is read.
+- In the 2019 ACS, the Census Data API gives every reservation the code `R`, and
+  all trust land `T`.  `QueryBuilder` now returns their whole codes, and can
+  select them by code.
 
 ## [1.7.0] - 2026-12-27
 
