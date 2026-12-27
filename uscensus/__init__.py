@@ -13,6 +13,9 @@
   subdivision, place, GNIS and ZIP code (ZCTA) tables, and matching
   names to them; and county code changes, 2010-2020 crosswalks and
   `harmonize`, for joining results across years.
+- `uscensus.lodes`: the LEHD Origin-Destination Employment Statistics
+  (LODES): jobs by workplace, by home and by both, for every census
+  block, added up to larger geographies.
 - `uscensus.geocode`: `CensusBulkGeocoder`, for geocoding many
   addresses, and `geocode_address` and `geocode_point`, for one.
 - `uscensus.util`: `make_client`, which creates the caching HTTP
