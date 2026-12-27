@@ -14,11 +14,11 @@ from uscensus.geo.metro import (
     DELINEATION_URL,
     DELINEATIONS,
     METRO_DIVISION,
-    acs_delineation,
     aget_delineation,
     ametro_crosswalk,
     get_delineation,
     metro_crosswalk,
+    metro_delineation,
 )
 from uscensus.util.webcache import make_client
 
@@ -146,19 +146,24 @@ def aclient() -> httpx.AsyncClient:
 # Offline tests
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize('vintage,delineation', [
-    (2013, '2013-02'), (2015, '2013-02'), (2016, '2015-07'),
-    (2018, '2015-07'), (2019, '2018-09'), (2020, '2020-03'),
-    (2022, '2020-03'), (2023, '2023-07'), ('2024', '2023-07'),
-    (2030, '2023-07'),
+@pytest.mark.parametrize('dataset,vintage,delineation', [
+    ('acs/acs5', 2013, '2013-02'), ('acs/acs1', 2015, '2013-02'),
+    ('acs/acs5', 2016, '2015-07'), ('acs/acs5', 2018, '2015-07'),
+    ('acs/acs5', 2019, '2018-09'), ('acs/acs1', 2020, '2020-03'),
+    ('acs/acs5', 2022, '2020-03'), ('acs/acs5', 2023, '2023-07'),
+    ('acs/acs1', '2024', '2023-07'), ('acs/acs5', 2030, '2023-07'),
+    ('dec/dhc', 2020, '2020-03'), ('dec/pl', '2020', '2020-03'),
 ])
-def test_acs_delineation(vintage, delineation):
-    assert acs_delineation(vintage) == delineation
+def test_metro_delineation(dataset, vintage, delineation):
+    assert metro_delineation(dataset, vintage) == delineation
 
 
-def test_acs_delineation_before_2013():
+@pytest.mark.parametrize('dataset,vintage', [
+    ('acs/acs5', 2012), ('dec/sf1', 2010), ('pep/charv', 2023),
+])
+def test_metro_delineation_unknown(dataset, vintage):
     with pytest.raises(ValueError, match='December 2009'):
-        acs_delineation(2012)
+        metro_delineation(dataset, vintage)
 
 
 def test_get_delineation(client):

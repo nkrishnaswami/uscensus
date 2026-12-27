@@ -8,8 +8,10 @@ file; the Census Data API has no county-in-CBSA level, so these are the
 only source.  `get_delineation` reads one:
 
 ```python
-counties = get_delineation(client, acs_delineation(2023))
-counties[counties.CBSA == '39300'][['GEOID', 'COUNTY_NAME', 'CENTRAL_OUTLYING']]
+delineation = metro_delineation('acs/acs5', 2023)  # '2023-07'
+counties = get_delineation(client, delineation)
+counties[counties.CBSA == '39300'][['GEOID', 'COUNTY_NAME',
+                                    'CENTRAL_OUTLYING']]
 ```
 
 `metro_crosswalk` turns a revision into a crosswalk from counties to
@@ -19,12 +21,13 @@ source, or a table the Census Data API has only for counties) can be
 added up for metropolitan areas:
 
 ```python
-crosswalk = metro_crosswalk(client, acs_delineation(2023))
+crosswalk = metro_crosswalk(client, delineation)
 metros = apply_crosswalk(counties_data, crosswalk, counts=['B01003_001E'],
                          moes=['B01003_001M'], level=CBSA, vintage=2023)
 ```
 
-Each ACS vintage uses one revision, which `acs_delineation` gives; data
+Each ACS vintage and census uses one revision, which
+`metro_delineation` gives; data
 from different revisions should be compared only for areas whose
 counties did not change.
 
@@ -75,6 +78,11 @@ _ACS_DELINEATIONS = {
     2023: '2023-07',
 }
 
+# The revision each census uses, checked likewise against the 2020
+# census's (`dec/pl` and `dec/dhc`).  The 2010 census uses December
+# 2009's.
+_CENSUS_DELINEATIONS = {2020: '2020-03'}
+
 # The spreadsheets' column headings, and the names given them here.
 # The 2013 file says "Metro Division Code".
 _COLUMNS = {
@@ -101,28 +109,40 @@ _ORDER = ['GEOID', 'STATE', 'COUNTY', 'COUNTY_NAME', 'STATE_NAME',
 # Revisions
 # ---------------------------------------------------------------------------
 
-def acs_delineation(vintage: int) -> str:
-    """Return the delineation an ACS vintage's metropolitan areas use.
+def metro_delineation(dataset: str, vintage: int) -> str:
+    """Return which delineation a dataset's vintage uses for its
+    metropolitan areas.
 
     Args:
-        vintage: The ACS vintage (its last year, for 5-year estimates),
-            2013 or later.  Vintages after 2024 are assumed to use the
-            latest revision here.
+        dataset: The dataset's path, e.g. `'acs/acs5'` or `'dec/dhc'`.
+        vintage: Its year: 2013 or later for the ACS (its last year,
+            for 5-year estimates; vintages after 2024 are assumed to use
+            the latest revision here), or 2020 for the census.
 
     Returns:
         A key of `DELINEATIONS`, e.g. `'2023-07'`.
 
     Raises:
-        ValueError: A vintage before 2013, which uses the December 2009
-            revision.
+        ValueError: A dataset or vintage whose delineation is not
+            available, such as the 2010 census or ACS vintages before
+            2013, which use the December 2009 revision.
+
+    Example:
+        ```python
+        metro_delineation('acs/acs5', 2023)  # '2023-07'
+        metro_delineation('dec/dhc', 2020)  # '2020-03'
+        ```
     """
     vintage = int(vintage)
-    if vintage < min(_ACS_DELINEATIONS):
-        raise ValueError(
-            f'ACS {vintage} uses the December 2009 delineation, which is '
-            f'not available; the first here is for {min(_ACS_DELINEATIONS)}')
-    return _ACS_DELINEATIONS[max(y for y in _ACS_DELINEATIONS
-                                 if y <= vintage)]
+    if dataset.startswith('acs/') and vintage >= min(_ACS_DELINEATIONS):
+        return _ACS_DELINEATIONS[max(y for y in _ACS_DELINEATIONS
+                                     if y <= vintage)]
+    if dataset.startswith('dec/') and vintage in _CENSUS_DELINEATIONS:
+        return _CENSUS_DELINEATIONS[vintage]
+    raise ValueError(f"Don't know which delineation {dataset!r} {vintage} "
+                     'uses: the ACS from 2013 and the 2020 census are known '
+                     '(earlier data uses the December 2009 revision, which '
+                     'is not available)')
 
 
 def _url(delineation: str) -> str:
@@ -200,8 +220,8 @@ def get_delineation(client: httpx.Client, delineation: str) -> pd.DataFrame:
     Args:
         client: The client to download with.
         delineation: A key of `DELINEATIONS`, the year and month of the
-            revision (e.g. `'2023-07'`); `acs_delineation` gives an ACS
-            vintage's.
+            revision (e.g. `'2023-07'`); `metro_delineation` gives a
+            dataset's.
 
     Returns:
         A DataFrame with a row per county in a CBSA: `GEOID` (the
@@ -251,7 +271,7 @@ def metro_crosswalk(
     Args:
         client: The client to download with.
         delineation: A key of `DELINEATIONS`, e.g. from
-            `acs_delineation`.
+            `metro_delineation`.
         level: `CBSA` (the default), `METRO_DIVISION` or `CSA`.
             Metropolitan division GEOIDs are the CBSA's code followed by
             the division's, as the Census Data API and TIGERweb give
@@ -268,7 +288,8 @@ def metro_crosswalk(
 
     Example:
         ```python
-        crosswalk = metro_crosswalk(client, acs_delineation(2023))
+        delineation = metro_delineation('acs/acs5', 2023)
+        crosswalk = metro_crosswalk(client, delineation)
         metros = apply_crosswalk(counties_data, crosswalk,
                                  counts=['B01003_001E'],
                                  moes=['B01003_001M'],

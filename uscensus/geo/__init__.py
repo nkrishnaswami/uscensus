@@ -91,11 +91,11 @@ from uscensus.geo.metro import (
     CBSA,
     CSA,
     METRO_DIVISION,
-    acs_delineation,
     aget_delineation,
     ametro_crosswalk,
     get_delineation,
     metro_crosswalk,
+    metro_delineation,
 )
 from uscensus.geo.names import find_names, match_names, normalize_name
 from uscensus.geo.tigerweb import (
@@ -128,7 +128,6 @@ __all__ = [
     'aassign_zips',
     'ablock_crosswalk',
     'acontained_within',
-    'acs_delineation',
     'aerase_water',
     'afind_layer',
     'aget_block_assignments',
@@ -180,6 +179,7 @@ __all__ = [
     'list_layers',
     'match_names',
     'metro_crosswalk',
+    'metro_delineation',
     'normalize_name',
     'normalize_zip',
     'plot_map',

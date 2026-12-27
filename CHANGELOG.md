@@ -21,8 +21,9 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
   async twins): the counties of every metropolitan and micropolitan
   statistical area (CBSA), metropolitan division and combined
   statistical area in each delineation from 2013 to 2023, and crosswalks
-  from counties to them for `apply_crosswalk`.  `acs_delineation` gives
-  the delineation each ACS vintage uses.  Reading the spreadsheets needs
+  from counties to them for `apply_crosswalk`.  `metro_delineation` gives
+  the delineation a dataset's vintage uses (ACS from 2013, the 2020
+  census), like `district_plan` and `census_geography`.  Reading the spreadsheets needs
   the new `metro` extra (python-calamine).
 - The `'metropolitan division'` level, whose GEOIDs are the CBSA's code
   followed by the division's, for `apply_crosswalk`, `with_geometry` and
