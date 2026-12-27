@@ -18,6 +18,14 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
     keeps the column, with the new GEOIDs, instead of dropping it.
   - `geoid` and `with_geometry` find geography codes or `GEOID` in the index, as in
     tabulations by geography.
+- `harmonize`, `apply_crosswalk` and `recode_counties` have a `by` argument, for
+  data with several rows for a geography, e.g. `by='VARIABLE'` for a table from
+  `get_variance_replicates`.
+
+### Fixed
+- `combine_replicates` and `replicate_ratio` gave a margin of error of 0, or an
+  error, for estimates that `harmonize` or `apply_crosswalk` had split or merged,
+  whose `CONTROLLED` is missing.  They no longer count as controlled.
 
 ## [1.8.1] - 2026-12-27
 

@@ -18,8 +18,19 @@ and for about 130 of the detailed tables, all of counts or aggregate
 amounts (there are none of medians).  The files are large: a table for
 one state's tracts is often tens of megabytes.
 
-`uscensus.geo.harmonize` and `uscensus.geo.apply_crosswalk` need one row
-per geography, so give them one variable at a time.
+To move a table to another vintage's geographies, move the replicates as
+counts, and the exact margins of error can be found afterwards, by
+`combine_replicates` for larger areas, or `replicate_moe` for the moved
+geographies themselves:
+
+```python
+moved = harmonize(client, tracts_2018, 2023, by='VARIABLE',
+                  counts=['ESTIMATE', *REPLICATE_COLUMNS], moes=['MOE'])
+moved['MOE'] = replicate_moe(moved['ESTIMATE'], moved[REPLICATE_COLUMNS])
+```
+
+Where the replicates do not vary, that margin is 0, which is right only for
+controlled estimates: keep the `MOE` that `harmonize` gives there.
 
 For any other statistic, compute it from the estimates and from each of
 the `Var_Rep` columns, and give the results to
@@ -319,7 +330,8 @@ def combine_replicates(data: pd.DataFrame, by: str | Sequence[str]
     # A missing estimate makes the sum missing.
     sums = groups[['ESTIMATE', *REPLICATE_COLUMNS]].sum(skipna=False)
     published = groups['MOE'].max()
-    controlled = groups['CONTROLLED'].all()
+    controlled = _controlled(data).groupby(
+        [data[key] for key in keys], sort=True).all()
     moe = replicate_moe(sums['ESTIMATE'], sums[REPLICATE_COLUMNS])
     moe = moe.mask((moe == 0) | (groups.size() == 1), published)
     out = _result(sums, moe.mask(controlled, 0), controlled).reset_index()
@@ -327,6 +339,12 @@ def combine_replicates(data: pd.DataFrame, by: str | Sequence[str]
     if not ('GEOID' in keys and _on_level(out['GEOID'], data.attrs.get('level'))):
         out.attrs.pop('level', None)
     return out
+
+
+def _controlled(data: pd.DataFrame) -> pd.Series:
+    """Which estimates are known to be controlled: `harmonize` leaves
+    `CONTROLLED` missing for geographies that were split or merged."""
+    return data['CONTROLLED'].eq(True).fillna(False).astype(np.bool_)
 
 
 def _on_level(geoids: pd.Series, level: str | None) -> bool:
@@ -384,7 +402,7 @@ def replicate_ratio(numerator: pd.DataFrame, denominator: pd.DataFrame
     # documentation directs, unless the ratio itself is undefined.
     ratios[REPLICATE_COLUMNS] = ratios[REPLICATE_COLUMNS].mask(
         below[REPLICATE_COLUMNS] == 0, 0)
-    controlled = numerator['CONTROLLED'] & denominator['CONTROLLED']
+    controlled = _controlled(numerator) & _controlled(denominator)
     moe = replicate_moe(ratios['ESTIMATE'], ratios[REPLICATE_COLUMNS])
     fallback = (numerator['MOE'] / below['ESTIMATE']).where(
         ratios['ESTIMATE'] == 0)

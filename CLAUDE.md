@@ -62,7 +62,7 @@ Read [`ARCHITECTURE.md`](ARCHITECTURE.md) before changing how requests, caching,
 
 **Geography (`uscensus/geo/`):**
 - Results record `level`, `vintage` (of the geographies), `source_vintage` (of the data; never overwritten), `geography` and `dataset` in `attrs`. Drop what a step cannot know.
-- Crosswalks have `FROM_GEOID`, `TO_GEOID` and `WEIGHT`. Each source's weights add up to 1, with a row without `TO_GEOID` for any part outside every target. `apply_crosswalk` passes unmatched sources through, so list every source.
+- Crosswalks have `FROM_GEOID`, `TO_GEOID` and `WEIGHT`. Each source's weights add up to 1, with a row without `TO_GEOID` for any part outside every target. `apply_crosswalk` passes unmatched sources through, so list every source. It refuses several rows for a geography unless `by` tells them apart.
 - `harmonize` chains its steps into one crosswalk and applies it once, so margins of error stay right; keep it that way.
 - `census_geography`, `district_plan` and `metro_delineation` hold hand-kept tables of the boundaries each vintage uses. Extend them for new ACS vintages, checking against the live API.
 - `get_block_assignments` requires an explicit `plan` for district levels; never default one.

@@ -360,6 +360,24 @@ def test_repeated_geographies_refused(downloads):
     assert downloads == []
 
 
+@pytest.mark.asyncio
+async def test_harmonize_by(downloads):
+    df = pd.DataFrame({'GEOID': ['46113940500'] * 2 + ['46005957600'] * 2,
+                       'VARIABLE': ['b', 'a'] * 2,
+                       'pop': [100.0, 40.0, 8.0, 3.0]})
+    df.attrs = {'level': 'tract', 'dataset': 'acs/acs5', 'vintage': 2019}
+    moved = harmonize(None, df, 2021, counts=['pop'], by='VARIABLE')
+    # Sorted by geography, with the variables in their order.
+    assert moved[['GEOID', 'VARIABLE', 'pop']].values.tolist() == [
+        ['46005957600', 'b', 8.0], ['46005957600', 'a', 3.0],
+        ['46102940500', 'b', 75.0], ['46102940500', 'a', 30.0],
+        ['46102940900', 'b', 25.0], ['46102940900', 'a', 10.0]]
+    pd.testing.assert_frame_equal(moved, await aharmonize(
+        None, df, 2021, counts=['pop'], by=['VARIABLE']))
+    with pytest.raises(ValueError, match='missing from df'):
+        harmonize(None, df, 2021, counts=['pop'], by='tract')
+
+
 def test_attrs_can_be_given(downloads):
     df = _result([(5.0, 1.0, '46', '113', '940500')], 'tract', 2014)
     df.attrs = {}
