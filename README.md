@@ -16,7 +16,7 @@ uscensus wraps the Census Bureau's web services (the Census Data API, TIGERweb a
 | **Boundaries and maps** | Any TIGERweb layer for any vintage, or the cartographic boundary files; boundaries attached to query results; national maps with Alaska, Hawaii and Puerto Rico moved into view, water removed, and choropleth plotting |
 | **Codes, names and ZIP codes** | State, county, county subdivision, place and GNIS code tables; land and water areas and internal points from the Gazetteer files; the counties of metropolitan areas in each delineation; fuzzy matching of place names to codes; ZCTA relationships and assigning ZIP codes to geographies |
 | **Geocoding** | The Census bulk geocoder (chunked, concurrent, with results saved as it goes), plus single address and coordinate lookups |
-| **Engineering** | Every operation in both synchronous and asynchronous forms; a SQLite cache that never stores the API key; one error hierarchy with retries; full type annotations; 100% line and branch test coverage; Python 3.11–3.14 |
+| **Engineering** | Every operation in both synchronous and asynchronous forms; a SQLite cache that never stores the API key; one error hierarchy with retries; full type annotations; 100% line and branch test coverage; Python 3.11–3.15 |
 
 The example notebooks show every part of the package:
 
@@ -66,7 +66,7 @@ pip install "uscensus[metro]"
 To install a particular [GitHub release](https://github.com/nkrishnaswami/uscensus/releases),
 or the latest development version from the `main` branch, install from GitHub:
 ```bash
-pip install git+https://github.com/nkrishnaswami/uscensus@v1.5.0.post1   # a release
+pip install git+https://github.com/nkrishnaswami/uscensus@v1.6.0   # a release
 pip install git+https://github.com/nkrishnaswami/uscensus           # main
 pip install "uscensus[maps] @ git+https://github.com/nkrishnaswami/uscensus"   # main, with maps
 ```

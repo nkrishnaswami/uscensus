@@ -6,7 +6,7 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 [MIGRATING.md](https://github.com/nkrishnaswami/uscensus/blob/main/MIGRATING.md), which describes the changes by task.
 
-## [Unreleased]
+## [1.6.0] - 2026-12-27
 
 ### Added
 - `get_gazetteer` and `aget_gazetteer` (`uscensus.geo.gazetteer`): the
@@ -21,10 +21,11 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
   async twins): the counties of every metropolitan and micropolitan
   statistical area (CBSA), metropolitan division and combined
   statistical area in each delineation from 2013 to 2023, and crosswalks
-  from counties to them for `apply_crosswalk`.  `metro_delineation` gives
-  the delineation a dataset's vintage uses (ACS from 2013, the 2020
-  census), like `district_plan` and `census_geography`.  Reading the spreadsheets needs
-  the new `metro` extra (python-calamine).
+  from counties to them for `apply_crosswalk`.  `metro_delineation`
+  gives the delineation a dataset's vintage uses (ACS from 2013, the
+  2020 census), like `district_plan` and `census_geography`.  Reading
+  the spreadsheets needs the new `metro` extra (python-calamine).
+- Support for Python 3.15, tested in CI.
 - The `'metropolitan division'` level, whose GEOIDs are the CBSA's code
   followed by the division's, for `apply_crosswalk`, `with_geometry` and
   `contained_within`.
