@@ -244,6 +244,12 @@ def test_zcta_crosswalk(client):
 # Population weights
 # ---------------------------------------------------------------------------
 
+def _census_api_requests(server):
+    """The URLs of the requests to the Census Data API, by host."""
+    return [u for u in server.requests
+            if httpx.URL(u).host == 'api.census.gov']
+
+
 def test_population_weights(client, server):
     crosswalk = get_crosswalk(client, 'tract', weight='population',
                               state='RI')
@@ -261,7 +267,7 @@ def test_population_weights(client, server):
         ('44001000300', '44001000400'): 0.4,
         ('44003000500', '44003000500'): 1.0,
     }
-    queried = [u for u in server.requests if 'api.census.gov' in u]
+    queried = _census_api_requests(server)
     assert len(queried) == 2
     assert all('2010/dec/pl' in u for u in queried)
 
@@ -282,8 +288,7 @@ def test_population_weights_backward(client, server):
     assert weights['44001000200', '44001000100'] == 1.0
     # Its county's query had no content: split by land.
     assert weights['44003000500', '44003000500'] == 1.0
-    assert all('2020/dec/pl' in u for u in server.requests
-               if 'api.census.gov' in u)
+    assert all('2020/dec/pl' in u for u in _census_api_requests(server))
     assert np.allclose(crosswalk.groupby('FROM_GEOID').WEIGHT.sum(), 1)
 
 
