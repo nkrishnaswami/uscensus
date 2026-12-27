@@ -35,10 +35,16 @@ import shapely
 from shapely import affinity
 
 from uscensus.geo.containment import (
+    AIANNH,
+    AIANNH_RESERVATION,
+    AIANNH_TRUST_LAND,
     EQUAL_AREA,
     GEOID_PARTS,
     LAYERS,
     LEVEL_ALIASES,
+    _concat,
+    _where_geoids,
+    _whole,
 )
 from uscensus.geo.tigerweb import (
     Layer,
@@ -71,6 +77,11 @@ _DEFAULT_SIMPLIFY = 0.0001
 # The most GEOIDs to list in one TIGERweb query; a state with more is
 # fetched whole, with a state filter, instead.
 _MAX_GEOIDS = 100
+
+# The levels with at most a few hundred geographies in each of many
+# layers: more than `_MAX_GEOIDS` are fetched as whole layers, since
+# listing them would repeat the query of every layer for each list.
+_WHOLE_LAYERS = {AIANNH, AIANNH_RESERVATION, AIANNH_TRUST_LAND}
 
 # TIGERweb's water bodies (current boundaries only), for `erase_water`.
 _WATER = Layer('TIGERweb/Hydro', 1, 'Areal Hydrography')
@@ -131,17 +142,21 @@ class _GeometryRequest:
             if state is not None and len(geoids) > _MAX_GEOIDS:
                 queries.append({**common, 'state': state})
                 continue
+            if self.level in _WHOLE_LAYERS and len(geoids) > _MAX_GEOIDS:
+                queries.append(common)
+                continue
             for start in range(0, len(geoids), _MAX_GEOIDS):
                 chunk = geoids[start:start + _MAX_GEOIDS]
-                where = 'GEOID IN ({})'.format(
-                    ','.join(f"'{value}'" for value in chunk))
-                queries.append({**common, 'where': where})
+                queries.append({
+                    **common, 'where': _where_geoids(self.level, chunk)})
         return queries
 
     def result(self, found: list[gpd.GeoDataFrame]) -> gpd.GeoDataFrame:
         boundaries: dict[str, Any] = {}
-        for frame in found:
-            boundaries.update(zip(frame['GEOID'], frame.geometry, strict=True))
+        if found:
+            features = _whole(self.level, _concat(found))
+            boundaries.update(zip(features['GEOID'], features.geometry,
+                                  strict=True))
         geometry: list[Any] = [boundaries.get(value) for value in self.geoids]
         missing = sum(g is None for g in geometry)
         if missing:

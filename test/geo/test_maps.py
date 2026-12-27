@@ -17,11 +17,13 @@ from uscensus.geo import (
     aerase_water,
     awith_geometry,
     erase_water,
+    get_gazetteer,
     plot_map,
     shift_states,
     with_geometry,
 )
 from uscensus.geo import maps as maps_module
+from uscensus.geo.containment import AIANNH, AIANNH_RESERVATION
 from uscensus.geo.maps import EQUAL_AREA
 from uscensus.util.webcache import make_client
 
@@ -53,6 +55,25 @@ LAYERS = {
     f'{ACS2023}/30': ('Census Designated Places', ['GEOID', 'NAME', 'STATE'], [
         _feature({'GEOID': '4400200', 'NAME': 'Village', 'STATE': '44'},
                  box(-71.7, 41.4, -71.6, 41.5))]),
+    # An area in two parts, one with a reservation only.
+    f'{ACS2023}/36': ('Federal American Indian Reservations',
+                      ['GEOID', 'AIANNH', 'NAME'], [
+        _feature({'GEOID': '0010R', 'AIANNH': '0010', 'NAME': 'River'},
+                 box(-71.5, 41.8, -71.4, 41.9)),
+        _feature({'GEOID': '0020R', 'AIANNH': '0020', 'NAME': 'Hill'},
+                 box(-71.7, 41.8, -71.6, 41.9))]),
+    f'{ACS2023}/38': ('Off-Reservation Trust Lands',
+                      ['GEOID', 'AIANNH', 'NAME'], [
+        _feature({'GEOID': '0010T', 'AIANNH': '0010', 'NAME': 'River Trust'},
+                 box(-71.4, 41.8, -71.2, 41.9))]),
+    **{f'{ACS2023}/{40 + i}': (name, ['GEOID', 'AIANNH', 'NAME'], [])
+       for i, name in enumerate([
+           'State American Indian Reservations',
+           'American Indian Joint-Use Areas',
+           'Alaska Native Village Statistical Areas',
+           'Oklahoma Tribal Statistical Areas',
+           'State Designated Tribal Statistical Areas',
+           'Tribal Designated Statistical Areas', 'Hawaiian Home Lands'])},
     f'{HYDRO}/1': ('Areal Hydrography', ['AREAWATER', 'NAME'], [
         # A big bay over half of Washington County.
         _feature({'AREAWATER': 5e8, 'NAME': 'Bay'},
@@ -80,6 +101,10 @@ class FakeTigerWeb:
             wanted = set(re.findall(r"'([^']*)'", m.group(1)))
             features = [f for f in features
                         if f['properties']['GEOID'] in wanted]
+        if m := re.search(r'AIANNH IN \(([^)]*)\)', where):
+            wanted = set(re.findall(r"'([^']*)'", m.group(1)))
+            features = [f for f in features
+                        if f['properties']['AIANNH'] in wanted]
         if m := re.search(r"STATE='(\d\d)'", where):
             features = [f for f in features
                         if f['properties']['STATE'] == m.group(1)]
@@ -222,6 +247,30 @@ def test_with_geometry_places_from_both_layers(client, server):
     assert _queries(server, 28) and _queries(server, 30)
     # Places get the default simplification.
     assert _queries(server, 28)[0]['maxAllowableOffset'] == '0.0001'
+
+
+@pytest.mark.parametrize('most', [100, 1])
+def test_with_geometry_american_indian_areas(client, server, monkeypatch, most):
+    # Listed, or, when there are many, from whole layers.
+    monkeypatch.setattr(maps_module, '_MAX_GEOIDS', most)
+    df = pd.DataFrame({'GEOID': ['0020', '0010']})
+    out = with_geometry(client, df, level=AIANNH, vintage=2023)
+    # The reservation and trust land are joined.
+    assert out.geometry.iloc[0].equals(box(-71.7, 41.8, -71.6, 41.9))
+    assert out.geometry.iloc[1].equals(box(-71.5, 41.8, -71.2, 41.9))
+    # One query of each layer either way.
+    assert len(server.queries) == 9
+    assert all(('IN' in params['where']) == (most == 100)
+               for _, params in server.queries)
+    parts = with_geometry(client, pd.DataFrame({'GEOID': ['0010R']}),
+                          level=AIANNH_RESERVATION, vintage=2023)
+    assert parts.geometry.iloc[0].equals(box(-71.5, 41.8, -71.4, 41.9))
+
+
+def test_with_geometry_without_any_geoids(client, server):
+    df = pd.DataFrame({'GEOID': ['all areas']})
+    out = with_geometry(client, df, level=AIANNH, vintage=2023)
+    assert out.geometry.isna().all() and not server.queries
 
 
 def test_with_geometry_ignores_values_that_arent_geoids(client, server):
@@ -452,3 +501,11 @@ def test_maps_live():
     assert (dry_area <= area * 1.001).all()
     assert dry_area['row0'] < area['row0'] * 0.75
     assert len(shift_states(dry)) == 3
+    # A reservation in three states, with its trust land: its area is
+    # the Gazetteer's for the two together.
+    navajo = with_geometry(client, pd.DataFrame({'GEOID': ['2430']}),
+                           level=AIANNH, vintage=2023)
+    gazetteer = get_gazetteer(client, AIANNH, 2023)
+    listed = gazetteer[gazetteer.GEOID.str.startswith('2430')]
+    total = pd.to_numeric(listed.ALAND).sum() + pd.to_numeric(listed.AWATER).sum()
+    assert navajo.to_crs(EQUAL_AREA).area.iloc[0] == pytest.approx(total, rel=0.01)

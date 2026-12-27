@@ -10,6 +10,9 @@ from shapely.geometry import box, shape
 
 from uscensus.geo import acontained_within, contained_within
 from uscensus.geo.containment import (
+    AIANNH,
+    AIANNH_RESERVATION,
+    AIANNH_TRUST_LAND,
     MAX_CODES,
     _data_requests,
     _join_data,
@@ -58,6 +61,20 @@ LAYERS = {
     2: ('2020 Census ZIP Code Tabulation Areas', [
         _feature('02901', 'ZCTA5 02901', _box(-1, 1)),
         _feature('02902', 'ZCTA5 02902', _box(1, 9))]),
+    # An area with a reservation and, elsewhere, trust land; one with
+    # only a reservation; and one with only trust land.
+    36: ('Federal American Indian Reservations', [
+        _feature('0010R', 'River Reservation', _box(3, 4)),
+        _feature('0020R', 'Hill Reservation', _box(0, 1))]),
+    38: ('Off-Reservation Trust Lands', [
+        _feature('0010T', 'River Off-Reservation Trust Land', _box(8, 11)),
+        _feature('0030T', 'Lake Off-Reservation Trust Land', _box(1, 2))]),
+    **{40 + i: (name, []) for i, name in enumerate([
+        'State American Indian Reservations', 'American Indian Joint-Use Areas',
+        'Alaska Native Village Statistical Areas',
+        'Oklahoma Tribal Statistical Areas',
+        'State Designated Tribal Statistical Areas',
+        'Tribal Designated Statistical Areas', 'Hawaiian Home Lands'])},
 }
 
 
@@ -72,7 +89,8 @@ class FakeTigerWeb:
     def layer_meta(self, number):
         name, features = LAYERS[number]
         fields = ['GEOID', 'NAME'] + (
-            ['STATE'] if 'STATE' in features[0]['properties'] else [])
+            ['STATE'] if features and 'STATE' in features[0]['properties']
+            else [])
         return {'name': name, 'maxRecordCount': 1000,
                 'objectIdField': 'OBJECTID',
                 'fields': [{'name': f, 'type': 'esriFieldTypeString'}
@@ -86,6 +104,10 @@ class FakeTigerWeb:
             wanted = set(re.findall(r"'([^']*)'", m.group(1)))
             features = [f for f in features
                         if f['properties']['GEOID'] in wanted]
+        if m := re.search(r'AIANNH IN \(([^)]*)\)', where):
+            wanted = set(re.findall(r"'([^']*)'", m.group(1)))
+            features = [f for f in features
+                        if f['properties']['GEOID'][:4] in wanted]
         if m := re.search(r"STATE='(\d\d)'", where):
             features = [f for f in features
                         if f['properties'].get('STATE') == m.group(1)]
@@ -209,6 +231,52 @@ def test_contained_within_zcta_alias(client):
     got = contained_within(client, 'zcta', 'place', '4400100',
                            vintage=2023, min_share=0)
     pd.testing.assert_frame_equal(got, expected)
+
+
+def test_contained_within_an_american_indian_area(client):
+    # Tract 2 is two thirds in the reservation, and ZCTA 02902 an eighth
+    # in the reservation and an eighth in the trust land.
+    inside = contained_within(client, 'tract', AIANNH, '0010', vintage=2023)
+    assert inside['GEOID'].tolist() == ['44007000200']
+    assert inside['SHARE'].tolist() == pytest.approx([2 / 3], abs=0.01)
+    inside = contained_within(client, 'zcta', AIANNH, '0010', vintage=2023,
+                              min_share=0)
+    assert inside['SHARE'].tolist() == pytest.approx([1 / 4], abs=0.01)
+    # A part by itself.
+    inside = contained_within(client, 'zcta', AIANNH_RESERVATION, '0010R',
+                              vintage=2023, min_share=0)
+    assert inside['SHARE'].tolist() == pytest.approx([1 / 8], abs=0.01)
+
+
+def test_contained_within_american_indian_areas_inside(client):
+    # The first area's trust land, three quarters of it, is far outside
+    # the city, and its bounding box, but counts.
+    inside = contained_within(client, AIANNH, 'place', '4400100',
+                              vintage=2023, min_share=0)
+    assert inside['GEOID'].tolist() == ['0010', '0020', '0030']
+    assert inside['NAME'].tolist() == [
+        'River Reservation', 'Hill Reservation',
+        'Lake Off-Reservation Trust Land']
+    assert inside['SHARE'].tolist() == pytest.approx([1 / 4, 1, 1], abs=0.01)
+    parts = contained_within(client, AIANNH_TRUST_LAND, 'place', '4400100',
+                             vintage=2023)
+    assert parts['GEOID'].tolist() == ['0030T']
+
+
+def test_contained_within_no_american_indian_areas(client, monkeypatch):
+    for number in (36, 38):
+        monkeypatch.setitem(LAYERS, number, (LAYERS[number][0], []))
+    assert contained_within(client, AIANNH, 'place', '4400100',
+                            vintage=2023).empty
+
+
+@pytest.mark.asyncio
+async def test_acontained_within_american_indian_areas(client, aclient):
+    for args in ((AIANNH, 'place', '4400100', '4400200'),
+                 ('zcta', AIANNH, '0010')):
+        pd.testing.assert_frame_equal(
+            await acontained_within(aclient, *args, vintage=2023, min_share=0),
+            contained_within(client, *args, vintage=2023, min_share=0))
 
 
 def test_contained_within_nothing_inside(client):
