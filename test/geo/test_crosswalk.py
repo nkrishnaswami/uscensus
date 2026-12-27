@@ -369,6 +369,25 @@ def test_apply_crosswalk():
         'X': True, 'Y': True, 'Z': False, 'D': False}
 
 
+def test_apply_crosswalk_refuses_repeated_geographies():
+    # E.g. rows for two variables, which must not be added together;
+    # whether or not the geography is in the crosswalk.
+    crosswalk = pd.DataFrame({'FROM_GEOID': ['A'], 'TO_GEOID': ['X'],
+                              'WEIGHT': [1.0]})
+    for repeated in 'AD':
+        df = pd.DataFrame({'GEOID': [repeated, repeated, 'B'],
+                           'VARIABLE': ['total', 'part', 'total'],
+                           'pop': [10, 4, 5]})
+        with pytest.raises(ValueError, match=rf"more than one row.*'{repeated}'"):
+            apply_crosswalk(df, crosswalk, counts=['pop'])
+        one = apply_crosswalk(df[df.VARIABLE == 'total'], crosswalk,
+                              counts=['pop'])
+        assert one['pop'].sum() == 15
+    # Rows without a GEOID are left out, as before.
+    df = pd.DataFrame({'GEOID': ['A', None, None], 'pop': [10, 4, 5]})
+    assert apply_crosswalk(df, crosswalk, counts=['pop'])['pop'].tolist() == [10]
+
+
 def test_apply_crosswalk_margins_of_error():
     crosswalk = pd.DataFrame({
         'FROM_GEOID': ['A', 'A', 'A', 'B', 'C'],

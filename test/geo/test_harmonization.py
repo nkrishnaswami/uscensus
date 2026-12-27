@@ -326,6 +326,18 @@ def test_zctas_listed_within_states_counted_once(downloads):
 # Arguments
 # ---------------------------------------------------------------------------
 
+def test_repeated_geographies_refused(downloads):
+    # A row for each of two variables, for counties and for ZCTAs.
+    counties = _result([(5.0, 1.0, '46', '113'), (2.0, 1.0, '46', '113')],
+                       'county', 2014)
+    zctas = _result([(5.0, 1.0, '02134'), (2.0, 1.0, '02134')],
+                    'zip code tabulation area', 2019)
+    for df in (counties, zctas):
+        with pytest.raises(ValueError, match='more than one row'):
+            harmonize(None, df, 2021, counts=['pop'])
+    assert downloads == []
+
+
 def test_attrs_can_be_given(downloads):
     df = _result([(5.0, 1.0, '46', '113', '940500')], 'tract', 2014)
     df.attrs = {}

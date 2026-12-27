@@ -18,6 +18,9 @@ and for about 130 of the detailed tables, all of counts or aggregate
 amounts (there are none of medians).  The files are large: a table for
 one state's tracts is often tens of megabytes.
 
+`uscensus.geo.harmonize` and `uscensus.geo.apply_crosswalk` need one row
+per geography, so give them one variable at a time.
+
 For any other statistic, compute it from the estimates and from each of
 the `Var_Rep` columns, and give the results to
 `uscensus.data.moe.replicate_moe`.
