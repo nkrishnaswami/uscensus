@@ -63,6 +63,7 @@ _SIMPLIFY = {
     'county': 0.001,
     'congressional district': 0.001,
     'metropolitan statistical area/micropolitan statistical area': 0.001,
+    'metropolitan division': 0.001,
     'combined statistical area': 0.001,
 }
 _DEFAULT_SIMPLIFY = 0.0001

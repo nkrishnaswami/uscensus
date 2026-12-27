@@ -335,9 +335,9 @@ def test_get_cpi_spreadsheet_layout(rows, message) -> None:
         get_cpi(client, email=EMAIL)
 
 
-def test_get_cpi_spreadsheet_needs_openpyxl(client, monkeypatch) -> None:
+def test_get_cpi_spreadsheet_needs_calamine(client, monkeypatch) -> None:
     def read_excel(*args, **kwargs):
-        raise ImportError("Missing optional dependency 'openpyxl'")
+        raise ImportError("Missing optional dependency 'python-calamine'")
     monkeypatch.setattr(pd, 'read_excel', read_excel)
     with pytest.raises(ImportError, match=r'uscensus\[inflation\]'):
         get_cpi(client, email=EMAIL)

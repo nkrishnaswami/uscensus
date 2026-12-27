@@ -59,6 +59,7 @@ LAYERS: dict[str, tuple[str, ...]] = {
     'public use microdata area': ('Public Use Microdata Areas',),
     'metropolitan statistical area/micropolitan statistical area': (
         'Metropolitan Statistical Areas', 'Micropolitan Statistical Areas'),
+    'metropolitan division': ('Metropolitan Divisions',),
     'combined statistical area': ('Combined Statistical Areas',),
 }
 
@@ -89,6 +90,9 @@ GEOID_PARTS: dict[str, tuple[tuple[str, int], ...]] = {
                                   ('public use microdata area', 5)),
     'metropolitan statistical area/micropolitan statistical area': (
         ('metropolitan statistical area/micropolitan statistical area', 5),),
+    'metropolitan division': (
+        ('metropolitan statistical area/micropolitan statistical area', 5),
+        ('metropolitan division', 5)),
     'combined statistical area': (('combined statistical area', 3),),
 }
 
