@@ -17,6 +17,23 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
   and school districts, CBSAs, urban areas and American Indian areas.
   `state=` uses a state's own file where there is one.  Results record
   their level and year in `attrs`, so `with_geometry` accepts them.
+- `get_delineation` and `metro_crosswalk` (`uscensus.geo.metro`, with
+  async twins): the counties of every metropolitan and micropolitan
+  statistical area (CBSA), metropolitan division and combined
+  statistical area in each delineation from 2013 to 2023, and crosswalks
+  from counties to them for `apply_crosswalk`.  `metro_delineation` gives
+  the delineation a dataset's vintage uses (ACS from 2013, the 2020
+  census), like `district_plan` and `census_geography`.  Reading the spreadsheets needs
+  the new `metro` extra (python-calamine).
+- The `'metropolitan division'` level, whose GEOIDs are the CBSA's code
+  followed by the division's, for `apply_crosswalk`, `with_geometry` and
+  `contained_within`.
+
+### Changed
+- The `inflation` extra installs python-calamine instead of openpyxl, to
+  read the R-CPI-U-RS spreadsheet: the same reader as the metropolitan
+  area delineation files, which include old `.xls` files that openpyxl
+  cannot read.
 
 ## [1.5.0.post1] - 2026-12-27
 

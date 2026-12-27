@@ -35,6 +35,7 @@ MODULES = [
     'uscensus.geo.harmonization',
     'uscensus.geo.interpolation',
     'uscensus.geo.maps',
+    'uscensus.geo.metro',
     'uscensus.geo.names',
     'uscensus.geo.zcta',
     'uscensus.geocode',

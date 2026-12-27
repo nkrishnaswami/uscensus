@@ -24,6 +24,9 @@
    geographies that no crosswalk covers, by area or block population.
  * `uscensus.geo.maps`: attaching boundaries to Census Data API results,
    national maps, removing water, and choropleth maps.
+ * `uscensus.geo.metro`: the counties of metropolitan and micropolitan
+   statistical areas, metropolitan divisions and combined statistical
+   areas, in each revision, and crosswalks from counties to them.
  * `uscensus.geo.names`: matching names, as people write them, to
    those codes.
  * `uscensus.geo.zcta`: how ZIP Code Tabulation Areas overlap counties,
@@ -84,6 +87,16 @@ from uscensus.geo.maps import (
     shift_states,
     with_geometry,
 )
+from uscensus.geo.metro import (
+    CBSA,
+    CSA,
+    METRO_DIVISION,
+    aget_delineation,
+    ametro_crosswalk,
+    get_delineation,
+    metro_crosswalk,
+    metro_delineation,
+)
 from uscensus.geo.names import find_names, match_names, normalize_name
 from uscensus.geo.tigerweb import (
     Layer,
@@ -107,6 +120,9 @@ from uscensus.geo.zcta import (
 )
 
 __all__ = [
+    'CBSA',
+    'CSA',
+    'METRO_DIVISION',
     'Layer',
     'TigerWebError',
     'aassign_zips',
@@ -120,6 +136,7 @@ __all__ = [
     'aget_county_codes',
     'aget_county_subdivision_codes',
     'aget_crosswalk',
+    'aget_delineation',
     'aget_gazetteer',
     'aget_gnis_codes',
     'aget_place_codes',
@@ -128,6 +145,7 @@ __all__ = [
     'aget_zcta_relationships',
     'aharmonize',
     'alist_layers',
+    'ametro_crosswalk',
     'apopulation_weights',
     'apply_crosswalk',
     'aquery_features',
@@ -150,6 +168,7 @@ __all__ = [
     'get_county_codes',
     'get_county_subdivision_codes',
     'get_crosswalk',
+    'get_delineation',
     'get_gazetteer',
     'get_gnis_codes',
     'get_place_codes',
@@ -159,6 +178,8 @@ __all__ = [
     'harmonize',
     'list_layers',
     'match_names',
+    'metro_crosswalk',
+    'metro_delineation',
     'normalize_name',
     'normalize_zip',
     'plot_map',

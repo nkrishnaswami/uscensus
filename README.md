@@ -14,7 +14,7 @@ uscensus wraps the Census Bureau's web services (the Census Data API, TIGERweb a
 | **Changing geographies** | `harmonize` moves counts and margins of error between vintages: county code changes since 1990, Connecticut's planning regions, the 2010–2020 census crosswalks, and congressional and state legislative districts across redistricting (116th–120th Congress) |
 | **Custom crosswalks** | Exact block-based crosswalks between places, county subdivisions, voting districts, school districts, American Indian areas, ZCTAs and district plans; weights by area or by block population for any other geographies, optionally scaled to population estimates |
 | **Boundaries and maps** | Any TIGERweb layer for any vintage, or the cartographic boundary files; boundaries attached to query results; national maps with Alaska, Hawaii and Puerto Rico moved into view, water removed, and choropleth plotting |
-| **Codes, names and ZIP codes** | State, county, county subdivision, place and GNIS code tables; land and water areas and internal points from the Gazetteer files; fuzzy matching of place names to codes; ZCTA relationships and assigning ZIP codes to geographies |
+| **Codes, names and ZIP codes** | State, county, county subdivision, place and GNIS code tables; land and water areas and internal points from the Gazetteer files; the counties of metropolitan areas in each delineation; fuzzy matching of place names to codes; ZCTA relationships and assigning ZIP codes to geographies |
 | **Geocoding** | The Census bulk geocoder (chunked, concurrent, with results saved as it goes), plus single address and coordinate lookups |
 | **Engineering** | Every operation in both synchronous and asynchronous forms; a SQLite cache that never stores the API key; one error hierarchy with retries; full type annotations; 100% line and branch test coverage; Python 3.11–3.14 |
 
@@ -50,10 +50,17 @@ maps; the `maps` extra installs both:
 pip install "uscensus[maps]"
 ```
 
-`uscensus.data.get_cpi` needs openpyxl to read the Bureau of Labor Statistics'
+`uscensus.data.get_cpi` needs python-calamine to read the Bureau of Labor Statistics'
 R-CPI-U-RS spreadsheet; the `inflation` extra installs it:
 ```bash
 pip install "uscensus[inflation]"
+```
+
+`uscensus.geo.get_delineation` and `metro_crosswalk` need python-calamine
+too, to read the metropolitan area delineation files; the `metro` extra
+installs it:
+```bash
+pip install "uscensus[metro]"
 ```
 
 To install a particular [GitHub release](https://github.com/nkrishnaswami/uscensus/releases),

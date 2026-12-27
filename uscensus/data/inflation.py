@@ -148,10 +148,11 @@ def _parse_spreadsheet(content: bytes) -> pd.Series:
     headed AVG (or ANNUAL) of the rows below the row headed YEAR.
     """
     try:
-        sheet = pd.read_excel(io.BytesIO(content), header=None)
+        sheet = pd.read_excel(io.BytesIO(content), header=None,
+                              engine='calamine')
     except ImportError as e:
         raise ImportError(
-            f'Reading the {R_CPI_U_RS} spreadsheet needs openpyxl: '
+            f'Reading the {R_CPI_U_RS} spreadsheet needs python-calamine: '
             'install uscensus[inflation]') from e
     for row, values in sheet.iterrows():
         cells = [_cell_text(value) for value in values]
@@ -271,7 +272,8 @@ def get_cpi(
     The BLS publishes it only as a spreadsheet on bls.gov, which blocks
     automated downloads that do not identify a contact, so it needs an
     email address, sent in the request's User-Agent header.  Reading
-    the spreadsheet needs openpyxl (`pip install uscensus[inflation]`).
+    the spreadsheet needs python-calamine (`pip install
+    uscensus[inflation]`).
     The client caches it like other downloads.
 
     Any other `series` is a BLS API series ID, such as `CPI_U`,
@@ -304,7 +306,7 @@ def get_cpi(
     Raises:
         ValueError: `R_CPI_U_RS` without an email address, or
             `start_year` after `end_year`.
-        ImportError: Reading the spreadsheet needs openpyxl.
+        ImportError: Reading the spreadsheet needs python-calamine.
         BLSError: The BLS refused the request (e.g. the API's daily
             limit), or returned no annual averages.
         uscensus.util.CensusConnectionError: A connection failure,
