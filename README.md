@@ -90,7 +90,9 @@ Variable IDs change between vintages: the Census Bureau renumbers a
 table's variables when it adds or removes lines, and reuses the old IDs
 for other lines. `variable_history` follows a table's variables across
 vintages by their labels, and flags the vintages where the same ID
-would return other data.
+would return other data; `variable_renames` maps each vintage's IDs to
+the base vintage's, so that results of different vintages get the same
+column names.
 
 For detailed documentation, see the [Census Data API User Guide (PDF)](https://www.census.gov/content/dam/Census/data/developers/api-user-guide/api-guide.pdf).
 

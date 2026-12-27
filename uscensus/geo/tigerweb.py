@@ -686,7 +686,8 @@ def geoid(df: pd.DataFrame, columns: Sequence[str] | None = None
 
     The GEOID comes from the GEO_ID or ucgid column when there is one
     (e.g. '1400000US36061007600'); otherwise the geography code columns
-    are concatenated.
+    are concatenated; and without those, a `GEOID` column is used as it
+    is (as `uscensus.geo.apply_crosswalk` returns, without a `level`).
 
     Args:
         df: Results from `QueryBuilder.query`.
@@ -698,8 +699,9 @@ def geoid(df: pd.DataFrame, columns: Sequence[str] | None = None
         The GEOIDs, with `df`'s index.
 
     Raises:
-        ValueError: There's no GEO_ID or ucgid column and no geography
-            columns to use, or `columns` names columns `df` lacks.
+        ValueError: There's no GEO_ID or ucgid column, no geography
+            columns to use and no GEOID column, or `columns` names
+            columns `df` lacks.
     """
     for column in ('GEO_ID', 'ucgid'):
         if column in df.columns:
@@ -708,9 +710,12 @@ def geoid(df: pd.DataFrame, columns: Sequence[str] | None = None
                 return ids.str.split('US', n=1).str[1].rename('GEOID')
     if columns is None:
         columns = df.attrs.get('geography')
+    if not columns and 'GEOID' in df.columns:
+        return df['GEOID'].astype(str).rename('GEOID')
     if not columns:
-        raise ValueError('No GEO_ID or ucgid column, and no geography '
-                         'columns given or recorded; pass columns')
+        raise ValueError('No GEO_ID, ucgid or GEOID column, and no '
+                         'geography columns given or recorded; pass '
+                         'columns')
     missing = [c for c in columns if c not in df.columns]
     if missing:
         raise ValueError(f'Geography columns missing from df: {missing}')

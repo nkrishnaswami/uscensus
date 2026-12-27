@@ -6,6 +6,39 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 [MIGRATING.md](https://github.com/nkrishnaswami/uscensus/blob/main/MIGRATING.md), which describes the changes by task.
 
+## [Unreleased]
+
+### Added
+- `variable_renames` turns a `variable_history` result into each
+  vintage's variable IDs mapped to the base vintage's, margins of error
+  included, to query each vintage with the same column names.
+  `matches=` limits it to the steps to trust.
+- `apply_crosswalk(..., level=..., vintage=...)` records the targets'
+  level and year in the result's `attrs` and fills in its geography
+  code columns from the new GEOIDs, so the result can go on to
+  `with_geometry` or `harmonize`.  `recode_counties` does so for its
+  counties, and takes `moes=`.
+
+### Changed
+- `apply_crosswalk` and `recode_counties` keep the data's `attrs`
+  (they returned none), except the level, geography and vintage, which
+  the crosswalk may have changed.  The data's own year moves to
+  `attrs['source_vintage']`, which `harmonize` now records too, since it
+  sets `attrs['vintage']` to the year of the target geographies.  Use
+  `source_vintage` for inflation adjustment and `period_overlap`: two
+  results harmonized to the same geographies otherwise look like the
+  same year.
+- `apply_crosswalk` keeps the geography code columns, `GEO_ID` and
+  `ucgid` only for a target with its source's GEOID: a renamed county
+  kept its old codes.
+- `geoid` uses a `GEOID` column when there is no `GEO_ID` or `ucgid`
+  column and no recorded geography columns.
+
+### Fixed
+- `get_cpi(..., email=...)` no longer fails when uscensus is imported
+  from a source tree that was never installed (no package metadata for
+  the version in its User-Agent).
+
 ## [1.3.0] - 2026-12-26
 
 ### Added

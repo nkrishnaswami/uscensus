@@ -31,6 +31,7 @@ import numpy as np
 import pandas as pd
 
 from uscensus.geo.codes import _aget_table, _get_table
+from uscensus.geo.containment import GEOID_PARTS
 from uscensus.geo.tigerweb import _STATE_FIPS, _state_code
 from uscensus.util.webcache import afetch, fetch
 
@@ -62,6 +63,14 @@ _POPULATION = {
 _TOLERANCE = 1e-9
 
 _COLUMNS = ['FROM_GEOID', 'TO_GEOID', 'AREALAND_PART', 'WEIGHT']
+
+# Census Data API columns that identify a geography rather than describe
+# it.  Like the geography code columns, they are kept only for a target
+# with its source's GEOID, since a renamed geography's would be stale.
+_IDENTIFIERS = ('GEO_ID', 'ucgid')
+
+# The `attrs` that describe the geographies, which a crosswalk changes.
+_GEOGRAPHY_ATTRS = ('geography', 'level', 'vintage')
 
 
 # ---------------------------------------------------------------------------
@@ -277,6 +286,8 @@ def apply_crosswalk(
         geoid: str = 'GEOID',
         counts: Sequence[str] = (),
         moes: Sequence[str] = (),
+        level: str | None = None,
+        vintage: int | None = None,
 ) -> pd.DataFrame:
     """Move data to a crosswalk's target geographies.
 
@@ -297,7 +308,18 @@ def apply_crosswalk(
     Only counts can be split and added up.  Recompute rates, shares and
     medians from moved counts, or leave them: the other columns are kept
     only for a target that's one whole source geography, and are missing
-    otherwise.
+    otherwise.  The geography code columns (those in
+    `df.attrs['geography']`) and `GEO_ID` or `ucgid` are kept only
+    where the target has its source's GEOID.
+
+    The result keeps `df.attrs`, except those describing the
+    geographies: `level`, `geography` and `vintage` are set from
+    `level` and `vintage` when given, and dropped otherwise, since the
+    crosswalk may have changed them.  `df.attrs['vintage']`, the year of
+    the data, moves to `attrs['source_vintage']` (unless that is already
+    set), for inflation adjustment (`uscensus.data.adjust_for_inflation`).
+    With `level` and `vintage`, the result can go on to
+    `uscensus.geo.with_geometry` or `uscensus.geo.harmonize`.
 
     Args:
         df: The data, one row per geography.
@@ -310,18 +332,28 @@ def apply_crosswalk(
             aggregate income, ...) to split and add up.
         moes: The columns of the margins of error of counts, to move as
             described above.
+        level: The Census Data API level of the targets (e.g.
+            `'tract'`), to record in `attrs['level']`.  Its geography
+            code columns that `df` has (e.g. `state`, `county` and
+            `tract`) are filled in from the targets' GEOIDs, and if `df`
+            has all of them, they are recorded in `attrs['geography']`;
+            otherwise `uscensus.geo.geoid` uses the GEOID column.
+        vintage: The year of the targets' geographies, to record in
+            `attrs['vintage']`.
 
     Returns:
         A DataFrame with a row per target geography in the data, with
         the same columns.
 
     Raises:
-        ValueError: A column is in both `counts` and `moes`.
+        ValueError: A column is in both `counts` and `moes`, or `level`
+            is not a level whose GEOIDs can be split into codes.
 
     Example:
         ```python
         crosswalk = get_crosswalk(client, 'tract', 2010, 2020, state='RI')
-        moved = apply_crosswalk(tracts_2010, crosswalk, counts=['P001001'])
+        moved = apply_crosswalk(tracts_2010, crosswalk, counts=['P001001'],
+                                level='tract', vintage=2020)
         moved = apply_crosswalk(acs_tracts, crosswalk,
                                 counts=['B01003_001E'],
                                 moes=['B01003_001M'])
@@ -330,6 +362,11 @@ def apply_crosswalk(
     both = sorted(set(counts) & set(moes))
     if both:
         raise ValueError(f'Columns in both counts and moes: {both}')
+    if level is not None and level not in GEOID_PARTS:
+        raise ValueError(
+            f'Cannot split GEOIDs of level {level!r} into codes: expected '
+            f'one of {", ".join(map(repr, GEOID_PARTS))}')
+    parts = [part for part, _ in GEOID_PARTS[level]] if level else []
     merged = df.merge(crosswalk[['FROM_GEOID', 'TO_GEOID', 'WEIGHT']],
                       how='left', left_on=geoid, right_on='FROM_GEOID',
                       indicator=True)
@@ -346,13 +383,46 @@ def apply_crosswalk(
     result = groups[list(counts)].sum(min_count=1)
     for column in moes:
         result[column] = groups[column].sum(min_count=1) ** 0.5
-    # A target that's one whole source keeps the other columns.
+    # A target that's one whole source keeps the other columns, and the
+    # identifying ones only if it also keeps the source's GEOID.
     whole = (groups.size() == 1) & (groups['WEIGHT'].first() == 1.0)
+    sources = groups[geoid].first()
+    same = whole & (sources == sources.index)
+    identifying = {*_IDENTIFIERS, *df.attrs.get('geography', ()), *parts}
     for column in df.columns:
         if column != geoid and column not in counts and column not in moes:
-            result[column] = groups[column].first().where(whole)
+            result[column] = groups[column].first().where(
+                same if column in identifying else whole)
     result.index.name = geoid
-    return result.reset_index()[list(df.columns)]
+    out = result.reset_index()[list(df.columns)]
+    attrs = {key: value for key, value in df.attrs.items()
+             if key not in _GEOGRAPHY_ATTRS}
+    if df.attrs.get('vintage') is not None:
+        attrs.setdefault('source_vintage', df.attrs['vintage'])
+    if level is not None:
+        attrs['level'] = level
+        _fill_geography(out, geoid, level, insert=False)
+        if all(part in out.columns for part in parts):
+            attrs['geography'] = parts
+    if vintage is not None:
+        attrs['vintage'] = vintage
+    out.attrs = attrs
+    return out
+
+
+def _fill_geography(df: pd.DataFrame, geoid: str, level: str, *,
+                    insert: bool) -> None:
+    """Set `level`'s geography code columns from the GEOIDs, in place;
+    with `insert`, add the missing ones first, in order.
+    """
+    ids = df[geoid].astype(str)
+    start = 0
+    for position, (part, width) in enumerate(GEOID_PARTS[level]):
+        if part in df.columns:
+            df[part] = ids.str[start:start + width]
+        elif insert:
+            df.insert(position, part, ids.str[start:start + width])
+        start += width
 
 
 def _chain(first: pd.DataFrame, second: pd.DataFrame) -> pd.DataFrame:

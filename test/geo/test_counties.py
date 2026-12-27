@@ -77,6 +77,26 @@ def test_recode_counties():
     assert recoded.loc['36061', 'median_age'] == 37.0
 
 
+def test_recode_counties_codes_margins_and_attrs():
+    df = pd.DataFrame({'state': ['46', '02'], 'county': ['113', '261'],
+                       'GEOID': ['46113', '02261'],
+                       'pop': [13586.0, 9719.0], 'pop_moe': [10.0, 20.0]})
+    df.attrs = {'geography': ['state', 'county'], 'level': 'county',
+                'vintage': 2010}
+    recoded = recode_counties(df, 2010, 2022, counts=['pop'],
+                              moes=['pop_moe']).set_index('GEOID')
+    assert recoded.loc['46102', ['state', 'county']].tolist() == ['46', '102']
+    assert recoded.loc['46102', 'pop_moe'] == 10.0
+    # Valdez-Cordova's margin is scaled by each part's weight.
+    walk = county_crosswalk(2010, 2022)
+    weights = walk[walk['FROM_GEOID'] == '02261'].set_index('TO_GEOID')
+    assert recoded.loc[['02063', '02066'], 'pop_moe'].round(9).to_dict() == (
+        (20.0 * weights['WEIGHT']).round(9).to_dict())
+    assert recoded.attrs == {'geography': ['state', 'county'],
+                             'level': 'county', 'vintage': 2022,
+                             'source_vintage': 2010}
+
+
 def test_recode_connecticut_keeps_the_total():
     changes = county_changes()
     ct = changes[changes.FIRST_YEAR == 2022].drop_duplicates('FROM_GEOID')

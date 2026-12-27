@@ -51,6 +51,7 @@ from uscensus.geo.containment import GEOID_PARTS
 from uscensus.geo.counties import county_changes, county_crosswalk
 from uscensus.geo.crosswalk import (
     _chain,
+    _fill_geography,
     _shares,
     aget_crosswalk,
     apply_crosswalk,
@@ -476,17 +477,14 @@ def _finish(plan: _Plan, data: pd.DataFrame, data_downloads: dict,
     for step in plan.steps(data_downloads):
         reached = walk['TO_GEOID'].dropna().drop_duplicates()
         walk = _chain(walk, _expand(step, reached))
-    data = apply_crosswalk(data, walk, counts=counts, moes=moes)
-    parts = _LEVELS[plan.level]
-    start = 0
-    for position, (part, width) in enumerate(GEOID_PARTS[plan.level]):
-        data.insert(position, part, data['GEOID'].str[start:start + width])
-        start += width
+    source = data.attrs.get('source_vintage', plan.src.vintage)
+    data = apply_crosswalk(data, walk, counts=counts, moes=moes,
+                           level=plan.level, vintage=plan.dst.vintage)
+    _fill_geography(data, 'GEOID', plan.level, insert=True)
     data = data.drop(columns='GEOID')
-    data.attrs.update({'geography': parts, 'level': plan.level,
-                       'dataset': plan.dst.dataset,
-                       'vintage': plan.dst.vintage})
-    return data.sort_values(parts).reset_index(drop=True)
+    data.attrs.update(dataset=plan.dst.dataset, source_vintage=source,
+                      geography=_LEVELS[plan.level])
+    return data.sort_values(_LEVELS[plan.level]).reset_index(drop=True)
 
 
 def harmonize(
@@ -536,8 +534,11 @@ def harmonize(
         A DataFrame on the target's geographies, with the geography code
         columns (e.g. state, county, tract) first, then `df`'s other
         columns, and the target's level, dataset and vintage in its
-        attrs.  Parts of geographies with no target (e.g. outside every
-        2020 ZCTA) are dropped.
+        attrs.  The year of the data itself stays in
+        `attrs['source_vintage']`: use it, not `attrs['vintage']`, to
+        adjust dollar amounts for inflation
+        (`uscensus.data.adjust_for_inflation`).  Parts of geographies
+        with no target (e.g. outside every 2020 ZCTA) are dropped.
 
     Raises:
         ValueError: The level, dataset or vintage is unknown or

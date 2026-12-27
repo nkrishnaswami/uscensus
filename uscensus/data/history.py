@@ -31,6 +31,10 @@ match of a later vintage is as weak as the weakest step on the way to
 it.  Estimates (`E`) and percents (`PE`) are matched separately; a
 variable's margin of error has the same ID with `M` for `E` (`PM` for
 `PE`).
+
+`variable_renames` turns a history into each vintage's IDs mapped to the
+base vintage's, margins of error included, to query each vintage and
+give the results the same column names.
 """
 import asyncio
 import difflib
@@ -69,6 +73,9 @@ _KIND = re.compile(r'(PE|E)$')
 _KIND_WORDS = {'estimate', 'percent', 'percent estimate', 'margin of error',
                'percent margin of error'}
 
+# The margin of error that goes with each kind of variable.
+_MOE = {'E': 'M', 'PE': 'PM'}
+
 # A leading 'percent' in a percent variable's label element, which says
 # nothing more ('Percent high school graduate or higher').
 _PERCENT = re.compile(r'^percent (?=.)')
@@ -86,6 +93,11 @@ def _normalize(element: str) -> str:
     element = element.replace('\u2019', "'").casefold()
     element = _YEAR.sub('####', _SPACE.sub(' ', element))
     return element.strip(' :,')
+
+
+def _moe(variable: str) -> str:
+    """The ID of an estimate's or percent's margin of error."""
+    return _KIND.sub(lambda m: _MOE[m[1]], variable)
 
 
 class _Line:
@@ -358,7 +370,8 @@ def variable_history(
         base ID exists that vintage but means something else, so
         querying it would return other data), and `CANDIDATES` (the
         variables an ambiguous match could be).  `pivot(index='VARIABLE',
-        columns='VINTAGE', values='MATCHED')` gives a table of IDs.
+        columns='VINTAGE', values='MATCHED')` gives a table of IDs, and
+        `variable_renames` each vintage's IDs mapped to the base's.
 
     Raises:
         ValueError: No vintages, a base vintage that is not one of them
@@ -409,3 +422,62 @@ async def avariable_history(
 
     found = await asyncio.gather(*map(document, request.vintages))
     return request.history(dict(zip(request.vintages, found, strict=True)))
+
+
+def variable_renames(
+        history: pd.DataFrame,
+        *,
+        matches: Sequence[str] = MATCHES,
+        moes: bool = True,
+) -> dict[int, dict[str, str]]:
+    """Each vintage's variable IDs, mapped to the base vintage's, from a
+    `variable_history` result.
+
+    With them, a query of each vintage asks for the right variables and
+    its columns take the base vintage's names, so that results of
+    different vintages line up, for `uscensus.geo.harmonize` or
+    comparisons.  Only variables matched by one of `matches` are
+    included: ambiguous and unmatched ones never are.
+
+    Args:
+        history: From `variable_history`.
+        matches: The steps to accept (see `MATCHES`): e.g.
+            `('same', 'normalized')` to leave out the matches by
+            ancestors and the fuzzy suggestions.
+        moes: Whether to include each variable's margin of error (`M` for
+            an estimate's `E`, `PM` for a percent's `PE`).
+
+    Returns:
+        A mapping from each vintage in `history` to a mapping from that
+        vintage's IDs to the base vintage's (empty for a vintage with no
+        accepted matches, such as one without the table).
+
+    Raises:
+        ValueError: `matches` names an unknown step.
+
+    Example:
+        ```python
+        history = variable_history(client, 'acs/acs5/profile', 'DP02',
+                                   [2017, 2023], variables=['DP02_0068E'])
+        renames = variable_renames(history)
+        earlier = (QueryBuilder(profile_2017)
+                   .set_fields(*renames[2017])
+                   .set_geo_for('county', '*')
+                   .query()
+                   .rename(columns=renames[2017]))
+        ```
+    """
+    unknown = sorted(set(matches) - set(MATCHES))
+    if unknown:
+        raise ValueError(f'Unknown match steps {unknown}: expected some of '
+                         f'{list(MATCHES)}')
+    renames: dict[int, dict[str, str]] = {
+        int(v): {} for v in history['VINTAGE'].unique()}
+    accepted = history[history['MATCH'].isin(matches)]
+    for variable, vintage, matched in zip(
+            accepted['VARIABLE'], accepted['VINTAGE'], accepted['MATCHED'],
+            strict=True):
+        renames[int(vintage)][matched] = variable
+        if moes:
+            renames[int(vintage)][_moe(matched)] = _moe(variable)
+    return renames
