@@ -6,6 +6,17 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 [MIGRATING.md](https://github.com/nkrishnaswami/uscensus/blob/main/MIGRATING.md), which describes the changes by task.
 
+## [Unreleased]
+
+### Added
+- `get_gazetteer` and `aget_gazetteer` (`uscensus.geo.gazetteer`): the
+  Census Bureau's Gazetteer files, with each geography's land and water
+  area (square meters and square miles) and internal point, for the
+  2010 census and every year from 2012: states, counties, county
+  subdivisions, places, tracts, ZCTAs, congressional, state legislative
+  and school districts, CBSAs, urban areas and American Indian areas.
+  `state=` uses a state's own file where there is one.
+
 ## [1.5.0.post1] - 2026-12-27
 
 A post-release: only the documentation changed, not the code.

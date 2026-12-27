@@ -31,6 +31,7 @@ MODULES = [
     'uscensus.geo.containment',
     'uscensus.geo.counties',
     'uscensus.geo.crosswalk',
+    'uscensus.geo.gazetteer',
     'uscensus.geo.harmonization',
     'uscensus.geo.interpolation',
     'uscensus.geo.maps',
