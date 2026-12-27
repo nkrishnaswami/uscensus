@@ -429,6 +429,20 @@ def test_geoid_from_a_geoid_column():
     assert geoid(data).tolist() == ['44001', '44003']
 
 
+def test_geoid_from_the_index():
+    # As in a tabulation by geography.
+    index = pd.MultiIndex.from_tuples([('44', '00101'), ('44', '00102')],
+                                      names=['state', 'puma'])
+    data = pd.DataFrame({'estimate': [1, 2]}, index=index)
+    data.attrs['geography'] = ['state', 'puma']
+    ids = geoid(data)
+    assert ids.tolist() == ['4400101', '4400102']
+    assert ids.index.equals(index)
+    assert geoid(data.reset_index()).tolist() == ids.tolist()
+    named = pd.DataFrame({'x': [1]}, index=pd.Index(['44007'], name='GEOID'))
+    assert geoid(named).tolist() == ['44007']
+
+
 def test_join_data_to_boundaries(client):
     boundaries = get_boundaries(client, TRACTS, state='36')
     data = pd.DataFrame({'value': [1.0, 2.0], 'state': ['36', '36'],

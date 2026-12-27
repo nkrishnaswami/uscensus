@@ -309,6 +309,7 @@ def test_tabulation_by_geography_without_margins(pums):
           .set_geo_for(PUMA, '*').add_geo_in('state', '44')
           .set_rows('for').query())
     assert df.index.names == ['state', PUMA]
+    assert df.attrs['geography'] == ['state', PUMA]
     assert df['tabulate'].tolist() == [22, 30]
 
 

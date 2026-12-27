@@ -580,8 +580,9 @@ class QueryBuilderBase(ABC):
         for levels in self.dataset.geography.levels.values():
             for level in levels:
                 names.update(level.requires)
-        df.attrs['geography'] = [column for column in df.columns
-                                 if column in names]
+        # Tabulations have them in the index.
+        df.attrs['geography'] = [name for name in [*df.index.names, *df.columns]
+                                 if name in names]
         df.attrs['level'] = self.geo_for_level or None
         df.attrs['dataset'] = '/'.join(self.dataset.c_dataset)
         df.attrs['vintage'] = self.dataset.c_vintage

@@ -218,6 +218,25 @@ def test_combine_replicates_special_cases():
         'controlled': True, 'one': False, 'zeros': False}
 
 
+def test_attrs_kept_for_maps(client):
+    df = get_variance_replicates(client, 'B25003', 'county', 2023)
+    assert combine_replicates(df, ['GEOID', 'VARIABLE']).attrs == df.attrs
+    # Other sums are not of counties.
+    other = {'vintage': 2023, 'dataset': 'acs/acs5'}
+    assert combine_replicates(df, 'VARIABLE').attrs == other
+    states = df.assign(GEOID=df['GEOID'].str[:2])
+    assert combine_replicates(states, 'GEOID').attrs == other
+    nation = get_variance_replicates(client, 'B25003', 'us', 2023)
+    assert combine_replicates(nation, 'GEOID').attrs == other
+    lines = {line: rows.set_index('GEOID')
+             for line, rows in df.groupby('VARIABLE')}
+    rented, units = lines['B25003_002E'], lines['B25003_001E']
+    assert replicate_ratio(rented, units).attrs == df.attrs
+    units.attrs['vintage'] = 2018
+    assert replicate_ratio(rented, units).attrs == {
+        'level': 'county', 'dataset': 'acs/acs5'}
+
+
 def test_replicate_ratio():
     parts = _estimates(('a', 20, 5, False, _around(20, 1)),
                        ('zero', 0, 12, False, _around(0, 0)),

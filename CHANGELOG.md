@@ -6,6 +6,19 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 [MIGRATING.md](https://github.com/nkrishnaswami/uscensus/blob/main/MIGRATING.md), which describes the changes by task.
 
+## [Unreleased]
+
+### Added
+- Results pass from one function to the next without more arguments or columns:
+  - `combine_replicates` and `replicate_ratio` keep the level, vintage and dataset
+    in `attrs`, for `with_geometry`.
+  - `get_lodes` records its dataset, and the year of places, ZCTAs, metropolitan
+    areas and districts, for `with_geometry` and `harmonize`.
+  - `harmonize` uses a `GEOID` column when `df` has no geography code columns, and
+    keeps the column, with the new GEOIDs, instead of dropping it.
+  - `geoid` and `with_geometry` find geography codes or `GEOID` in the index, as in
+    tabulations by geography.
+
 ## [1.8.1] - 2026-12-27
 
 ### Fixed
