@@ -6,6 +6,23 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 [MIGRATING.md](https://github.com/nkrishnaswami/uscensus/blob/main/MIGRATING.md), which describes the changes by task.
 
+## [Unreleased]
+
+### Added
+- `TabulationQueryBuilder.with_moe`: margins of error for tabulations of
+  the ACS Public Use Microdata Sample (PUMS), by the successive
+  difference replicate method of the Census Bureau's PUMS handbook.  It
+  downloads the records tabulated, with their 80 replicate weights, and
+  checks them against the Census Data API's tabulation.
+- `replicate_moe`: the method's formula, for other statistics computed
+  from microdata, or from the ACS Variance Replicate Tables.
+
+### Fixed
+- Tabulations by geography (`'for'` in `set_rows` or `set_cols`) raised
+  a `KeyError`.  They are now indexed by the geography's code columns,
+  e.g. `state`, and the invalid JSON the Census Data API returns for
+  geographies inside others, such as PUMAs, is read.
+
 ## [1.7.0] - 2026-12-27
 
 ### Added

@@ -359,6 +359,69 @@ def moe_product(
 
 
 # ----------------------------------------------------------------------
+# Replicate estimates
+
+
+def replicate_moe(
+        estimate: Any,
+        replicates: Any,
+        *,
+        confidence: int = ACS_CONFIDENCE,
+) -> Any:
+    """The margin of error of an estimate computed from microdata or
+    from the ACS Variance Replicate Tables, by the successive difference
+    replicate method the Census Bureau uses for its own tables (chapter
+    5 of the
+    [PUMS handbook](https://www.census.gov/content/dam/Census/library/publications/2021/acs/acs_pums_handbook_2021.pdf)).
+
+    Compute the estimate with the main weight (e.g. `PWGTP`), then again
+    with each of the 80 replicate weights (`PWGTP1` to `PWGTP80`).  The
+    same formula serves counts, aggregates, percentages, ratios, medians
+    and others.  `TabulationQueryBuilder.with_moe` does all of this for
+    counts and averages.
+
+    If every replicate equals the estimate, the margin is 0.  That is
+    right for estimates controlled to independent ones, but not for an
+    estimate of 0, or a percentage of 0 or 100, whose replicates cannot
+    differ.
+
+    Args:
+        estimate: The estimates: a number, NumPy array or pandas Series.
+        replicates: The replicate estimates: for one estimate, a
+            collection of them; for a Series, a DataFrame with the same
+            index and a column for each replicate; for an array, an
+            array with the replicates along one more, last, axis.
+        confidence: The margins' confidence level: 90, 95 or 99.
+
+    Returns:
+        The margins of error, of the same type as `estimate`.
+
+    Raises:
+        ValueError: The shapes or indexes do not match, there are no
+            replicates, or `confidence` is not 90, 95 or 99.
+
+    Example:
+        ```python
+        weights = [f'PWGTP{i}' for i in range(1, 81)]
+        men = records[records.SEX == '1']
+        replicate_moe(men.PWGTP.sum(), men[weights].sum())
+        ```
+    """
+    if (isinstance(estimate, pd.Series) and isinstance(replicates, pd.DataFrame)
+            and not estimate.index.equals(replicates.index)):
+        raise ValueError('The estimates and replicates have different indexes')
+    values = np.asarray(estimate, dtype=float)
+    repeated = np.asarray(replicates, dtype=float)
+    if repeated.shape[:-1] != values.shape or not repeated.size:
+        raise ValueError(
+            f'Expected replicates along the last axis for estimates of shape '
+            f'{values.shape}, not shape {repeated.shape}')
+    # 4 is the method's constant; the ACS has 80 replicates.
+    variance = 4 * ((repeated - values[..., None]) ** 2).mean(axis=-1)
+    return _like(np.asarray(variance ** 0.5 * _z_score(confidence)), estimate)
+
+
+# ----------------------------------------------------------------------
 # Confidence intervals and comparisons
 
 
