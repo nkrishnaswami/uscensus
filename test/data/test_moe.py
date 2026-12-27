@@ -38,6 +38,19 @@ NEVER_MARRIED_MEN = 156720 + 44613 + 25507
 
 
 # ----------------------------------------------------------------------
+# Arguments
+
+
+@pytest.mark.parametrize('function', [
+    moe_proportion, moe_ratio, moe_percent_change, moe_product,
+    difference_z_score, difference_p_value, significant_difference])
+def test_margins_only_by_keyword(function) -> None:
+    # An estimate followed by its own margin, as for a single estimate.
+    with pytest.raises(TypeError, match='positional argument'):
+        function(12.6, 0.2, 10.5, 0.3)
+
+
+# ----------------------------------------------------------------------
 # Sums
 
 
@@ -119,23 +132,27 @@ def test_moe_proportion() -> None:
     never_married = NEVER_MARRIED_WOMEN['estimate'].sum()
     assert round(never_married / ALL_WOMEN, 3) == 0.322
     moe = moe_proportion(never_married, ALL_WOMEN,
-                         never_married_moe, all_women_moe)
+                         numerator_moe=never_married_moe,
+                         denominator_moe=all_women_moe)
     assert round(100 * moe, 1) == 0.8
     assert round(standard_error(100 * moe), 3) == 0.488
 
 
 def test_moe_proportion_falls_back_to_ratio() -> None:
     """A negative radicand switches to the ratio formula."""
-    assert moe_proportion(50, 100, 1, 10) == moe_ratio(50, 100, 1, 10)
+    assert moe_proportion(50, 100, numerator_moe=1, denominator_moe=10) == (
+        moe_ratio(50, 100, numerator_moe=1, denominator_moe=10))
     numerators = pd.Series([50, 50])
     numerator_moes = pd.Series([1, 10])
-    result = moe_proportion(numerators, 100, numerator_moes, 10)
-    assert result[0] == moe_ratio(50, 100, 1, 10)
+    result = moe_proportion(numerators, 100, numerator_moe=numerator_moes,
+                            denominator_moe=10)
+    assert result[0] == moe_ratio(50, 100, numerator_moe=1, denominator_moe=10)
     assert result[1] == pytest.approx((100 - 25) ** 0.5 / 100)
 
 
 def test_moe_proportion_missing() -> None:
-    result = moe_proportion(np.array([50.0, np.nan]), 100, 10, 1)
+    result = moe_proportion(np.array([50.0, np.nan]), 100, numerator_moe=10,
+                            denominator_moe=1)
     assert not math.isnan(result[0])
     assert math.isnan(result[1])
 
@@ -146,7 +163,8 @@ def test_moe_ratio() -> None:
     women_moe = moe_sum(NEVER_MARRIED_WOMEN['moe'])
     women = NEVER_MARRIED_WOMEN['estimate'].sum()
     assert round(NEVER_MARRIED_MEN / women, 3) == 1.117
-    moe = moe_ratio(NEVER_MARRIED_MEN, women, men_moe, women_moe)
+    moe = moe_ratio(NEVER_MARRIED_MEN, women, numerator_moe=men_moe,
+                    denominator_moe=women_moe)
     assert round(moe, 3) == 0.039
     assert round(standard_error(moe), 3) == 0.024
     ratio = NEVER_MARRIED_MEN / women
@@ -155,13 +173,15 @@ def test_moe_ratio() -> None:
 
 def test_moe_percent_change() -> None:
     """Formula 8 is 100 times the ratio's margin of error."""
-    result = moe_percent_change(226840, 203119, 5557, 5070)
-    assert result == pytest.approx(100 * moe_ratio(226840, 203119, 5557, 5070))
+    result = moe_percent_change(226840, 203119, current_moe=5557,
+                                earlier_moe=5070)
+    assert result == pytest.approx(100 * moe_ratio(
+        226840, 203119, numerator_moe=5557, denominator_moe=5070))
 
 
 def test_moe_product() -> None:
     """Owner-occupied 1-unit detached housing units in 2015 (S2504)."""
-    moe = moe_product(74506512, 0.824, 228238, 0.001)
+    moe = moe_product(74506512, 0.824, first_moe=228238, second_moe=0.001)
     assert round(moe) == 202289
     assert round(standard_error(moe)) == 122972
     assert round(coefficient_of_variation(74506512 * 0.824, moe), 1) == 0.2
@@ -169,8 +189,9 @@ def test_moe_product() -> None:
 
 def test_elementwise_on_series() -> None:
     numerators = pd.Series([226840, 113420], index=['x', 'y'])
-    result = moe_ratio(numerators, 203119, pd.Series([5556, 2778],
-                                                     index=['x', 'y']), 5070)
+    result = moe_ratio(numerators, 203119,
+                       numerator_moe=pd.Series([5556, 2778], index=['x', 'y']),
+                       denominator_moe=5070)
     assert list(result.index) == ['x', 'y']
     assert round(result['x'], 3) == 0.039
 
@@ -198,45 +219,48 @@ def test_confidence_interval_limits() -> None:
 def test_significant_difference() -> None:
     """Householders aged 65 or older living alone (2015 ACS)."""
     # Florida and Arizona.
-    assert round(difference_z_score(12.6, 10.5, 0.2, 0.3), 3) == 9.581
-    assert significant_difference(12.6, 10.5, 0.2, 0.3)
+    z = difference_z_score(12.6, 10.5, moe1=0.2, moe2=0.3)
+    assert round(z, 3) == 9.581
+    assert significant_difference(12.6, 10.5, moe1=0.2, moe2=0.3)
     # Indiana and Arizona.
-    assert round(difference_z_score(10.8, 10.5, 0.2, 0.3), 3) == 1.369
-    assert not significant_difference(10.8, 10.5, 0.2, 0.3)
+    z = difference_z_score(10.8, 10.5, moe1=0.2, moe2=0.3)
+    assert round(z, 3) == 1.369
+    assert not significant_difference(10.8, 10.5, moe1=0.2, moe2=0.3)
 
 
 def test_significant_difference_overlapping_periods() -> None:
     """Holmes County, Florida: 2010-2014 and 2006-2010 share 1 year."""
     overlap = period_overlap(2014, 2010, 5)
     assert overlap == 0.2
-    z = difference_z_score(13.1, 13.6, 2.3, 2.3, overlap=overlap)
+    z = difference_z_score(13.1, 13.6, moe1=2.3, moe2=2.3, overlap=overlap)
     assert round(abs(z), 3) == 0.283
     assert z < 0
-    assert not significant_difference(13.1, 13.6, 2.3, 2.3, overlap=overlap)
+    assert not significant_difference(13.1, 13.6, moe1=2.3, moe2=2.3,
+                                      overlap=overlap)
 
 
 def test_significant_difference_confidence() -> None:
     # z = 2.0: significant at 90 and 95 percent, not at 99.
     se = 1 / 2 ** 0.5
     moe = se * 1.645
-    assert difference_z_score(2, 0, moe, moe) == pytest.approx(2)
-    assert significant_difference(2, 0, moe, moe, confidence=95)
-    assert not significant_difference(2, 0, moe, moe, confidence=99)
+    assert difference_z_score(2, 0, moe1=moe, moe2=moe) == pytest.approx(2)
+    assert significant_difference(2, 0, moe1=moe, moe2=moe, confidence=95)
+    assert not significant_difference(2, 0, moe1=moe, moe2=moe, confidence=99)
     moe_99 = rescale_moe(moe, 99)
-    assert difference_z_score(2, 0, moe_99, moe_99,
+    assert difference_z_score(2, 0, moe1=moe_99, moe2=moe_99,
                               moe_confidence=99) == pytest.approx(2)
 
 
 def test_significant_difference_series() -> None:
     result = significant_difference(pd.Series([12.6, 10.8, np.nan]), 10.5,
-                                    pd.Series([0.2, 0.2, 0.2]), 0.3)
+                                    moe1=pd.Series([0.2, 0.2, 0.2]), moe2=0.3)
     assert result.tolist() == [True, False, False]
 
 
 @pytest.mark.parametrize('overlap', [-0.1, 1.0])
 def test_invalid_overlap(overlap: float) -> None:
     with pytest.raises(ValueError, match='overlap must be'):
-        difference_z_score(1, 2, 1, 1, overlap=overlap)
+        difference_z_score(1, 2, moe1=1, moe2=1, overlap=overlap)
 
 
 def test_period_overlap() -> None:
@@ -255,19 +279,21 @@ def test_period_overlap() -> None:
 
 def test_difference_p_value() -> None:
     # Indiana and Arizona: z = 1.369.
-    assert round(difference_p_value(10.8, 10.5, 0.2, 0.3), 3) == 0.171
+    p = difference_p_value(10.8, 10.5, moe1=0.2, moe2=0.3)
+    assert round(p, 3) == 0.171
     # The critical value at 90 percent gives p = 0.10.
     moe = 1.645 / 2 ** 0.5
-    assert difference_p_value(1.645, 0, moe, moe) == pytest.approx(0.1, abs=1e-4)
-    assert difference_p_value(1, 1, 1, 1) == 1
+    assert difference_p_value(1.645, 0, moe1=moe, moe2=moe) == pytest.approx(
+        0.1, abs=1e-4)
+    assert difference_p_value(1, 1, moe1=1, moe2=1) == 1
 
 
 def test_difference_p_value_shapes() -> None:
     series = difference_p_value(pd.Series([1.0, np.nan], index=['a', 'b']),
-                                0, 1, 1)
+                                0, moe1=1, moe2=1)
     assert list(series.index) == ['a', 'b']
     assert math.isnan(series['b'])
-    array = difference_p_value(np.array([0.0, 2.0]), 0, 1, 1)
+    array = difference_p_value(np.array([0.0, 2.0]), 0, moe1=1, moe2=1)
     assert isinstance(array, np.ndarray)
     assert array[0] == 1
 
@@ -287,8 +313,8 @@ ARLINGTON, ARLINGTON_MOE = 0.420067, 0.009486
     ('fdr_bh', [True, True]),
 ])
 def test_significant_difference_corrections(method, expected) -> None:
-    result = significant_difference(SHARES, ARLINGTON, SHARE_MOES,
-                                    ARLINGTON_MOE, method=method)
+    result = significant_difference(SHARES, ARLINGTON, moe1=SHARE_MOES,
+                                    moe2=ARLINGTON_MOE, method=method)
     assert list(result.index) == list(SHARES.index)
     assert result.tolist() == expected
 
@@ -296,26 +322,28 @@ def test_significant_difference_corrections(method, expected) -> None:
 def test_significant_difference_correction_scalar() -> None:
     # One comparison: every correction is the test itself.
     for method in ('bonferroni', 'holm', 'fdr_bh'):
-        assert significant_difference(12.6, 10.5, 0.2, 0.3, method=method) is True
-        assert significant_difference(10.8, 10.5, 0.2, 0.3, method=method) is False
+        assert significant_difference(12.6, 10.5, moe1=0.2, moe2=0.3,
+                                      method=method) is True
+        assert significant_difference(10.8, 10.5, moe1=0.2, moe2=0.3,
+                                      method=method) is False
 
 
 def test_significant_difference_correction_missing() -> None:
     # A missing comparison is not significant and does not count.
     shares = pd.Series([0.289571, np.nan, 0.402068])
     moes = pd.Series([0.003832, 0.01, 0.014862])
-    result = significant_difference(shares, ARLINGTON, moes, ARLINGTON_MOE,
-                                    method='bonferroni')
+    result = significant_difference(shares, ARLINGTON, moe1=moes,
+                                    moe2=ARLINGTON_MOE, method='bonferroni')
     assert result.tolist() == [True, False, False]
-    nothing = significant_difference(pd.Series([np.nan]), 0, 1, 1,
+    nothing = significant_difference(pd.Series([np.nan]), 0, moe1=1, moe2=1,
                                      method='holm')
     assert nothing.tolist() == [False]
 
 
 def test_significant_difference_correction_array() -> None:
     result = significant_difference(np.array([0.289571, 0.402068]), ARLINGTON,
-                                    np.array([0.003832, 0.014862]),
-                                    ARLINGTON_MOE, method='bonferroni')
+                                    moe1=np.array([0.003832, 0.014862]),
+                                    moe2=ARLINGTON_MOE, method='bonferroni')
     assert isinstance(result, np.ndarray)
     assert result.tolist() == [True, False]
 
@@ -342,6 +370,7 @@ def test_holm_stops_at_first_failure() -> None:
 
 def test_unknown_correction() -> None:
     with pytest.raises(ValueError, match="Unknown correction 'sidak'"):
-        significant_difference(1, 2, 1, 1, method='sidak')
+        significant_difference(1, 2, moe1=1, moe2=1, method='sidak')
     with pytest.raises(ValueError, match='Unsupported confidence level'):
-        significant_difference(1, 2, 1, 1, confidence=80, method='holm')
+        significant_difference(1, 2, moe1=1, moe2=1, confidence=80,
+                               method='holm')

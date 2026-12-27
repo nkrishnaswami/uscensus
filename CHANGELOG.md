@@ -6,6 +6,19 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 [MIGRATING.md](https://github.com/nkrishnaswami/uscensus/blob/main/MIGRATING.md), which describes the changes by task.
 
+## [Unreleased]
+
+### Changed
+- **Breaking:** the functions of two estimates take their margins of
+  error only by keyword: `moe_proportion` and `moe_ratio`
+  (`numerator_moe=`, `denominator_moe=`), `moe_percent_change`
+  (`current_moe=`, `earlier_moe=`), `moe_product` (`first_moe=`,
+  `second_moe=`), and `difference_z_score`, `difference_p_value` and
+  `significant_difference` (`moe1=`, `moe2=`).  Passing an estimate
+  followed by its own margin, as the functions of one estimate take
+  them, gave plausible but wrong results; it now raises `TypeError`.
+  Write, for example, `significant_difference(e1, e2, moe1=m1, moe2=m2)`.
+
 ## [1.4.0] - 2026-12-27
 
 ### Added
