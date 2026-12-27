@@ -17,6 +17,7 @@ from uscensus.data import (
     moe_ratio,
     moe_sum,
     period_overlap,
+    replicate_moe,
     rescale_moe,
     significant_difference,
     standard_error,
@@ -374,3 +375,39 @@ def test_unknown_correction() -> None:
     with pytest.raises(ValueError, match='Unsupported confidence level'):
         significant_difference(1, 2, moe1=1, moe2=1, confidence=80,
                                method='holm')
+
+
+# ----------------------------------------------------------------------
+# Replicate estimates
+
+
+def test_replicate_moe() -> None:
+    # Every replicate off by 3: 1.645 * sqrt(4/80 * 80 * 9).
+    replicates = [103, 97] * 40
+    moe = replicate_moe(100, replicates)
+    assert isinstance(moe, float)
+    assert math.isclose(moe, 1.645 * 6)
+    assert math.isclose(replicate_moe(100, replicates, confidence=95), 1.96 * 6)
+    assert replicate_moe(100, [100] * 80) == 0
+
+
+def test_replicate_moe_shapes() -> None:
+    estimates = pd.Series([100, 50], index=['a', 'b'], name='jobs')
+    replicates = pd.DataFrame([[103, 97] * 40, [51, 49] * 40], index=['a', 'b'])
+    moes = replicate_moe(estimates, replicates)
+    assert moes.index.tolist() == ['a', 'b']
+    assert np.allclose(moes, [1.645 * 6, 1.645 * 2])
+    array = replicate_moe(estimates.to_numpy(), replicates.to_numpy())
+    assert isinstance(array, np.ndarray)
+    assert np.allclose(array, moes)
+
+
+def test_replicate_moe_mismatches() -> None:
+    estimates = pd.Series([100, 50], index=['a', 'b'])
+    with pytest.raises(ValueError, match='different indexes'):
+        replicate_moe(estimates, pd.DataFrame(np.ones((2, 80))))
+    # One replicate for each estimate is not 80 replicates of each.
+    with pytest.raises(ValueError, match='along the last axis'):
+        replicate_moe(np.ones(80), np.ones(80))
+    with pytest.raises(ValueError, match='along the last axis'):
+        replicate_moe(100, [])

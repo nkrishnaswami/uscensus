@@ -17,6 +17,14 @@ from typing import TYPE_CHECKING, Any, Self, cast
 import httpx
 import pandas as pd
 
+from uscensus.data.microdata import (
+    RECORD_KEYS,
+    join_records,
+    read_records,
+    record_fields,
+    replicate_names,
+    tabulate_with_moe,
+)
 from uscensus.data.model import (
     GeographyLevel,
     USCensusBaseModel,
@@ -1036,6 +1044,28 @@ def _check_valid_recode_values(
     return True
 
 
+def _recoded(values: pd.Series, recode: RecodeValue) -> pd.Series:
+    """Each value's category in a recode, as the API numbers them (from
+    `'1'`): the last one it is in, or None.
+    """
+    numbers = pd.to_numeric(values, errors='coerce')
+    categories = pd.Series(None, index=values.index, dtype=object)
+    for number, definition in enumerate(recode.d, start=1):
+        for value in definition:
+            if isinstance(value, RecodeRange):
+                found = numbers.between(value.mn, value.mx)
+            else:
+                found = values == str(value)
+            categories[found] = str(number)
+    return categories
+
+
+# Two names or values without the comma between them: the Census Data
+# API's tabulations by geographies inside others have them, e.g.
+# "state""public use microdata area".  Valid JSON never does.
+_MISSING_COMMA = re.compile(r'(?<=\w)""(?=\w)')
+
+
 class TabulationQueryBuilder(QueryBuilderBase):
     """A tabulation of a microdata dataset (e.g. ACS PUMS) computed by
     the Census Data API: weighted counts or averages by row and column
@@ -1064,6 +1094,8 @@ class TabulationQueryBuilder(QueryBuilderBase):
                       .set_geo_for('state', '36')
                       .query())
         ```
+
+        `with_moe` adds the margins of error of ACS PUMS tabulations.
     """
 
     def __init__(self, dataset: 'Dataset') -> None:
@@ -1076,6 +1108,7 @@ class TabulationQueryBuilder(QueryBuilderBase):
         self.rows: list[str] = []
         self.cols: list[str] = []
         self.recodes: dict[str, RecodeValue] = {}
+        self.moe = False
 
     def set_weight(self, weight: str) -> Self:
         """Select the weight variable to use for the tabulation.
@@ -1114,7 +1147,9 @@ class TabulationQueryBuilder(QueryBuilderBase):
         """Set the rows for the custom tabulation.
 
         Rows may name variables or recodes; add recodes with
-        `add_recode` before naming them here.
+        `add_recode` before naming them here.  `'for'` gives a row for
+        each geography of `set_geo_for`, indexed by its code columns
+        (e.g. `state`).
         """
         for row in rows:
             if row not in self.recodes:
@@ -1128,7 +1163,8 @@ class TabulationQueryBuilder(QueryBuilderBase):
         """Set the columns for the custom tabulation.
 
         Columns may name variables or recodes; add recodes with
-        `add_recode` before naming them here.
+        `add_recode` before naming them here.  `'for'` gives a column
+        for each geography of `set_geo_for`, by its code.
         """
         for col in cols:
             if col not in self.recodes:
@@ -1171,13 +1207,106 @@ class TabulationQueryBuilder(QueryBuilderBase):
         self.recodes[new_var] = RecodeValue(b=base_var, d=list(category_defs))
         return self
 
+    def with_moe(self) -> Self:
+        """Add margins of error, at the ACS's 90 percent confidence
+        level, to a tabulation of the ACS Public Use Microdata Sample
+        (PUMS).
+
+        They are computed by the successive difference replicate method
+        of the Census Bureau's
+        [PUMS handbook](https://www.census.gov/content/dam/Census/library/publications/2021/acs/acs_pums_handbook_2021.pdf),
+        from the 80 replicate weights of `set_weight`'s weight.  The
+        Census Data API does not tabulate with those, so the query also
+        downloads the records tabulated, in two or more requests: about
+        500 bytes for each record.  That is 5 MB for Rhode Island's
+        1-year sample of 10,000 people, but about 180 MB for
+        California's, five times as much for 5-year samples, and well
+        over a gigabyte for the whole country.  Select fewer records
+        with `set_geo_for` and `add_predicate`.
+
+        The result has the estimates and margins of error under
+        `'estimate'` and `'moe'`: two columns if there are no column
+        variables, otherwise the outer level of the columns, so that
+        `df['moe']` has the usual layout.  Averages are not rounded,
+        as the API's are.  A cell without records has an estimate and
+        margin of 0, which does not mean that the estimate is certain.
+
+        Returns:
+            The builder, for chaining.  Running the query raises a
+            ValueError if no weight is set, or it has no replicates, and
+            a `uscensus.util.CensusError` if the records do not add up
+            to the API's tabulation.
+
+        Raises:
+            ValueError: The dataset is not from the ACS, whose formula
+                this is.
+
+        Example:
+            ```python
+            by_sex = (TabulationQueryBuilder(pums)
+                      .set_weight('PWGTP')
+                      .set_rows('SEX')
+                      .set_geo_for('state', '44')
+                      .with_moe()
+                      .query())
+            by_sex[['estimate', 'moe']]
+            ```
+        """
+        if self.dataset.c_dataset[0] != 'acs':
+            raise ValueError('Margins of error are only available for ACS '
+                             'microdata')
+        self.moe = True
+        return self
+
+    def _record_param_sets(self) -> list[dict[str, str]]:
+        """The query parameters to get the records tabulated."""
+        if not self.weight:
+            raise ValueError('Margins of error need a weight: use set_weight')
+        if (self.weight not in RECORD_KEYS or
+                replicate_names(self.weight)[-1] not in self.dataset.variables):
+            raise ValueError(f'Weight {self.weight} has no replicate weights')
+        variables = [self.recodes[name].b if name in self.recodes else name
+                     for name in [*self.rows, *self.cols] if name != 'for']
+        if self.avg:
+            variables.append(self.avg)
+        return [{'get': ','.join(fields)} | self._make_common_params()
+                for fields in record_fields(self.weight, variables,
+                                            MAX_GET_VARIABLES)]
+
     def _param_sets(self) -> list[dict[str, str]]:
-        # A tabulation is always a single request.
-        return [self._make_common_params() | self._make_params()]
+        # A tabulation is a single request; its records are more.
+        tabulation = self._make_common_params() | self._make_params()
+        return [tabulation, *(self._record_param_sets() if self.moe else [])]
+
+    def _response_dataframe(self, resp: httpx.Response,
+                            params: dict[str, str]) -> pd.DataFrame:
+        if 'tabulate' not in params:
+            assert self.weight is not None
+            # No records: only the names of the variables.
+            data = (resp.json() if resp.content.strip()
+                    else [params['get'].split(',')])
+            return read_records(data, self.weight)
+        if not resp.content.strip():
+            return self._empty_dataframe(params)
+        return self._make_dataframe(
+            json.loads(_MISSING_COMMA.sub('","', resp.text)))
 
     def _combine(self, frames: list[pd.DataFrame]) -> pd.DataFrame:
-        [frame] = frames
-        return frame
+        tabulation, *parts = frames
+        if not parts or tabulation.empty:
+            return tabulation
+        assert self.weight is not None
+        records = join_records(parts, self.weight)
+        for name, recode in self.recodes.items():
+            records[name] = _recoded(records[recode.b], recode)
+        rows = list(tabulation.index.names) if self.rows else []
+        cols = [self._col_name(col) for col in self.cols]
+        return tabulate_with_moe(records, self.weight, self.avg, tabulation,
+                                 cast(list[str], rows), cols)
+
+    def _col_name(self, col: str) -> str:
+        """The API's name for a column variable."""
+        return self.geo_for_level if col == 'for' else col
 
     def _make_params(self) -> dict[str, str]:
         ret = {}
@@ -1221,9 +1350,17 @@ class TabulationQueryBuilder(QueryBuilderBase):
                 if isinstance(x, dict) else x
                 for x in data[0]]
         ret = pd.DataFrame(data=data[1:], columns=cols)
-        # And set the row index if rows were specified.
+        # And set the row index if rows were specified.  The API names
+        # the "for" row by its geography columns, e.g. "state", or
+        # "state" and "public use microdata area".
         if self.rows:
-            ret = ret.set_index(self.rows)
+            geography = [x for x in data[0]
+                         if isinstance(x, str) and x != 'tabulate'
+                         and x not in self.rows]
+            rows = []
+            for row in self.rows:
+                rows.extend(geography if row == 'for' else [row])
+            ret = ret.set_index(rows)
         # If columns were specified, create a MultiIndex for the
         # values after turning each combo into a tuple in the order of
         # self.cols.  We could possibly do something here to show
@@ -1233,7 +1370,7 @@ class TabulationQueryBuilder(QueryBuilderBase):
         if self.cols:
             col_headers = ret.columns.map(json.loads)
             col_tuples = []
-            req_cols = list(self.cols)
+            req_cols = [self._col_name(col) for col in self.cols]
             if self.avg:
                 req_cols.append(self.avg)
             for header in col_headers:

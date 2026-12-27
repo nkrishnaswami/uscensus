@@ -6,7 +6,8 @@
    `Dataset.search_variables`, or look through `Dataset.groups`,
    `Dataset.variables` and `Dataset.geography`.
 3. Build and run the query with `QueryBuilder` (or
-   `TabulationQueryBuilder` for microdata tabulations).
+   `TabulationQueryBuilder` for microdata tabulations, whose
+   `with_moe` adds margins of error for the ACS PUMS).
 4. Test differences between ACS estimates, and compute margins of
    error for estimates derived from them (sums, proportions, ratios),
    with `uscensus.data.moe`.
@@ -59,6 +60,7 @@ from uscensus.data.moe import (
     moe_ratio,
     moe_sum,
     period_overlap,
+    replicate_moe,
     rescale_moe,
     significant_difference,
     standard_error,
@@ -102,6 +104,7 @@ __all__ = [
     'moe_ratio',
     'moe_sum',
     'period_overlap',
+    'replicate_moe',
     'rescale_moe',
     'search_variables_across',
     'significant_difference',
