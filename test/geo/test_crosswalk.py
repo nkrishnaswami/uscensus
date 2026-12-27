@@ -16,7 +16,7 @@ from uscensus.geo.crosswalk import (
     apply_crosswalk,
     get_crosswalk,
 )
-from uscensus.geo.tigerweb import _STATE_FIPS
+from uscensus.geo.tigerweb import _STATE_FIPS, geoid
 from uscensus.util.webcache import make_client
 
 REL = 'https://www2.census.gov/geo/docs/maps-data/data/rel2020/'
@@ -387,6 +387,79 @@ def test_apply_crosswalk_column_in_counts_and_moes():
     df = pd.DataFrame({'GEOID': ['A'], 'pop': [1.0]})
     with pytest.raises(ValueError, match=r"both counts and moes: \['pop'\]"):
         apply_crosswalk(df, crosswalk, counts=['pop'], moes=['pop'])
+
+
+def _renamed_and_split():
+    """County data before Shannon became Oglala Lakota and Valdez-Cordova
+    split, with a county that did not change.
+    """
+    crosswalk = pd.DataFrame({
+        'FROM_GEOID': ['46113', '02261', '02261'],
+        'TO_GEOID': ['46102', '02063', '02066'],
+        'WEIGHT': [1.0, 0.75, 0.25],
+    })
+    df = pd.DataFrame({
+        'NAME': ['Shannon', 'Valdez-Cordova', 'New York'],
+        'pop': [100.0, 40.0, 7.0],
+        'GEO_ID': ['0500000US46113', '0500000US02261', '0500000US36061'],
+        'state': ['46', '02', '36'],
+        'county': ['113', '261', '061'],
+        'GEOID': ['46113', '02261', '36061'],
+    })
+    df.attrs = {'geography': ['state', 'county'], 'level': 'county',
+                'dataset': 'acs/acs5', 'vintage': 2019,
+                'labels': {'pop': 'Population'}}
+    return df, crosswalk
+
+
+def test_apply_crosswalk_without_a_level():
+    df, crosswalk = _renamed_and_split()
+    moved = apply_crosswalk(df, crosswalk, counts=['pop'])
+    # The geographies may have changed, so their attrs are dropped; the
+    # data's year moves to source_vintage.
+    assert moved.attrs == {'dataset': 'acs/acs5', 'source_vintage': 2019,
+                           'labels': {'pop': 'Population'}}
+    by_geoid = moved.set_index('GEOID')
+    # A renamed county keeps its name, but not its old codes.
+    assert by_geoid.loc['46102', 'NAME'] == 'Shannon'
+    assert by_geoid.loc['46102', ['GEO_ID', 'state', 'county']].isna().all()
+    # A county that did not change keeps everything.
+    assert by_geoid.loc['36061', ['GEO_ID', 'state', 'county']].tolist() == [
+        '0500000US36061', '36', '061']
+    # Without recorded geography columns, geoid uses the GEOID column.
+    assert geoid(moved).tolist() == moved['GEOID'].tolist()
+
+
+def test_apply_crosswalk_with_a_level_and_vintage():
+    df, crosswalk = _renamed_and_split()
+    moved = apply_crosswalk(df, crosswalk, counts=['pop'], level='county',
+                            vintage=2023)
+    assert list(moved.columns) == list(df.columns)
+    assert moved.attrs == {'geography': ['state', 'county'],
+                           'level': 'county', 'vintage': 2023,
+                           'dataset': 'acs/acs5', 'source_vintage': 2019,
+                           'labels': {'pop': 'Population'}}
+    # The codes come from the new GEOIDs; GEO_ID stays only where the
+    # GEOID did not change.
+    assert geoid(moved.drop(columns='GEO_ID')).tolist() == (
+        moved['GEOID'].tolist())
+    assert moved.set_index('GEOID')['GEO_ID'].isna().to_dict() == {
+        '46102': True, '02063': True, '02066': True, '36061': False}
+
+
+def test_apply_crosswalk_keeps_the_first_source_vintage():
+    df, crosswalk = _renamed_and_split()
+    df.attrs['source_vintage'] = 2017
+    moved = apply_crosswalk(df, crosswalk, counts=['pop'], vintage=2023)
+    assert moved.attrs['source_vintage'] == 2017
+    assert moved.attrs['vintage'] == 2023
+    assert 'level' not in moved.attrs
+
+
+def test_apply_crosswalk_unknown_level():
+    df, crosswalk = _renamed_and_split()
+    with pytest.raises(ValueError, match="Cannot split GEOIDs of level 'zone'"):
+        apply_crosswalk(df, crosswalk, counts=['pop'], level='zone')
 
 
 def test_chain_crosswalks():

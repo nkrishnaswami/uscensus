@@ -190,6 +190,15 @@ def test_with_geometry(client, server):
     assert 'geometry' not in data.columns
 
 
+def test_with_geometry_from_a_geoid_column(client, server):
+    # As apply_crosswalk returns, given a level and vintage, for data
+    # without geography code columns.
+    data = pd.DataFrame({'GEOID': ['44009', '44007'], 'pop': [1.0, 2.0]})
+    data.attrs = {'level': 'county', 'vintage': 2023}
+    gdf = with_geometry(client, data)
+    assert gdf.geometry.notna().all()
+
+
 def test_with_geometry_missing_boundary_warns(client, caplog):
     with caplog.at_level(logging.WARNING, logger='uscensus.geo.maps'):
         gdf = with_geometry(client, _counties('44007', '44099'))

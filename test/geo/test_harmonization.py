@@ -180,7 +180,7 @@ def test_tracts_across_censuses_restore_renamed_counties(downloads):
     assert moved['median'].isna().tolist() == [False, True, True]
     assert moved.attrs == {'geography': ['state', 'county', 'tract'],
                            'level': 'tract', 'dataset': 'acs/acs5',
-                           'vintage': 2022}
+                           'vintage': 2022, 'source_vintage': 2019}
     assert downloads == [('tract', 2010, 2020, 'population', '46')]
 
 

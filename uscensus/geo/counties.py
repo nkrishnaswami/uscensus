@@ -243,6 +243,7 @@ def recode_counties(
         *,
         geoid: str = 'GEOID',
         counts: Sequence[str] = (),
+        moes: Sequence[str] = (),
 ) -> pd.DataFrame:
     """Recode county data from `from_year`'s counties to `to_year`'s.
 
@@ -254,7 +255,10 @@ def recode_counties(
     Only count columns can be split or added up.  Recompute rates,
     shares and medians from recoded counts, or leave them: the other
     columns are kept only for a county that's one whole old county, and
-    are missing otherwise.
+    are missing otherwise.  The `state` and `county` columns, if `df`
+    has them, are filled in from the new codes, and `attrs` records the
+    counties of `to_year`, as `uscensus.geo.apply_crosswalk` describes,
+    so the result can go on to `uscensus.geo.with_geometry`.
 
     Args:
         df: The data, one row per county.
@@ -265,6 +269,8 @@ def recode_counties(
             results.
         counts: The columns of counts (people, households, dollars of
             aggregate income, ...) to split and add up.
+        moes: The columns of the margins of error of counts, to move as
+            `uscensus.geo.apply_crosswalk` does.
 
     Returns:
         A DataFrame with a row per county of `to_year` in the data, with
@@ -282,4 +288,5 @@ def recode_counties(
         ```
     """
     return apply_crosswalk(df, county_crosswalk(from_year, to_year),
-                           geoid=geoid, counts=counts)
+                           geoid=geoid, counts=counts, moes=moes,
+                           level='county', vintage=to_year)

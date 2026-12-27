@@ -391,7 +391,12 @@ def period_overlap(vintage1: int, vintage2: int, years: int) -> float:
     chapter 7, formula 4).
 
     A query result's vintage is in `df.attrs['vintage']`, and its
-    dataset (e.g. `'acs/acs5'`) in `df.attrs['dataset']`.
+    dataset (e.g. `'acs/acs5'`) in `df.attrs['dataset']`.  After
+    `uscensus.geo.harmonize` or `uscensus.geo.apply_crosswalk`,
+    `attrs['vintage']` is the year of the geographies, and the data's
+    own year is in `attrs['source_vintage']`: use that one here, since
+    two results harmonized to the same geographies would otherwise
+    appear to be the same period.
 
     Args:
         vintage1: The last year of one period (e.g. 2014 for the

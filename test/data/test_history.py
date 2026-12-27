@@ -7,7 +7,11 @@ import logging
 import httpx
 import pytest
 
-from uscensus.data import avariable_history, variable_history
+from uscensus.data import (
+    avariable_history,
+    variable_history,
+    variable_renames,
+)
 from uscensus.data.history import _Line, _match
 from uscensus.util.errors import CensusHTTPError
 from uscensus.util.webcache import make_client
@@ -170,6 +174,34 @@ def test_ambiguous(client):
                       & (history['VINTAGE'] == 2017)].iloc[0]
         assert row['MATCH'] == 'ambiguous'
         assert row['CANDIDATES'] == ('DP99_0009E',)
+
+
+def test_variable_renames(client):
+    history = _history(client, variables=[
+        'DP99_0004E', 'DP99_0004PE', 'DP99_0006E', 'DP99_0008E'])
+    renames = variable_renames(history)
+    assert sorted(renames) == [2013, 2015, 2017, 2019]
+    # Margins of error follow their estimates; the ambiguous DP99_0008E
+    # is left out.
+    assert renames[2017] == {
+        'DP99_0003E': 'DP99_0004E', 'DP99_0003M': 'DP99_0004M',
+        'DP99_0003PE': 'DP99_0004PE', 'DP99_0003PM': 'DP99_0004PM',
+        'DP99_0005E': 'DP99_0006E', 'DP99_0005M': 'DP99_0006M'}
+    assert renames[2015] == {}
+    assert renames[2019] == {
+        f'DP99_{n}': f'DP99_{n}' for n in [
+            '0004E', '0004M', '0004PE', '0004PM', '0006E', '0006M',
+            '0008E', '0008M']}
+    # Only the strict steps, without margins: the fuzzy match is out.
+    strict = variable_renames(history, matches=('same', 'normalized'),
+                              moes=False)
+    assert strict[2017] == {'DP99_0003E': 'DP99_0004E',
+                            'DP99_0003PE': 'DP99_0004PE'}
+
+
+def test_variable_renames_unknown_step(client):
+    with pytest.raises(ValueError, match=r"Unknown match steps \['exact'\]"):
+        variable_renames(_history(client), matches=['exact'])
 
 
 def test_labels():

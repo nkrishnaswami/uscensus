@@ -9,7 +9,13 @@ estimates in 2021 dollars).  To compare estimates of different
 vintages, multiply the earlier one, and its margin of error, by the
 ratio of a price index's annual averages for the two vintages
 (`adjust_for_inflation`).  A query result's vintage is in
-`df.attrs['vintage']`.
+`df.attrs['vintage']`.  `uscensus.geo.harmonize` and
+`uscensus.geo.apply_crosswalk` change that to the year of the
+geographies the data moved to, and keep the data's own year in
+`df.attrs['source_vintage']`: take the year from there when it is set.
+Adjusting before or after moving the data gives the same result, since
+both scale counts linearly; but medians and other non-counts are kept
+only for geographies that did not change.
 
 The handbook recommends the All Items CPI-U-RS (now named R-CPI-U-RS),
 the Bureau of Labor Statistics' consumer price index for urban
@@ -34,7 +40,9 @@ Example:
     cpi = get_cpi(client, email='analyst@example.org')
     earlier_2021_dollars = adjust_for_inflation(
         earlier['B19013_001E'], cpi,
-        from_year=earlier.attrs['vintage'], to_year=later.attrs['vintage'])
+        from_year=earlier.attrs.get('source_vintage',
+                                    earlier.attrs['vintage']),
+        to_year=later.attrs['vintage'])
     ```
 
     The standard CPI-U from the BLS API instead:

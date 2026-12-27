@@ -419,6 +419,16 @@ def test_geoid_from_columns():
         geoid(data, ['state', 'place'])
 
 
+def test_geoid_from_a_geoid_column():
+    # As apply_crosswalk returns without a level: recorded geography
+    # columns still come first.
+    data = pd.DataFrame({'GEOID': ['44007', '44009'], 'state': ['44', '44'],
+                         'county': ['001', '003']})
+    assert geoid(data).tolist() == ['44007', '44009']
+    data.attrs['geography'] = ['state', 'county']
+    assert geoid(data).tolist() == ['44001', '44003']
+
+
 def test_join_data_to_boundaries(client):
     boundaries = get_boundaries(client, TRACTS, state='36')
     data = pd.DataFrame({'value': [1.0, 2.0], 'state': ['36', '36'],
