@@ -4,6 +4,8 @@ import glob
 import logging
 import os
 import os.path
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pandas as pd
@@ -344,16 +346,31 @@ def test_geocode_raises_after_retries(no_sleep, geocode):
     assert 'after 3 attempts' in str(exc_info.value)
 
 
-def test_geocode_failure_cancels_waiting_chunks(no_sleep):
-    service = MockGeocoder(failures=100)
+def test_geocode_failure_cancels_waiting_chunks(monkeypatch):
+    # The thread may start the next chunk before the failure is seen, so
+    # hold that request until the chunks still waiting are cancelled.
+    shut_down = threading.Event()
+    requests = []
+
+    class Pool(ThreadPoolExecutor):
+        def shutdown(self, wait=True, *, cancel_futures=False):
+            super().shutdown(wait=False, cancel_futures=cancel_futures)
+            shut_down.set()
+            super().shutdown(wait=wait)
+
+    def service(request):
+        requests.append(request)
+        if len(requests) > 1:
+            assert shut_down.wait(timeout=30)
+        return httpx.Response(503, text='busy')
+
+    monkeypatch.setattr(bulk, 'ThreadPoolExecutor', Pool)
     with (SqlAlchemyPersister('sqlite://', 'geocoded') as pers,
           httpx.Client(transport=httpx.MockTransport(service)) as client,
           pytest.raises(CensusHTTPError)):
         CensusBulkGeocoder(pers, chunksize=1, concurrency=1).geocode_rows(
             ADDRESSES, client=client, retries=0)
-    # The thread may start the next chunk before the failure is seen,
-    # but the chunks still waiting are cancelled.
-    assert 100 - service.failures <= 2
+    assert len(requests) <= 2
 
 
 @pytest.mark.parametrize('error', [httpx.ConnectTimeout, httpx.ReadTimeout,
