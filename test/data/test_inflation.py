@@ -159,10 +159,15 @@ class FakeBLS:
         first, last = int(body['startyear']), int(body['endyear'])
         points = [point for point in self.series.get(series, [])
                   if first <= point[0] <= last]
+        if self.api_status != 'REQUEST_SUCCEEDED':
+            message = ['Daily threshold reached']
+        elif series not in self.series:
+            # As the BLS API answers, with status REQUEST_SUCCEEDED.
+            message = [f'Series does not exist for Series {series}']
+        else:
+            message = None
         return httpx.Response(200, json=_api_response(
-            series, points, self.api_status,
-            ['Daily threshold reached']
-            if self.api_status != 'REQUEST_SUCCEEDED' else None))
+            series, points, self.api_status, message))
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         return self.handle_request(request)
@@ -252,8 +257,11 @@ def test_get_cpi_api_refused() -> None:
 
 
 def test_get_cpi_unknown_series(client) -> None:
-    with pytest.raises(BLSError, match="No annual averages for BLS series 'X'"):
-        get_cpi(client, 'X', start_year=2010, end_year=2012)
+    # The API's explanation is kept, once, although each of the two
+    # requests (20 years each) repeats it.
+    with pytest.raises(BLSError, match="No annual averages for BLS series 'X': "
+                                       'Series does not exist for Series X$'):
+        get_cpi(client, 'X', start_year=1990, end_year=2025)
 
 
 def test_get_cpi_unreadable_response() -> None:

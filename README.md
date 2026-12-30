@@ -21,6 +21,9 @@ uscensus wraps the Census Bureau's web services (the Census Data API, TIGERweb, 
 
 The example notebooks show every part of the package:
 
+* [End-to-end example.ipynb](https://github.com/nkrishnaswami/uscensus/blob/main/End-to-end%20example.ipynb): the parts
+  used together to answer one question, whether low-wage jobs and residents in
+  poverty moved apart in metropolitan Cleveland.
 * [Data API example.ipynb](https://github.com/nkrishnaswami/uscensus/blob/main/Data%20API%20example.ipynb): finding, exploring and querying
   datasets with `uscensus.data`, margins of error, significance tests,
   inflation adjustment, variables across vintages, mapping the results,
@@ -76,7 +79,7 @@ pip install "uscensus[lodes]"
 To install a particular [GitHub release](https://github.com/nkrishnaswami/uscensus/releases),
 or the latest development version from the `main` branch, install from GitHub:
 ```bash
-pip install git+https://github.com/nkrishnaswami/uscensus@v1.9.0   # a release
+pip install git+https://github.com/nkrishnaswami/uscensus@v1.9.1   # a release
 pip install git+https://github.com/nkrishnaswami/uscensus           # main
 pip install "uscensus[maps] @ git+https://github.com/nkrishnaswami/uscensus"   # main, with maps
 ```
