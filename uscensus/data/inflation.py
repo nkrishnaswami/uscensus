@@ -200,18 +200,22 @@ def _api_requests(
         yield body
 
 
-def _parse_api(response: httpx.Response, series: str) -> dict[int, float]:
+def _parse_api(response: httpx.Response,
+               series: str) -> tuple[dict[int, float], list[str]]:
     """The annual averages in a BLS API response: the published ones
-    (period M13), or else the mean of a year's 12 monthly values.
+    (period M13), or else the mean of a year's 12 monthly values; and
+    the API's messages, which explain a series without data (e.g. one
+    that does not exist), although the request succeeded.
     """
     try:
         payload = response.json()
         status = payload['status']
     except (ValueError, KeyError, TypeError) as e:
         raise BLSError('Unreadable BLS API response') from e
-    messages = '; '.join(payload.get('message') or [])
+    messages = list(payload.get('message') or [])
     if status != 'REQUEST_SUCCEEDED':
-        raise BLSError(f'BLS API request failed: {status}: {messages}')
+        raise BLSError(
+            f'BLS API request failed: {status}: {"; ".join(messages)}')
     annual: dict[int, float] = {}
     monthly: dict[int, list[float]] = {}
     for found in payload['Results']['series']:
@@ -228,12 +232,14 @@ def _parse_api(response: httpx.Response, series: str) -> dict[int, float]:
     for year, values in monthly.items():
         if year not in annual and len(values) == 12:
             annual[year] = round(sum(values) / 12, 3)
-    return annual
+    return annual, messages
 
 
-def _api_series(series: str, annual: dict[int, float]) -> pd.Series:
+def _api_series(series: str, annual: dict[int, float],
+                messages: list[str]) -> pd.Series:
     if not annual:
-        raise BLSError(f'No annual averages for BLS series {series!r}')
+        reason = f': {"; ".join(dict.fromkeys(messages))}' if messages else ''
+        raise BLSError(f'No annual averages for BLS series {series!r}{reason}')
     result = pd.Series(annual, name=series, dtype=float).sort_index()
     result.index.name = 'year'
     return result
@@ -328,10 +334,13 @@ def get_cpi(
                              start_year, end_year)
     start, end = _check_years(start_year, end_year)
     annual: dict[int, float] = {}
+    messages: list[str] = []
     for body in _api_requests(series, start, end, registration_key):
         response = fetch(client, BLS_API_URL, method='POST', json=body)
-        annual |= _parse_api(response, series)
-    return _api_series(series, annual)
+        found, said = _parse_api(response, series)
+        annual |= found
+        messages += said
+    return _api_series(series, annual, messages)
 
 
 async def aget_cpi(
@@ -354,10 +363,13 @@ async def aget_cpi(
                              start_year, end_year)
     start, end = _check_years(start_year, end_year)
     annual: dict[int, float] = {}
+    messages: list[str] = []
     for body in _api_requests(series, start, end, registration_key):
         response = await afetch(client, BLS_API_URL, method='POST', json=body)
-        annual |= _parse_api(response, series)
-    return _api_series(series, annual)
+        found, said = _parse_api(response, series)
+        annual |= found
+        messages += said
+    return _api_series(series, annual, messages)
 
 
 # ----------------------------------------------------------------------
