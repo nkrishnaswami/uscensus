@@ -67,7 +67,7 @@ import geopandas as gpd
 import httpx
 import pandas as pd
 
-from uscensus.util.errors import CensusError
+from uscensus.util.errors import CensusError, CensusResponseError
 from uscensus.util.webcache import afetch, fetch
 
 _logger = logging.getLogger(__name__)
@@ -163,6 +163,11 @@ _Request = tuple[str, dict[str, Any]]
 _Requests = Generator[_Request | list[_Request], Any, Any]
 
 
+def _not_data(error: CensusResponseError) -> TigerWebError:
+    """The error for a web page in place of data."""
+    return TigerWebError(str(error))
+
+
 def _parse(resp: httpx.Response) -> Any:
     if not resp.content.strip():
         return None
@@ -187,7 +192,10 @@ def _parse(resp: httpx.Response) -> Any:
 def _run(requests: _Requests, client: httpx.Client) -> Any:
     def get(request: _Request) -> Any:
         url, params = request
-        return _parse(fetch(client, url, params=params))
+        try:
+            return _parse(fetch(client, url, params=params))
+        except CensusResponseError as e:
+            raise _not_data(e) from e
 
     try:
         request = next(requests)
@@ -208,7 +216,10 @@ async def _arun(requests: _Requests, client: httpx.AsyncClient) -> Any:
     async def get(request: _Request) -> Any:
         url, params = request
         async with limit:
-            return _parse(await afetch(client, url, params=params))
+            try:
+                return _parse(await afetch(client, url, params=params))
+            except CensusResponseError as e:
+                raise _not_data(e) from e
 
     try:
         request = next(requests)

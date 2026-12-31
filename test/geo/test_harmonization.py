@@ -146,6 +146,7 @@ def _pops(df):
     ('acs/acs1', 2023, 'tract', 2020),
     ('acs/acs5', 2020, 'zip code tabulation area', 2010),
     ('acs/acs5', 2021, 'zip code tabulation area', 2020),
+    ('acs/acs5', 2020, 'zcta', 2010),
     ('lodes', 2020, 'tract', 2020),
     ('lodes', 2025, 'zip code tabulation area', 2020),
     ('dec/pl', 2010, 'tract', 2010),
@@ -344,7 +345,7 @@ def test_geoid_column_instead_of_codes(downloads):
         '46005': 5.0, '46102': 7.0}
     zcta = pd.DataFrame({'GEOID': ['02134'], 'pop': [100.0]})
     moved = harmonize(None, zcta, 2021, counts=['pop'], dataset='acs/acs5',
-                      level='zip code tabulation area', vintage=2020)
+                      level='zcta', vintage=2020)
     assert moved.GEOID.tolist() == ['02134', '02135']
 
 

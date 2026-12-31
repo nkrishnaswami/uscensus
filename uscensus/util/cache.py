@@ -9,7 +9,9 @@ cache.  A response is kept when:
    and the Census Data API's redirects for a missing or invalid key, are
    never kept);
  * the body isn't an error report: ArcGIS servers, such as TIGERweb,
-   send errors, even passing ones, with status 200; and
+   send errors, even passing ones, with status 200;
+ * the body isn't a web page in place of data, such as a notice that a
+   service is down for maintenance; and
  * the response doesn't say `Cache-Control: no-store` (the geocoder's
    do).
 
@@ -179,7 +181,7 @@ class _Policy:
             return None
         response = _decode(found[0], request)
         # Earlier versions stored error reports.
-        return None if _reports_error(response) else response
+        return None if _is_unusable(response, request.url) else response
 
     @staticmethod
     def storable(response: httpx.Response) -> bool:
@@ -199,6 +201,23 @@ def _reports_error(response: httpx.Response) -> bool:
     except ValueError:
         return False
     return isinstance(doc, dict) and isinstance(doc.get('error'), dict)
+
+
+def _is_web_page(response: httpx.Response, url: httpx.URL) -> bool:
+    """Whether a read response is a web page, though `url` is not one's:
+    a directory's (such as the Gazetteer files' listing) or an HTML
+    file's.
+    """
+    return ('html' in response.headers.get('content-type', '').lower()
+            and response.content[:1024].lstrip(b'\xef\xbb\xbf \t\r\n')[:1] == b'<'
+            and not url.path.lower().endswith(('/', '.html', '.htm')))
+
+
+def _is_unusable(response: httpx.Response, url: httpx.URL) -> bool:
+    """Whether a read response to a request for `url` has something other
+    than data, whatever its status.
+    """
+    return _reports_error(response) or _is_web_page(response, url)
 
 
 def _encode(response: httpx.Response) -> bytes:
@@ -238,7 +257,7 @@ class _CachingTransport(httpx.BaseTransport):
         response = self.transport.handle_request(request)
         if key is not None and self.policy.storable(response):
             response.read()
-            if not _reports_error(response):
+            if not _is_unusable(response, request.url):
                 self.policy.cache.set(key, _encode(response))
         return response
 
@@ -265,7 +284,7 @@ class _AsyncCachingTransport(httpx.AsyncBaseTransport):
         response = await self.transport.handle_async_request(request)
         if key is not None and self.policy.storable(response):
             await response.aread()
-            if not _reports_error(response):
+            if not _is_unusable(response, request.url):
                 await asyncio.to_thread(self.policy.cache.set, key,
                                         _encode(response))
         return response

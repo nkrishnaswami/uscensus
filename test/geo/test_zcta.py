@@ -181,7 +181,8 @@ def test_assign_zips_to_places_ignores_the_part_outside_places(client):
     assert list(result.OVERLAPS) == [1, 1]
 
 
-def test_download_cached_per_client(client, server):
+def test_download_cached(server):
+    client = make_client(transport=server, cache=':memory:')
     get_zcta_relationships(client, state='MA')
     assign_zips(client, ['02134'])
     assert server.requests == {zcta._url('county'): 1}

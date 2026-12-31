@@ -13,6 +13,8 @@ says how much of each source geography is in each target geography:
  * `assignment_crosswalk`: a crosswalk from a table that assigns each
    source geography to one area, such as a city's list of the tracts in
    each of its neighborhoods.
+ * `chain_crosswalks`: one crosswalk from several that follow one
+   another.
  * `apply_crosswalk`: move data with a crosswalk, splitting count
    columns by the weights and adding them up.
 
@@ -23,19 +25,20 @@ file.  Check which census's geographies your data uses: the ACS changed
 from 2010 to 2020 geographies around 2020, at different times for
 different products.
 
-Each download is cached for the client; `get_crosswalk` has an async
-twin, `aget_crosswalk`, which queries the counties concurrently.
+`get_crosswalk` has an async twin, `aget_crosswalk`, which queries the
+counties concurrently.
 """
 import asyncio
 import logging
 from collections.abc import Iterable, Sequence
+from functools import reduce
 
 import httpx
 import numpy as np
 import pandas as pd
 
 from uscensus.geo.codes import _aget_table, _get_table
-from uscensus.geo.containment import GEOID_PARTS
+from uscensus.geo.containment import GEOID_PARTS, LEVEL_ALIASES
 from uscensus.geo.tigerweb import _STATE_FIPS, _state_code
 from uscensus.util.webcache import afetch, fetch
 
@@ -306,6 +309,7 @@ def assignment_crosswalk(
         target: str,
         *,
         sources: Iterable[str] | None = None,
+        missing: str | Iterable[str] = (),
 ) -> pd.DataFrame:
     """Make a crosswalk from a table that assigns each source geography
     to one target area.
@@ -325,7 +329,9 @@ def assignment_crosswalk(
         assignments: A table with a row for each source geography.
         source: The column of the sources' GEOIDs, as strings.
         target: The column of the targets' codes.  Sources whose code is
-            missing or blank belong to no target.
+            missing or blank belong to no target.  Check whether the
+            table uses some other code for that, and give it as
+            `missing`.
         sources: The GEOIDs of all the sources in the data, e.g.
             `geoid(df)`.  Those without an assignment are listed as in no
             target, so that `apply_crosswalk` drops them, and logged as a
@@ -334,6 +340,10 @@ def assignment_crosswalk(
             the ones that changed.  Without `sources`, `apply_crosswalk`
             passes them through unchanged, among the targets, so give
             it unless `assignments` lists every geography in the data.
+        missing: The code or codes in `target` that mean "in no target",
+            which would otherwise be a target of their own.  In
+            `uscensus.lodes.get_lodes_crosswalk`, these are all nines,
+            e.g. `'9999999'` for blocks outside every place.
 
     Returns:
         A crosswalk for `apply_crosswalk`: `FROM_GEOID`, `TO_GEOID` and
@@ -356,9 +366,9 @@ def assignment_crosswalk(
                                         moes=['B01003_001M'])
         ```
     """
-    missing = [c for c in (source, target) if c not in assignments.columns]
-    if missing:
-        raise ValueError(f'Columns missing from assignments: {missing}')
+    absent = [c for c in (source, target) if c not in assignments.columns]
+    if absent:
+        raise ValueError(f'Columns missing from assignments: {absent}')
     geoids = assignments[source]
     if geoids.isna().any():
         raise ValueError(f'Some rows of assignments have no {source!r}')
@@ -368,9 +378,12 @@ def assignment_crosswalk(
     if not all(isinstance(g, str) for g in (*geoids, *listed)):
         raise TypeError('The GEOIDs of the sources must be strings: numbers '
                         'lose their leading zeros')
+    codes = _codes(assignments[target])
+    codes = codes.mask(codes.isin(
+        [missing] if isinstance(missing, str) else list(missing)))
     crosswalk = pd.DataFrame({
         'FROM_GEOID': geoids.astype(object).str.strip().to_numpy(dtype=object),
-        'TO_GEOID': _codes(assignments[target]).to_numpy(dtype=object),
+        'TO_GEOID': codes.to_numpy(dtype=object),
     }).drop_duplicates()
     repeated = crosswalk.loc[crosswalk['FROM_GEOID'].duplicated(),
                              'FROM_GEOID'].unique()
@@ -513,6 +526,8 @@ def apply_crosswalk(
     if both:
         raise ValueError(f'Columns in both counts and moes: {both}')
     by = _by_columns(by)
+    if level is not None:
+        level = LEVEL_ALIASES.get(level, level)
     if level is not None and level not in GEOID_PARTS:
         raise ValueError(
             f'Cannot split GEOIDs of level {level!r} into codes: expected '
@@ -585,11 +600,7 @@ def _fill_geography(df: pd.DataFrame, geoid: str, level: str, *,
 
 
 def _chain(first: pd.DataFrame, second: pd.DataFrame) -> pd.DataFrame:
-    """One crosswalk that applies `first`, then `second`: a source's
-    weight for a target is the sum, over the ways through `first`'s
-    targets, of the product of the weights.  `first`'s targets that are
-    not in `second` pass through, as `apply_crosswalk` passes them.
-    """
+    """See `chain_crosswalks`."""
     second = second[['FROM_GEOID', 'TO_GEOID', 'WEIGHT']].rename(
         columns={'FROM_GEOID': 'MIDDLE', 'TO_GEOID': 'TARGET',
                  'WEIGHT': 'STEP'})
@@ -602,6 +613,64 @@ def _chain(first: pd.DataFrame, second: pd.DataFrame) -> pd.DataFrame:
         through, merged['WEIGHT'] * merged['STEP'])
     return merged.groupby(['FROM_GEOID', 'TO_GEOID'], dropna=False,
                           sort=False)['WEIGHT'].sum().reset_index()
+
+
+def chain_crosswalks(
+        first: pd.DataFrame,
+        second: pd.DataFrame,
+        *more: pd.DataFrame,
+) -> pd.DataFrame:
+    """Combine crosswalks that follow one another into one, e.g. from
+    2010 tracts to 2020 tracts, and from those to congressional
+    districts.
+
+    Apply the result once, rather than each crosswalk in turn.  The
+    counts are the same, but margins of error applied in turn are too
+    small wherever one crosswalk splits a geography and a later one puts
+    its parts back together, because the parts are not independent.
+
+    A source's weight for a target is the sum, over the geographies
+    between them, of the products of the weights.  As with
+    `apply_crosswalk`, a geography that a crosswalk leads to and the next
+    one does not list passes through unchanged, so each crosswalk should
+    list every geography the one before it leads to.
+
+    Args:
+        first: The crosswalk to apply first, with `FROM_GEOID`,
+            `TO_GEOID` and `WEIGHT`.
+        second: The next, whose `FROM_GEOID`s are the first's
+            `TO_GEOID`s.
+        *more: Any others, in order.
+
+    Returns:
+        A crosswalk for `apply_crosswalk`, with `FROM_GEOID`, `TO_GEOID`
+        and `WEIGHT`.  A row without a `TO_GEOID` is the part of a source
+        in no target.
+
+    Raises:
+        ValueError: A crosswalk lacks one of the columns.
+
+    Example:
+        ```python
+        to_2020 = get_crosswalk(client, 'tract', 2010, 2020,
+                                weight='population', state='RI')
+        to_districts = block_crosswalk(
+            client, 'tract', 'congressional district', state='RI',
+            to_plan=118)
+        moved = apply_crosswalk(tracts_2010,
+                                chain_crosswalks(to_2020, to_districts),
+                                counts=['B01003_001E'],
+                                moes=['B01003_001M'])
+        ```
+    """
+    crosswalks = (first, second, *more)
+    for number, crosswalk in enumerate(crosswalks, 1):
+        absent = [c for c in ('FROM_GEOID', 'TO_GEOID', 'WEIGHT')
+                  if c not in crosswalk.columns]
+        if absent:
+            raise ValueError(f'Columns missing from crosswalk {number}: '
+                             f'{absent}')
+    return reduce(_chain, crosswalks)
 
 
 # ---------------------------------------------------------------------------

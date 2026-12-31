@@ -211,11 +211,16 @@ def test_gnis_invalid_state_code(client):
         get_gnis_codes(client, state='99')
 
 
-def test_download_cached_per_client(client, server):
+def test_downloads_follow_the_clients_cache(client, server):
+    url = f'{codes.REFERENCE_URL}national_place_by_county2020.txt'
+    # This client has no cache, and nothing else keeps the files.
     get_place_codes(client, state='MI')
     get_place_codes(client, state='NY')
-    assert server.requests == {
-        f'{codes.REFERENCE_URL}national_place_by_county2020.txt': 1}
+    assert server.requests == {url: 2}
+    cached = make_client(transport=server, cache=':memory:')
+    get_place_codes(cached, state='MI')
+    get_place_codes(cached, state='NY')
+    assert server.requests == {url: 3}
 
 
 def test_missing_file_raises(client):
@@ -224,7 +229,7 @@ def test_missing_file_raises(client):
 
 
 @pytest.mark.asyncio
-async def test_async_twins_match_sync(client, aclient, aserver):
+async def test_async_twins_match_sync(client, aclient):
     pd.testing.assert_frame_equal(
         await aget_county_subdivision_codes(aclient, state='MI'),
         get_county_subdivision_codes(client, state='MI'))
@@ -233,9 +238,6 @@ async def test_async_twins_match_sync(client, aclient, aserver):
     pd.testing.assert_frame_equal(
         await aget_gnis_codes(aclient, state='RI', feature_class='Populated Place'),
         get_gnis_codes(client, state='RI', feature_class='Populated Place'))
-    await aget_place_codes(aclient, state='NY')
-    assert aserver.requests[
-        f'{codes.REFERENCE_URL}national_place_by_county2020.txt'] == 1
 
 
 # ---------------------------------------------------------------------------

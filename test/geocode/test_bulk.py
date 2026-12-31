@@ -302,6 +302,45 @@ def test_geocode_sync_doesnt_use_asyncio(persister, monkeypatch):
     assert len(service.requests) == 5
 
 
+def _keys(out: pd.DataFrame) -> list[str]:
+    return sorted(out['KEY'])
+
+
+def test_geocoder_used_again(persister, geocode):
+    geocoder = CensusBulkGeocoder(persister, chunksize=2)
+    first = geocode(geocoder, 'rows', ADDRESSES[:3], service=MockGeocoder())
+    assert _keys(first) == ['K0', 'K1', 'K2']
+    second = geocode(geocoder, 'rows', ADDRESSES[3:], service=MockGeocoder())
+    assert _keys(second) == ['K3', 'K4']
+    assert list(second.columns) == list(first.columns)
+    assert second.set_index('KEY').loc['K3', 'TRACT'] == '000100'
+    assert pd.isna(second.set_index('KEY').loc['K4', 'TRACT'])
+    assert geocode(geocoder, 'rows', [], service=MockGeocoder()).empty
+    # The persister still has every call's results.
+    if isinstance(persister, FilePersister):
+        saved = pd.read_csv(persister.final, dtype=str)
+    else:
+        saved = pd.read_sql(persister.table.select(), persister.engine)
+    assert _keys(saved) == ['K0', 'K1', 'K2', 'K3', 'K4']
+
+
+def test_begin_run_is_optional(geocode):
+    class ListPersister(bulk.Persister):
+        def prepare(self, cols, dtypes):
+            self.rows = []
+
+        def save_chunk(self, rows):
+            self.rows += rows
+
+        def finish(self):
+            return pd.DataFrame(self.rows)
+
+    geocoder = CensusBulkGeocoder(ListPersister())
+    geocode(geocoder, 'rows', ADDRESSES[:1], service=MockGeocoder())
+    out = geocode(geocoder, 'rows', ADDRESSES[1:2], service=MockGeocoder())
+    assert _keys(out) == ['K0', 'K1']
+
+
 def test_geocode_leaves_caller_client_open():
     transport = httpx.MockTransport(MockGeocoder())
     with (SqlAlchemyPersister('sqlite://', 'geocoded') as pers,

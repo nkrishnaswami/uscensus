@@ -48,7 +48,7 @@ these same counts.  Total housing units per block were held exact, so
 `measure='housing units'` gives weights free of that noise, with
 housing as a proxy for people.
 
-Every download is cached for the client; each function has an
+Each function has an
 `a`-prefixed async twin.
 """
 import asyncio
@@ -68,6 +68,7 @@ from uscensus.geo.containment import (
     AIANNH,
     AIANNH_RESERVATION,
     AIANNH_TRUST_LAND,
+    LEVEL_ALIASES,
 )
 from uscensus.geo.crosswalk import _shares, _with_remainder
 from uscensus.geo.tigerweb import (
@@ -188,6 +189,7 @@ class _Source:
     """
 
     def __init__(self, level: str, plan: int | None) -> None:
+        level = LEVEL_ALIASES.get(level, level)
         if level not in _PREFIXES and level not in _ASSIGNED \
                 and level != ZCTA:
             raise ValueError(
@@ -597,8 +599,8 @@ def block_crosswalk(
     `'tract'`, `'block group'` and `'block'`.  A source with no people
     is split by land area.  Use it for data on 2020 census geographies
     (e.g. the ACS from 2020 for tracts, from 2022 for congressional
-    districts); for 2010 geographies, chain `uscensus.geo.get_crosswalk`
-    first.
+    districts).  For data on 2010 geographies, combine it with one from
+    `uscensus.geo.get_crosswalk`, using `uscensus.geo.chain_crosswalks`.
 
     Weights are shares of each source's blocks in the states given, so
     for a source that crosses state lines (a ZCTA or an American Indian

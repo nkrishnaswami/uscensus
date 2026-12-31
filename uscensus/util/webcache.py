@@ -19,12 +19,14 @@ from uscensus.util.cache import (
     SqliteCache,
     _AsyncCachingTransport,
     _CachingTransport,
+    _is_web_page,
     _Policy,
 )
 from uscensus.util.errors import (
     CensusError,
     CensusHTTPError,
     CensusKeyError,
+    CensusResponseError,
     _connection_error,
 )
 
@@ -38,6 +40,19 @@ def _redacted_url(url: httpx.URL) -> httpx.URL:
 
 # The host the API key is meant for.
 API_HOST = 'api.census.gov'
+
+# The hosts the package reads data from.  A web page from one of them,
+# unless its URL is a page's, is a notice in place of the data.  Other
+# hosts' pages are left to the caller.
+_DATA_HOSTS = frozenset({
+    API_HOST,
+    'api.bls.gov',
+    'geocoding.geo.census.gov',
+    'lehd.ces.census.gov',
+    'prd-tnm.s3.amazonaws.com',
+    'tigerweb.geo.census.gov',
+    'www2.census.gov',
+})
 
 # The pages the Census Data API redirects a request to when its key is
 # missing or invalid, and what each means.
@@ -71,11 +86,36 @@ def _error_text(r: httpx.Response) -> str:
     return _KEY_IN_TEXT.sub(r'\1[redacted]', r.text.strip())[:500]
 
 
-def _is_retryable(r: httpx.Response) -> bool:
-    """Server errors and rate limiting may be transient; other client
-    errors (bad variables, geographies, etc.) will not succeed on retry.
+def _key_page(r: httpx.Response) -> str | None:
+    """What the Census Data API's page about a missing or invalid key
+    means, if it redirected the request to one.
     """
-    return r.status_code >= 500 or r.status_code == 429
+    if r.url.host != API_HOST:
+        return None
+    return _KEY_ERROR_PAGES.get(r.url.path.rsplit('/', 1)[-1])
+
+
+def _original_url(r: httpx.Response) -> httpx.URL:
+    """The URL requested, before any redirects."""
+    return r.history[0].request.url if r.history else r.request.url
+
+
+def _is_notice(r: httpx.Response) -> bool:
+    """Whether a successful response is a web page in place of data."""
+    url = _original_url(r)
+    # A directory's URL without its slash is redirected to the one with it.
+    if r.url.path == f'{url.path}/':
+        url = r.url
+    return (r.is_success and url.host in _DATA_HOSTS and _is_web_page(r, url)
+            and _key_page(r) is None)
+
+
+def _is_retryable(r: httpx.Response) -> bool:
+    """Server errors, rate limiting and maintenance pages may be
+    transient; other client errors (bad variables, geographies, etc.)
+    will not succeed on retry.
+    """
+    return r.status_code >= 500 or r.status_code == 429 or _is_notice(r)
 
 
 def _check_response(r: httpx.Response) -> httpx.Response:
@@ -83,18 +123,18 @@ def _check_response(r: httpx.Response) -> httpx.Response:
     response.  The message includes the server's error text (the
     Census API explains bad requests in the body) and omits the API key.
     Raise `CensusKeyError` when the Census Data API redirected the
-    request to its page about a missing or invalid key.
+    request to its page about a missing or invalid key, and
+    `CensusResponseError` for a web page in place of data.
     """
     url = _redacted_url(r.request.url)
     if r.extensions.get('from_cache'):
         _logger.debug(f'Cache hit for {url}')
     else:
         _logger.debug(f'Cache miss for {url}')
-    page = r.url.path.rsplit('/', 1)[-1]
-    if r.url.host == API_HOST and page in _KEY_ERROR_PAGES:
-        original = _redacted_url(r.history[0].request.url) if r.history else url
+    if (problem := _key_page(r)) is not None:
+        original = _redacted_url(_original_url(r))
         raise CensusKeyError(
-            f'The Census Data API {_KEY_ERROR_PAGES[page]} (for url '
+            f'The Census Data API {problem} (for url '
             f'{original}): sign up for one at '
             'https://api.census.gov/data/key_signup.html and pass it to '
             'make_client(key=...)')
@@ -102,6 +142,12 @@ def _check_response(r: httpx.Response) -> httpx.Response:
         raise CensusHTTPError(
             f'{r.status_code} {r.reason_phrase} for url {url}: '
             f'{_error_text(r)}',
+            url=str(url), response=r)
+    if _is_notice(r):
+        url = _redacted_url(_original_url(r))
+        raise CensusResponseError(
+            f'A web page instead of data for url {url}; the service may be '
+            f'down for maintenance: {_error_text(r)}',
             url=str(url), response=r)
     return r
 
@@ -349,8 +395,12 @@ def _outcome(result: httpx.Response | httpx.RequestError,
         return None
     if last or not _is_retryable(result):
         return _check_response(result)
-    _logger.warning('HTTP request failed with status code %d; retrying',
-                    result.status_code)
+    if _is_notice(result):
+        _logger.warning('A web page instead of data for %s; retrying',
+                        _redacted_url(_original_url(result)))
+    else:
+        _logger.warning('HTTP request failed with status code %d; retrying',
+                        result.status_code)
     return None
 
 
@@ -370,8 +420,9 @@ async def afetch(
 
     The response to a GET comes from the client's cache when it has one;
     other requests (e.g. POST) are never cached.
-    Connection errors, server errors (5xx) and rate limiting (429) are
-    retried, waiting 1, 3, 9, ... seconds between attempts; other error
+    Connection errors, server errors (5xx), rate limiting (429) and web
+    pages that a Census service sends in place of data are retried,
+    waiting 1, 3, 9, ... seconds between attempts; other error
     responses, such as a request for an unknown variable, are raised at
     once.
 
@@ -393,6 +444,8 @@ async def afetch(
             explanation from the response body, without the API key.
         uscensus.util.CensusConnectionError: A connection failure,
             timeout or unreadable response, after the last retry.
+        uscensus.util.CensusResponseError: A Census service answered with
+            a web page instead of data, after the last retry.
         uscensus.util.CensusKeyError: The Census Data API turned the
             request away for a missing or invalid key.
     """

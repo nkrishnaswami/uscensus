@@ -18,7 +18,7 @@ have no area of their own.
 The shares are of land area, not population; a ZIP code split between a
 city and farmland may have most of its people in the smaller part.
 
-Each download is cached for the client; each function that downloads
+Each function that downloads
 has an `a`-prefixed async twin.
 """
 import re

@@ -10,6 +10,8 @@ them; mistakes in the arguments to a function are `ValueError` or
  * `CensusConnectionError`: a request got no usable answer (it couldn't
    connect, timed out, or the response couldn't be read), after any
    retries.
+ * `CensusResponseError`: a service answered with a web page instead of
+   data, e.g. because it is down for maintenance, after any retries.
  * `CensusKeyError`: the Census Data API turned a request away for a
    missing or invalid key.
  * `uscensus.geo.TigerWebError`: TIGERweb reported an error, or
@@ -77,6 +79,28 @@ class CensusConnectionError(CensusError):
     def __init__(self, message: str, *, url: str = '') -> None:
         super().__init__(message)
         self.url = url
+
+
+class CensusResponseError(CensusError):
+    """A Census service answered with a web page instead of data, though
+    with a status that reports success, after any retries.  Services
+    may do so while they are down for maintenance.
+
+    Args:
+        message: The message.
+        url: The URL requested, without the API key.
+        response: The response.
+
+    Attributes:
+        url: The URL requested, without the API key.
+        response: The raw `httpx.Response`.
+    """
+
+    def __init__(self, message: str, *, url: str = '',
+                 response: httpx.Response | None = None) -> None:
+        super().__init__(message)
+        self.url = url
+        self.response = response
 
 
 class CensusKeyError(CensusError):

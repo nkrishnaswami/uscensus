@@ -10,6 +10,7 @@ from .errors import (
     CensusError,
     CensusHTTPError,
     CensusKeyError,
+    CensusResponseError,
 )
 from .webcache import (
     DEFAULT_CACHE,
@@ -26,6 +27,7 @@ __all__ = [
     'CensusError',
     'CensusHTTPError',
     'CensusKeyError',
+    'CensusResponseError',
     'SqliteCache',
     'afetch',
     'default_cache_path',
