@@ -582,14 +582,16 @@ def test_live_population_crosswalk():
 # Crosswalks from assignments
 # ---------------------------------------------------------------------------
 
-def test_assignment_crosswalk():
-    assignments = pd.DataFrame({'tract': ['01', '02', '03', '04', '01'],
+def test_assignment_crosswalk(caplog):
+    assignments = pd.DataFrame({'tract': ['01', ' 02', '03', '04', '01'],
                                 'area': ['X', 'X', ' ', None, 'X']})
     crosswalk = assignment_crosswalk(assignments, 'tract', 'area',
                                      sources=['01', '05', '05'])
     assert crosswalk.FROM_GEOID.tolist() == ['01', '02', '03', '04', '05']
     assert crosswalk.TO_GEOID.tolist() == ['X', 'X', None, None, None]
     assert crosswalk.WEIGHT.tolist() == [1.0] * 5
+    assert "1 of 2 sources have no assignment" in caplog.text
+    assert "['05']" in caplog.text
     df = pd.DataFrame({'GEOID': ['01', '02', '03', '05'],
                        'pop': [1, 2, 4, 8], 'moe': [3, 4, 5, 6]})
     moved = apply_crosswalk(df, crosswalk, counts=['pop'], moes=['moe'])
@@ -606,6 +608,9 @@ def test_assignment_crosswalk_numbered_targets():
     assignments = pd.DataFrame({'tract': ['01', '02'], 'area': [60, None]})
     crosswalk = assignment_crosswalk(assignments, 'tract', 'area')
     assert crosswalk.TO_GEOID.tolist() == ['60', None]
+    crosswalk = assignment_crosswalk(assignments.astype({'area': 'category'}),
+                                     'tract', 'area')
+    assert crosswalk.TO_GEOID.tolist() == ['60', None]
 
 
 @pytest.mark.parametrize(('columns', 'sources', 'error', 'match'), [
@@ -614,6 +619,9 @@ def test_assignment_crosswalk_numbered_targets():
      "no 'tract'"),
     ({'tract': [1], 'area': ['X']}, None, TypeError, 'must be strings'),
     ({'tract': ['01'], 'area': ['X']}, [1], TypeError, 'must be strings'),
+    ({'tract': ['01'], 'area': ['X']}, '01', TypeError, 'not a string'),
+    ({'tract': ['01'], 'area': ['X']}, ['36061000100'], ValueError,
+     "None of the sources.*'36061000100', where assignments have '01'"),
     ({'tract': ['01', '01'], 'area': ['X', 'Y']}, None, ValueError,
      r"more than one target, e.g. \['01'\]"),
     ({'tract': ['01', '01'], 'area': ['X', None]}, None, ValueError,

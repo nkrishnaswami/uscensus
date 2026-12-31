@@ -103,7 +103,8 @@ _STATE_FIPS = {
 
 
 # The URL of a layer on any ArcGIS server.
-_LAYER_URL = re.compile(r'https?://[^/?#]+/[^?#]+/(?:Map|Feature)Server/\d+')
+_LAYER_URL = re.compile(r'https?://[^/?#]+/[^?#]+/(?:Map|Feature)Server/\d+',
+                        re.IGNORECASE)
 
 
 class TigerWebError(CensusError):
@@ -137,7 +138,7 @@ class _UrlLayer:
     """A layer of any ArcGIS server, by its URL."""
 
     def __init__(self, url: str) -> None:
-        self.url = url.rstrip('/')
+        self.url = url.strip().rstrip('/')
         if not _LAYER_URL.fullmatch(self.url):
             raise ValueError(
                 f'Not the URL of a layer: {url!r}; expected one ending in '
@@ -172,7 +173,10 @@ def _parse(resp: httpx.Response) -> Any:
     # ArcGIS reports errors with status 200.
     if isinstance(doc, dict) and 'error' in doc:
         error = doc['error']
-        details = '; '.join(d for d in error.get('details', []) if d)
+        details = error.get('details') or []
+        if isinstance(details, str):
+            details = [details]
+        details = '; '.join(str(d) for d in details if d)
         raise TigerWebError(
             f'{_server(str(resp.request.url))} error {error.get("code")}: '
             f'{error.get("message")}'
@@ -479,7 +483,10 @@ def _query_features(layer: Layer | _UrlLayer, *, where: str | None, state: str |
     max_records = meta.get('maxRecordCount') or DEFAULT_PAGE_SIZE
     size = min(page_size or (DEFAULT_PAGE_SIZE if geometry else max_records),
                max_records)
-    id_field = meta.get('objectIdField') or 'OBJECTID'
+    # Many map services give the ID field only by its type.
+    id_field = meta.get('objectIdField') or next(
+        (f['name'] for f in meta.get('fields') or []
+         if f.get('type') == 'esriFieldTypeOID'), 'OBJECTID')
     params: dict[str, Any] = {
         'where': _where(where, state, county),
         'outFields': ','.join(fields),
@@ -514,8 +521,20 @@ def _query_features(layer: Layer | _UrlLayer, *, where: str | None, state: str |
                         layer, url, params, offset, _smaller(layer, size),
                         size)
                     features.extend(rest)
-                else:
-                    features.extend(doc.get('features', []))
+                    continue
+                batch = doc.get('features', [])
+                features.extend(batch)
+                wanted = min(size, count - offset)
+                if len(batch) < wanted:
+                    # The server sent fewer than it was asked for.
+                    rest, _, _ = yield from _pages(
+                        layer, url, params, offset + len(batch), size,
+                        wanted - len(batch))
+                    features.extend(rest)
+            if len(features) < count:
+                raise TigerWebError(
+                    f'{_server(layer.url)} returned only {len(features)} of '
+                    f'the {count} features of {layer.name}')
     out = layer_fields if fields == ('*',) or '*' in fields else list(fields)
     return _to_geodataframe(features, out)
 
@@ -568,16 +587,16 @@ def _known_layer(layer: Layer | str, vintage: int | str, generalized: bool,
     """The layer, if it is one or a URL; None for a name to look up."""
     if isinstance(layer, Layer):
         return layer
-    if not re.match('https?://', layer):
+    if not re.match(r'\s*https?://', layer, re.IGNORECASE):
         return None
     given = [name for name, value in (
         ('vintage', vintage != 'current'), ('generalized', generalized),
         ('resolution', resolution is not None), ('state', state is not None),
         ('county', county is not None)) if value]
     if given:
-        raise ValueError(f'{", ".join(given)}: only for TIGERweb layers, not '
-                         'the URL of a layer; use where, point or bbox to '
-                         'filter its features')
+        raise ValueError(f'{", ".join(given)}: not allowed with the URL of a '
+                         'layer, only with a name or a Layer; use where, '
+                         'point or bbox to filter its features')
     return _UrlLayer(layer)
 
 
@@ -609,7 +628,9 @@ def query_features(
             `vintage`, `generalized` and `resolution`; or the URL of a
             layer on any public ArcGIS server, e.g.
             `'https://.../FeatureServer/0'`, for which those three,
-            `state` and `county` cannot be used.
+            `state` and `county` cannot be used.  Results are cached
+            like any others (for the client's `cache_days`), so changes
+            that a city makes to a layer may not appear at once.
         vintage: As for `list_layers`.
         generalized: As for `find_layer`.
         resolution: As for `find_layer`.
@@ -706,7 +727,8 @@ def get_boundaries(
     Use the vintage of the data: boundaries (tracts in particular)
     change between vintages.  The arguments are as for
     `query_features`, except that `fields` defaults to NAME (GEOID is
-    always included, as the index).
+    always included, as the index).  Other servers' layers often have no
+    GEOID field; use `query_features` for those.
 
     Returns:
         The boundaries, indexed by GEOID, in WGS 84 longitude/latitude

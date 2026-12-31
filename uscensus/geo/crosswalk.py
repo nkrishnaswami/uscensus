@@ -27,6 +27,7 @@ Each download is cached for the client; `get_crosswalk` has an async
 twin, `aget_crosswalk`, which queries the counties concurrently.
 """
 import asyncio
+import logging
 from collections.abc import Iterable, Sequence
 
 import httpx
@@ -37,6 +38,8 @@ from uscensus.geo.codes import _aget_table, _get_table
 from uscensus.geo.containment import GEOID_PARTS
 from uscensus.geo.tigerweb import _STATE_FIPS, _state_code
 from uscensus.util.webcache import afetch, fetch
+
+_logger = logging.getLogger(__name__)
 
 RELATIONSHIP_URL = 'https://www2.census.gov/geo/docs/maps-data/data/rel2020/'
 
@@ -291,7 +294,9 @@ def _codes(column: pd.Series) -> pd.Series:
     missing values made floating point are written without a decimal
     point.
     """
-    codes = column.convert_dtypes().astype('string').str.strip()
+    # As objects first, since categories are not converted.
+    codes = pd.Series(column.to_numpy(dtype=object)).convert_dtypes().astype(
+        'string').str.strip()
     return codes.mask(codes == '').astype(object)
 
 
@@ -323,8 +328,11 @@ def assignment_crosswalk(
             missing or blank belong to no target.
         sources: The GEOIDs of all the sources in the data, e.g.
             `geoid(df)`.  Those without an assignment are listed as in no
-            target, so that `apply_crosswalk` drops them.  Without this
-            it passes them through unchanged, among the targets, so give
+            target, so that `apply_crosswalk` drops them, and logged as a
+            warning: check that they are ones that you expect, since
+            assignments of another census's geographies would leave out
+            the ones that changed.  Without `sources`, `apply_crosswalk`
+            passes them through unchanged, among the targets, so give
             it unless `assignments` lists every geography in the data.
 
     Returns:
@@ -333,9 +341,10 @@ def assignment_crosswalk(
 
     Raises:
         TypeError: The GEOIDs are not strings (as numbers, they lose
-            their leading zeros).
-        ValueError: A column is missing, a row has no source GEOID, or a
-            source is assigned to more than one target.
+            their leading zeros), or `sources` is a single string.
+        ValueError: A column is missing, a row has no source GEOID, a
+            source is assigned to more than one target, or none of
+            `sources` is in `assignments`.
 
     Example:
         ```python
@@ -353,12 +362,14 @@ def assignment_crosswalk(
     geoids = assignments[source]
     if geoids.isna().any():
         raise ValueError(f'Some rows of assignments have no {source!r}')
-    listed = [] if sources is None else list(sources)
+    if isinstance(sources, str):
+        raise TypeError('sources must be a collection of GEOIDs, not a string')
+    listed = [] if sources is None else list(dict.fromkeys(sources))
     if not all(isinstance(g, str) for g in (*geoids, *listed)):
         raise TypeError('The GEOIDs of the sources must be strings: numbers '
                         'lose their leading zeros')
     crosswalk = pd.DataFrame({
-        'FROM_GEOID': geoids.to_numpy(dtype=object),
+        'FROM_GEOID': geoids.astype(object).str.strip().to_numpy(dtype=object),
         'TO_GEOID': _codes(assignments[target]).to_numpy(dtype=object),
     }).drop_duplicates()
     repeated = crosswalk.loc[crosswalk['FROM_GEOID'].duplicated(),
@@ -369,7 +380,14 @@ def assignment_crosswalk(
             f'{sorted(repeated)[:3]}; a crosswalk that splits them needs '
             'weights, e.g. from population_weights')
     assigned = set(crosswalk['FROM_GEOID'])
-    others = [g for g in dict.fromkeys(listed) if g not in assigned]
+    others = [g for g in listed if g not in assigned]
+    if others and len(others) == len(listed):
+        raise ValueError(
+            f'None of the sources is in assignments: e.g. {others[0]!r}, where '
+            f'assignments have {next(iter(crosswalk["FROM_GEOID"]), None)!r}')
+    if others:
+        _logger.warning('%d of %d sources have no assignment, so belong to no '
+                        'target, e.g. %s', len(others), len(listed), others[:3])
     crosswalk = pd.concat([crosswalk, pd.DataFrame(
         {'FROM_GEOID': others, 'TO_GEOID': None}, dtype=object)],
         ignore_index=True)

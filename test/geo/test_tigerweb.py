@@ -491,7 +491,10 @@ CITY = 'https://gis.city.invalid/arcgis/rest/services/Areas/FeatureServer/0'
 class FakeCityServer:
     """A layer of three areas, served two at a time."""
 
-    def __init__(self, **meta):
+    def __init__(self, count=3, cap=None, **meta):
+        # Features there are; the most in any page after the first.
+        self.count = count
+        self.cap = cap
         self.meta = {'maxRecordCount': 2, 'objectIdField': 'FID',
                      'supportedQueryFormats': 'JSON, geoJSON, PBF',
                      'advancedQueryCapabilities': {'supportsPagination': True},
@@ -511,21 +514,25 @@ class FakeCityServer:
                 'code': 400, 'message': 'Invalid query'}})
         assert params['orderByFields'] == 'FID'
         if params.get('returnCountOnly') == 'true':
-            return httpx.Response(200, json={'count': 3})
+            return httpx.Response(200, json={'count': self.count})
         start = int(params['resultOffset'])
-        end = start + int(params['resultRecordCount'])
+        size = int(params['resultRecordCount'])
+        if start and self.cap is not None:
+            size = min(size, self.cap)
+        end = start + size
         return httpx.Response(200, json={
             'type': 'FeatureCollection',
-            'properties': {'exceededTransferLimit': end < 3},
+            'properties': {'exceededTransferLimit': end < self.count},
             'features': [{**_tract(i), 'properties': {'CODE': f'A{i}'}}
-                         for i in range(3)][start:end]})
+                         for i in range(self.count)][start:end]})
 
 
 def _city_client(server):
     return make_client(transport=SyncTransport(server), sync=True)
 
 
-@pytest.mark.parametrize('url', [CITY, CITY + '/'])
+@pytest.mark.parametrize('url', [CITY, CITY + '/', ' ' + CITY,
+                                 CITY.replace('https', 'HTTPS')])
 def test_query_features_by_url(url):
     areas = query_features(_city_client(FakeCityServer()), url)
     assert areas.CODE.tolist() == ['A0', 'A1', 'A2']
@@ -549,7 +556,7 @@ def test_not_a_layer_url(url):
 
 def test_url_refuses_tigerweb_arguments():
     client = _city_client(FakeCityServer())
-    with pytest.raises(ValueError, match='^vintage, state: only for TIGERweb'):
+    with pytest.raises(ValueError, match='^vintage, state: not allowed with the URL'):
         query_features(client, CITY, vintage=2020, state='36')
     with pytest.raises(ValueError, match='^generalized, resolution, county: '):
         query_features(client, CITY, generalized=True, resolution='5M',
@@ -570,6 +577,37 @@ def test_layer_without_capabilities():
     server = FakeCityServer(supportedQueryFormats=None,
                             advancedQueryCapabilities=None)
     assert len(query_features(_city_client(server), CITY)) == 3
+
+
+def test_object_id_field_by_type():
+    # As map services give it.
+    server = FakeCityServer(objectIdField=None, fields=[
+        {'name': 'CODE', 'type': 'esriFieldTypeString'},
+        {'name': 'FID', 'type': 'esriFieldTypeOID'}])
+    assert len(query_features(_city_client(server), CITY)) == 3
+
+
+def test_short_pages_are_completed():
+    areas = query_features(_city_client(
+        FakeCityServer(count=10, cap=3, maxRecordCount=4)), CITY)
+    assert areas.CODE.tolist() == [f'A{i}' for i in range(10)]
+
+
+def test_missing_features_are_an_error():
+    with pytest.raises(TigerWebError, match='^gis.city.invalid returned only '
+                       '4 of the 10 features'):
+        query_features(_city_client(
+            FakeCityServer(count=10, cap=0, maxRecordCount=4)), CITY)
+
+
+@pytest.mark.parametrize(('details', 'message'), [
+    (None, 'Unable$'), ('Bad field', r'Unable \(Bad field\)$'),
+    (['Bad', '', 'field'], r'Unable \(Bad; field\)$')])
+def test_error_details(details, message):
+    response = httpx.Response(200, request=httpx.Request('GET', CITY), json={
+        'error': {'code': 400, 'message': 'Unable', 'details': details}})
+    with pytest.raises(TigerWebError, match=message):
+        tigerweb._parse(response)
 
 
 def test_errors_name_the_server():
