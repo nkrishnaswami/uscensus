@@ -74,7 +74,6 @@ The BLS registration key is sent in a POST body, which is neither logged nor cac
 
 - The default cache is one file in the home directory, shared by all sessions, so that rerunning a notebook sends few requests to shared public services.
 - Storage is behind the `Cache` class. `SqliteCache` uses one connection and a lock; async clients call it in worker threads, so it does not block the event loop. Other processes sharing the file wait for each other's writes.
-- It is the only cache. Tables parsed from responses are not kept in memory as well: such copies would outlive `cache_days` and `clear()`, and reading a response again takes less than a second even for the largest files.
 - Responses are stored and read whole. Expired entries are ignored, and replaced when fetched again, but are not otherwise deleted, so the file does not shrink by itself.
 
 ## One implementation for sync and async
