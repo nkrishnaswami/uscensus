@@ -159,16 +159,14 @@ more) for each vintage. `uscensus.geo` queries its
 directly and returns GeoDataFrames:
 
 ```python
-from uscensus.data import Catalog, QueryBuilder
+from uscensus.data import QueryBuilder, get_dataset
 from uscensus.geo import geoid, get_boundaries, query_features
 from uscensus.util import make_client
 
 client = make_client(key=api_key)  # cached in ~/.uscensus-cache.db
 
 # Median gross rent for each tract in Manhattan (New York County)
-catalog = Catalog.get_catalog(client, catalog_subpath='2023/acs/acs5')
-# The path also lists the profiles, subject tables and microdata.
-acs = next(d for d in catalog.dataset if d.c_dataset == ['acs', 'acs5'])
+acs = get_dataset(client, 'acs/acs5', 2023)
 data = (QueryBuilder(acs)
         .set_fields('NAME', 'B25064_001E')
         .set_geo_for('tract', '*')

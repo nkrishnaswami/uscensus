@@ -63,6 +63,7 @@ from uscensus.geo.assignments import (
 from uscensus.geo.containment import EQUAL_AREA
 from uscensus.geo.crosswalk import _with_remainder
 from uscensus.geo.tigerweb import (
+    _with_geoid,
     afind_layer,
     aquery_features,
     find_layer,
@@ -101,8 +102,14 @@ class _Shapes:
         if gdf.crs is None:
             raise ValueError(f'The {what} have no coordinate reference '
                              'system')
-        if column not in gdf.columns:
-            raise ValueError(f'The {what} have no column {column!r}')
+        # What the shapes are, unless they are identified otherwise.
+        self.attrs = {key: gdf.attrs[key] for key in ('level', 'vintage')
+                      if column == 'GEOID' and gdf.attrs.get(key)}
+        try:
+            gdf = _with_geoid(gdf, column)
+        except ValueError as e:
+            raise ValueError(f'The {what} have no column {column!r}: {e}'
+                             ) from e
         ids = gdf[column].astype(str)
         repeated = sorted(ids[ids.duplicated()].unique())
         if repeated:
@@ -117,6 +124,7 @@ class _Shapes:
         copy.ids = self.ids[keep]
         copy.geometry = self.geometry[keep]
         copy.lonlat = self.lonlat[keep]
+        copy.attrs = self.attrs
         return copy
 
 
@@ -140,10 +148,11 @@ def _area_weighted(src: _Shapes, dst: _Shapes) -> pd.DataFrame:
     return pieces
 
 
-def _complete(pieces: pd.DataFrame, ids: np.ndarray,
+def _complete(pieces: pd.DataFrame, ids: np.ndarray, attrs: dict,
               columns: list[str]) -> pd.DataFrame:
     """Weights for every source: rounding can make a whole share a hair
     over 1, and a source outside every target goes wholly to none.
+    `attrs` describe the targets, for `apply_crosswalk`.
     """
     pieces = pieces.assign(WEIGHT=np.minimum(pieces['WEIGHT'], 1.0))
     missing = sorted(set(ids) - set(pieces['FROM_GEOID']))
@@ -152,7 +161,9 @@ def _complete(pieces: pd.DataFrame, ids: np.ndarray,
     frames = [frame for frame in (pieces, nowhere) if not frame.empty]
     if not frames:
         return pd.DataFrame(columns=columns)
-    return _with_remainder(pd.concat(frames, ignore_index=True))[columns]
+    weights = _with_remainder(pd.concat(frames, ignore_index=True))[columns]
+    weights.attrs = dict(attrs)
+    return weights
 
 
 # ---------------------------------------------------------------------------
@@ -248,7 +259,7 @@ class _Population:
         combined = (pd.concat(frames, ignore_index=True) if frames
                     else pd.DataFrame(columns=['FROM_GEOID', 'TO_GEOID',
                                                self.column, 'WEIGHT']))
-        return _complete(combined, self.src.ids,
+        return _complete(combined, self.src.ids, self.dst.attrs,
                          ['FROM_GEOID', 'TO_GEOID', self.column, 'WEIGHT'])
 
 
@@ -278,7 +289,9 @@ def area_weights(
             any coordinate reference system.
         target: The geographies to move data to.
         source_geoid: The column of `source` identifying each geography.
+            If it has no `GEOID` column, `uscensus.geo.geoid` makes one.
         target_geoid: The column of `target` identifying each geography.
+            If it has no `GEOID` column, `uscensus.geo.geoid` makes one.
 
     Returns:
         A crosswalk for `uscensus.geo.apply_crosswalk`: `FROM_GEOID`,
@@ -300,7 +313,7 @@ def area_weights(
     """
     src = _Shapes(source, source_geoid, 'sources')
     dst = _Shapes(target, target_geoid, 'targets')
-    return _complete(_area_weighted(src, dst), src.ids,
+    return _complete(_area_weighted(src, dst), src.ids, dst.attrs,
                      ['FROM_GEOID', 'TO_GEOID', 'AREA_PART', 'WEIGHT'])
 
 
@@ -355,7 +368,9 @@ def population_weights(
         measure: `'population'` or `'housing units'` (for data about
             housing, such as home values).
         source_geoid: The column of `source` identifying each geography.
+            If it has no `GEOID` column, `uscensus.geo.geoid` makes one.
         target_geoid: The column of `target` identifying each geography.
+            If it has no `GEOID` column, `uscensus.geo.geoid` makes one.
         controls: Optional totals for the data's year, indexed by
             5-digit county or 10-digit county subdivision GEOIDs.
             Geographies without one (logged as a warning) keep their

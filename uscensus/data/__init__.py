@@ -1,7 +1,8 @@
 """The Census Data API (https://www.census.gov/data/developers/data-sets.html).
 
-1. Get the catalog of datasets with `Catalog.get_catalog`, and find a
-   dataset with `Catalog.search` or `filter_datasets`.
+1. Get a dataset by its path and year with `get_dataset`; or get the
+   catalog of datasets with `Catalog.get_catalog`, and find one with
+   `Catalog.search` or `filter_datasets`.
 2. Find what to request with `Dataset.search_groups` and
    `Dataset.search_variables`, or look through `Dataset.groups`,
    `Dataset.variables` and `Dataset.geography`.
@@ -30,8 +31,8 @@ income = (QueryBuilder(acs)
           .query())
 ```
 
-With an async client, use `Catalog.aget_catalog`,
-`await dataset.aload()` before searching or building queries, and
+With an async client, use `aget_dataset`, or `Catalog.aget_catalog` and
+`await dataset.aload()` before searching or building queries; and
 `aquery`.
 """
 from uscensus.data.filters import filter_datasets
@@ -80,7 +81,7 @@ from uscensus.data.replicates import (
 )
 from uscensus.data.search import search_variables_across
 from uscensus.data.specialvalues import SpecialValue, special_values
-from uscensus.data.wrappers import Catalog, Dataset, Group
+from uscensus.data.wrappers import Catalog, Dataset, Group, aget_dataset, get_dataset
 
 __all__ = [
     'CPI_U',
@@ -97,6 +98,7 @@ __all__ = [
     'TabulationQueryBuilder',
     'adjust_for_inflation',
     'aget_cpi',
+    'aget_dataset',
     'aget_variance_replicates',
     'avariable_history',
     'coefficient_of_variation',
@@ -106,6 +108,7 @@ __all__ = [
     'difference_z_score',
     'filter_datasets',
     'get_cpi',
+    'get_dataset',
     'get_variance_replicates',
     'inflation_factor',
     'moe_percent_change',

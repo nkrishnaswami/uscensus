@@ -61,7 +61,7 @@ import re
 from collections.abc import Generator, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 
 import geopandas as gpd
 import httpx
@@ -846,3 +846,20 @@ def geoid(df: pd.DataFrame, columns: Sequence[str] | None = None
     ids = pd.concat([_values(df, c) for c in columns], axis=1
                     ).agg(''.join, axis=1)
     return ids.rename('GEOID')
+
+
+_Frame = TypeVar('_Frame', bound=pd.DataFrame)
+
+
+def _with_geoid(df: _Frame, column: str) -> _Frame:
+    """`df` with its GEOIDs in `column`: added, first, by `geoid` if it
+    is `GEOID` and `df` has no such column.
+    """
+    if column in df.columns:
+        return df
+    if column != 'GEOID':
+        raise ValueError(f'No column {column!r}')
+    ids = geoid(df)
+    df = df.copy()
+    df.insert(0, 'GEOID', ids)
+    return df

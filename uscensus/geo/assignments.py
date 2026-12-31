@@ -475,7 +475,13 @@ class _Crosswalk:
         # land; for one without land either, equally.
         df['WEIGHT'] = _shares(df, 'FROM_GEOID',
                                [self.column, 'AREALAND_PART'], [None, None])
-        return _with_remainder(df)[columns]
+        df = _with_remainder(df)[columns]
+        # What the targets are, for `apply_crosswalk`.  A district plan
+        # has no one vintage.
+        df.attrs = {'level': self.dst.level}
+        if self.dst.level not in PLANS:
+            df.attrs['vintage'] = 2020
+        return df
 
 
 def _geoids(blocks: pd.Series, source: _Source,

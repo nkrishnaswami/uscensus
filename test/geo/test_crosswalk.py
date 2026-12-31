@@ -562,6 +562,59 @@ def test_chain_crosswalks():
         chain_crosswalks(first, second.drop(columns='WEIGHT'))
 
 
+def test_apply_crosswalk_to_query_results():
+    """Without a GEOID column or a level: the results' geography codes and
+    the crosswalk's attrs say."""
+    df = pd.DataFrame({'state': ['44', '44'], 'county': ['001', '001'],
+                       'tract': ['000100', '000300'], 'pop': [50, 4]})
+    df.attrs = {'geography': ['state', 'county', 'tract'], 'level': 'tract',
+                'vintage': 2019, 'dataset': 'acs/acs5'}
+    crosswalk = pd.DataFrame({'FROM_GEOID': ['44001000100', '44001000100',
+                                             '44001000300'],
+                              'TO_GEOID': ['44001000200', '44001000300',
+                                           '44001000300'],
+                              'WEIGHT': [0.5, 0.5, 1.0]})
+    crosswalk.attrs = {'level': 'tract', 'vintage': 2020}
+    moved = apply_crosswalk(df, crosswalk, counts=['pop'])
+    assert moved.to_dict('list') == {
+        'GEOID': ['44001000200', '44001000300'], 'state': ['44', '44'],
+        'county': ['001', '001'], 'tract': ['000200', '000300'],
+        'pop': [25.0, 29.0]}
+    assert moved.attrs == {'geography': ['state', 'county', 'tract'],
+                           'level': 'tract', 'vintage': 2020,
+                           'source_vintage': 2019, 'dataset': 'acs/acs5'}
+    assert 'GEOID' not in df.columns
+    # Arguments win over the crosswalk's attrs.
+    moved = apply_crosswalk(df, crosswalk, counts=['pop'], vintage=2023)
+    assert moved.attrs['vintage'] == 2023
+    # Blocks' GEOIDs are not split into codes.
+    crosswalk.attrs = {'level': 'block'}
+    moved = apply_crosswalk(df, crosswalk, counts=['pop'])
+    assert moved.attrs['level'] == 'block'
+    assert 'geography' not in moved.attrs
+
+
+def test_apply_crosswalk_without_geoids():
+    crosswalk = pd.DataFrame({'FROM_GEOID': ['A'], 'TO_GEOID': ['B'],
+                              'WEIGHT': [1.0]})
+    df = pd.DataFrame({'pop': [1]})
+    with pytest.raises(ValueError, match='No GEO_ID, ucgid or GEOID column'):
+        apply_crosswalk(df, crosswalk, counts=['pop'])
+    with pytest.raises(ValueError, match="No column 'FIPS'"):
+        apply_crosswalk(df, crosswalk, geoid='FIPS', counts=['pop'])
+
+
+def test_crosswalks_record_their_targets(client):
+    to_2020 = get_crosswalk(client, 'tract', state='RI')
+    assert to_2020.attrs == {'level': 'tract', 'vintage': 2020}
+    to_2010 = get_crosswalk(client, 'tract', 2020, 2010, state='RI',
+                            weight='population')
+    assert to_2010.attrs == {'level': 'tract', 'vintage': 2010}
+    assert get_crosswalk(client, 'zcta').attrs['level'] == (
+        'zip code tabulation area')
+    assert chain_crosswalks(to_2020, to_2010).attrs == to_2010.attrs
+
+
 # ---------------------------------------------------------------------------
 # Live tests
 # ---------------------------------------------------------------------------

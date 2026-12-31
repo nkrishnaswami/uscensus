@@ -302,7 +302,7 @@ def metro_crosswalk(
         metros = apply_crosswalk(counties_data, crosswalk,
                                  counts=['B01003_001E'],
                                  moes=['B01003_001M'],
-                                 level=CBSA, vintage=2023)
+                                 vintage=2023)
         ```
     """
     _check_level(level)

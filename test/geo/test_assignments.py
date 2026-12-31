@@ -499,6 +499,14 @@ def test_crosswalks_across_state_lines(client, level):
         assert both[('02801', '44001')] == 1.0
 
 
+def test_crosswalk_records_its_targets(client):
+    tracts = block_crosswalk(client, 'place', 'tract', state='RI')
+    assert tracts.attrs == {'level': 'tract', 'vintage': 2020}
+    districts = block_crosswalk(client, 'tract', 'congressional district',
+                                state='RI', to_plan=118)
+    assert districts.attrs == {'level': 'congressional district'}
+
+
 def test_repeated_states(client):
     pd.testing.assert_frame_equal(
         block_crosswalk(client, 'zcta', 'county', state=['RI', '44', 'ri']),
