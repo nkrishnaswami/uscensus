@@ -309,6 +309,49 @@ def test_query_features_retries_smaller_pages(client, server):
     assert [q['resultOffset'] for q in server.queries[2:]] == ['0', '10', '20']
 
 
+REJECTED = ('<html><head><title>Request Rejected</title></head><body>The '
+            'requested URL was rejected.</body></html>')
+
+
+def _rejecting(server, reject):
+    """Answers from `server`, but with TIGERweb's page for an answer too
+    large for it where `reject(params)`."""
+    def handler(request):
+        params = dict(request.url.params)
+        if reject(params):
+            server.queries.append(params)
+            return httpx.Response(200, html=REJECTED)
+        return server(request)
+    return httpx.MockTransport(handler)
+
+
+def _too_many(params):
+    return int(params.get('resultRecordCount', 0)) > 12
+
+
+def test_rejected_pages_are_retried_smaller(server):
+    # At once, without repeating the same request.
+    client = httpx.Client(transport=_rejecting(server, _too_many))
+    assert len(query_features(client, TRACTS, page_size=40)) == 25
+    assert [q['resultRecordCount'] for q in _pages(server)] == [
+        '40', '20', '10', '10', '10']
+
+
+@pytest.mark.asyncio
+async def test_rejected_pages_are_retried_smaller_async(server):
+    async with httpx.AsyncClient(
+            transport=_rejecting(server, _too_many)) as client:
+        gdf = await tigerweb.aquery_features(client, TRACTS, page_size=40)
+    assert len(gdf) == 25
+
+
+def test_other_rejected_requests_raise(server):
+    client = httpx.Client(transport=_rejecting(
+        server, lambda params: 'resultRecordCount' not in params))
+    with pytest.raises(TigerWebError, match='web page instead of data'):
+        query_features(client, TRACTS)
+
+
 def test_query_features_gives_up(client, server, monkeypatch):
     server.fail_above = 1
     monkeypatch.setattr(tigerweb, 'MIN_PAGE_SIZE', 4)

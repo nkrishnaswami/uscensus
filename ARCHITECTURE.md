@@ -48,11 +48,11 @@ The delay before the next attempt is 3 to the power of the attempt number, count
 - The `retries` argument of `fetch` is the total number of attempts. In the bulk geocoder it is the number of attempts after the first.
 - The bulk geocoder retries every error response, including 4xx. When a chunk fails for good it raises an error, so that results are never silently missing addresses.
 - A `Retry-After` header is not used, and the delays have no random variation.
-- TIGERweb signals a response too large for it with an empty body and status 200. That is not a transport failure, so `tigerweb.py` handles it separately, by requesting smaller pages.
+- TIGERweb signals a response too large for it with status 200 and an empty body or a web page titled "Request Rejected". That is not a transport failure, so `tigerweb.py` handles it separately, by requesting smaller pages.
 
 ### Timeouts and proxies
 
-Clients wait 120 seconds for data by default, because TIGERweb can take longer than a minute to begin a large answer. Waiting for a free connection is not limited: when many requests are made at once, the last ones wait for all the others, which is not a failure.
+Clients wait 60 seconds for more data by default. The largest answers timed paused for up to 15 seconds, and httpx's limit is 5. A request that always takes longer than the limit fails, so there is a wide margin, but a much longer limit would delay retrying the requests that hang when the Census Data API is busy. Waiting for a free connection is not limited: when many requests are made at once, the last ones wait for all the others, which is not a failure.
 
 httpx applies the proxy environment variables only when it creates the transport itself. `make_client` supplies one, so `_ProxyTransport` applies them, with the standard library's reading of `NO_PROXY`.
 

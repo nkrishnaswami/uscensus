@@ -501,7 +501,7 @@ def test_make_client_shares_given_cache():
 
 
 @pytest.mark.parametrize('timeout,expected', [
-    (DEFAULT_TIMEOUT, httpx.Timeout(connect=10, write=10, read=120, pool=None)),
+    (DEFAULT_TIMEOUT, httpx.Timeout(connect=10, write=10, read=60, pool=None)),
     # Waiting for a connection is not limited.
     (600, httpx.Timeout(600, pool=None)),
     (None, httpx.Timeout(None)),
