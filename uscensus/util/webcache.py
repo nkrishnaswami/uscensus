@@ -10,11 +10,14 @@ import logging
 import os
 import re
 import time
+import urllib.request
+import weakref
 from typing import Literal, overload
 
 import httpx
 
 from uscensus.util.cache import (
+    _DAY,
     Cache,
     SqliteCache,
     _AsyncCachingTransport,
@@ -138,6 +141,11 @@ def _check_response(r: httpx.Response) -> httpx.Response:
             f'{original}): sign up for one at '
             'https://api.census.gov/data/key_signup.html and pass it to '
             'make_client(key=...)')
+    if r.has_redirect_location:
+        raise CensusHTTPError(
+            f'{r.status_code} redirect for url {url}, which the client does '
+            'not follow: use a client from make_client, or make yours with '
+            'follow_redirects=True', url=str(url), response=r)
     if r.is_error:
         raise CensusHTTPError(
             f'{r.status_code} {r.reason_phrase} for url {url}: '
@@ -201,8 +209,90 @@ class _AsyncKeyTransport(httpx.AsyncBaseTransport):
         await self.transport.aclose()
 
 
-# Seconds in a day, for cache_days.
-_DAY = 24 * 60 * 60
+# ---- Proxies
+
+
+def _environment_proxies() -> dict[str, str]:
+    """The proxy's URL for each of http and https, from the environment
+    (or the system's settings on macOS and Windows).
+    """
+    found = urllib.request.getproxies()
+    proxies = {}
+    for scheme in ('http', 'https'):
+        if proxy := found.get(scheme) or found.get('all'):
+            proxies[scheme] = proxy if '://' in proxy else f'http://{proxy}'
+    return proxies
+
+
+class _ProxyRouter:
+    """Chooses between a direct transport and a proxy's for each request.
+
+    httpx reads the proxy environment variables only for clients without
+    a transport of their own, and those of `make_client` have one.
+    """
+
+    def __init__(self, direct, proxies: dict) -> None:
+        self.direct = direct
+        self.proxies = proxies
+
+    def route(self, url: httpx.URL):
+        if url.scheme not in self.proxies or urllib.request.proxy_bypass(url.host):
+            return self.direct
+        return self.proxies[url.scheme]
+
+
+class _ProxyTransport(_ProxyRouter, httpx.BaseTransport):
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        return self.route(request.url).handle_request(request)
+
+    def close(self) -> None:
+        for transport in (self.direct, *self.proxies.values()):
+            transport.close()
+
+
+class _AsyncProxyTransport(_ProxyRouter, httpx.AsyncBaseTransport):
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        return await self.route(request.url).handle_async_request(request)
+
+    async def aclose(self) -> None:
+        for transport in (self.direct, *self.proxies.values()):
+            await transport.aclose()
+
+
+def _network(limits: httpx.Limits) -> httpx.BaseTransport:
+    """A transport that uses the network, through any proxies the
+    environment names.
+    """
+    direct = httpx.HTTPTransport(limits=limits)
+    proxies = {scheme: httpx.HTTPTransport(limits=limits, proxy=proxy)
+               for scheme, proxy in _environment_proxies().items()}
+    return _ProxyTransport(direct, proxies) if proxies else direct
+
+
+def _async_network(limits: httpx.Limits) -> httpx.AsyncBaseTransport:
+    """See `_network`."""
+    direct = httpx.AsyncHTTPTransport(limits=limits)
+    proxies = {scheme: httpx.AsyncHTTPTransport(limits=limits, proxy=proxy)
+               for scheme, proxy in _environment_proxies().items()}
+    return _AsyncProxyTransport(direct, proxies) if proxies else direct
+
+
+# ---- Making clients
+
+# The timeouts of the clients `make_client` makes, in seconds.  A service
+# may take a minute or more to begin a large answer, such as a TIGERweb
+# page of detailed boundaries, and httpx gives up after 5 seconds.  There
+# is no limit on waiting for a free connection: with many requests at
+# once, that depends on how long the ones before take.
+DEFAULT_TIMEOUT = httpx.Timeout(10.0, read=120.0, pool=None)
+
+
+def _timeout(timeout: httpx.Timeout | float | None) -> httpx.Timeout:
+    """`make_client`'s `timeout` as an `httpx.Timeout`."""
+    if isinstance(timeout, httpx.Timeout):
+        return timeout
+    return httpx.Timeout(timeout, pool=None)
+
 
 # The environment variable naming the default cache file, or, when set
 # but empty, turning the default cache off (as the tests do, so fake
@@ -244,6 +334,8 @@ def make_client(
         cache: str | os.PathLike[str] | Cache | _DefaultCache | None = DEFAULT_CACHE,
         key: str | None = None,
         cache_days: float = 30,
+        refresh: bool = False,
+        timeout: httpx.Timeout | float | None = DEFAULT_TIMEOUT,
         max_connections: int = 10,
         sync: Literal[True] = True,
         transport: httpx.BaseTransport | None = None,
@@ -256,6 +348,8 @@ def make_client(
         cache: str | os.PathLike[str] | Cache | _DefaultCache | None = DEFAULT_CACHE,
         key: str | None = None,
         cache_days: float = 30,
+        refresh: bool = False,
+        timeout: httpx.Timeout | float | None = DEFAULT_TIMEOUT,
         max_connections: int = 10,
         sync: Literal[False],
         transport: httpx.AsyncBaseTransport | None = None,
@@ -267,6 +361,8 @@ def make_client(
         cache: str | os.PathLike[str] | Cache | _DefaultCache | None = DEFAULT_CACHE,
         key: str | None = None,
         cache_days: float = 30,
+        refresh: bool = False,
+        timeout: httpx.Timeout | float | None = DEFAULT_TIMEOUT,
         max_connections: int = 10,
         sync: bool = True,
         transport: httpx.BaseTransport | httpx.AsyncBaseTransport | None = None,
@@ -288,16 +384,25 @@ def make_client(
             another SQLite database file, e.g. `'census-cache.db'`;
             `':memory:'` to keep responses only as long as the client;
             a `Cache`, e.g. a `SqliteCache` to share between clients;
-            or None not to cache.  For results newer than `cache_days`
-            (e.g. soon after the Census Bureau corrects a release),
-            pass a smaller `cache_days` or None.
+            or None not to cache.
         key: A Census Data API key
             (https://api.census.gov/data/key_signup.html).  It's added
             to https requests to api.census.gov as they're sent, and
             never sent to other hosts (TIGERweb, www2.census.gov, ...),
             logged or stored in the cache.  Data queries need one; the metadata documents (the
             catalog, variables, ...) don't.
-        cache_days: How many days to keep responses.
+        cache_days: How many days to use responses for.  Older ones stay
+            in the cache, though not used, until they are fetched again
+            or removed with `SqliteCache.prune`.
+        refresh: Whether to fetch new copies of responses that were
+            cached before the client was made, e.g. after the Census
+            Bureau corrects a release.  The new ones are cached, and used
+            for repeated requests.
+        timeout: How long to wait: seconds, for each of connecting,
+            sending and receiving more data; an `httpx.Timeout`; or None
+            for no limit.  By default, 10 seconds to connect or send and
+            120 to receive.  `fetch` tries a request that times out again.
+            Give a client for the bulk geocoder 600 seconds or so.
         max_connections: The most connections open at once.
         sync: Whether to create an `httpx.Client` (True) or an
             `httpx.AsyncClient` (False).
@@ -305,7 +410,17 @@ def make_client(
             `httpx.MockTransport` in tests: an `httpx.BaseTransport`
             for an `httpx.Client`, otherwise an
             `httpx.AsyncBaseTransport`.  `max_connections` doesn't
-            apply to it.
+            apply to it, nor do the proxy environment variables.
+
+    Requests go through the proxies that the environment variables
+    `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY` name, except to the hosts
+    in `NO_PROXY`.
+
+    Functions that take a client also accept a plain `httpx.Client` (or
+    `httpx.AsyncClient`), but it does not cache responses, follow
+    redirects (unless made with `follow_redirects=True`) or keep the API
+    key out of httpx's logs, and it gives up after 5 seconds without
+    data.
 
     Returns:
         An `httpx.Client` if `sync`, otherwise an `httpx.AsyncClient`.
@@ -329,28 +444,54 @@ def make_client(
     limits = httpx.Limits(max_connections=max_connections)
     policy = None
     if isinstance(cache, Cache):
-        policy = _Policy(cache, cache_days * _DAY, owned=False)
+        policy = _Policy(cache, cache_days * _DAY, owned=False,
+                         refresh=refresh)
     elif cache is not None:
-        policy = _Policy(SqliteCache(cache), cache_days * _DAY, owned=True)
+        policy = _Policy(SqliteCache(cache), cache_days * _DAY, owned=True,
+                         refresh=refresh)
     if sync:
         if transport is None:
-            transport = httpx.HTTPTransport(limits=limits)
+            transport = _network(limits)
         elif not isinstance(transport, httpx.BaseTransport):
             raise TypeError('transport is not an httpx.BaseTransport')
         if key:
             transport = _KeyTransport(transport, key)
         if policy:
             transport = _CachingTransport(transport, policy)
-        return httpx.Client(follow_redirects=True, transport=transport)
+        return httpx.Client(follow_redirects=True, transport=transport,
+                            timeout=_timeout(timeout))
     if transport is None:
-        transport = httpx.AsyncHTTPTransport(limits=limits)
+        transport = _async_network(limits)
     elif not isinstance(transport, httpx.AsyncBaseTransport):
         raise TypeError('transport is not an httpx.AsyncBaseTransport')
     if key:
         transport = _AsyncKeyTransport(transport, key)
     if policy:
         transport = _AsyncCachingTransport(transport, policy)
-    return httpx.AsyncClient(follow_redirects=True, transport=transport)
+    return httpx.AsyncClient(follow_redirects=True, transport=transport,
+                             timeout=_timeout(timeout))
+
+
+# ---- Requests
+
+# Each async client's semaphores by service, and the event loop they
+# belong to.
+_limits: weakref.WeakKeyDictionary[
+    httpx.AsyncClient,
+    tuple[asyncio.AbstractEventLoop, dict[str, asyncio.Semaphore]],
+] = weakref.WeakKeyDictionary()
+
+
+def _concurrency_limit(client: httpx.AsyncClient, service: str,
+                       most: int) -> asyncio.Semaphore:
+    """The semaphore that limits a client's requests to a service to
+    `most` at once, however many calls are gathered together.
+    """
+    loop = asyncio.get_running_loop()
+    found = _limits.get(client)
+    if found is None or found[0] is not loop:
+        found = _limits[client] = (loop, {})
+    return found[1].setdefault(service, asyncio.Semaphore(most))
 
 
 def _prepare(client: httpx.Client | httpx.AsyncClient, url: str,

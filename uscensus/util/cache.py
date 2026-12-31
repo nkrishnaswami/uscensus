@@ -29,13 +29,17 @@ database, in a file or in memory.  To store them elsewhere, subclass
 """
 import asyncio
 import json
+import logging
 import os
 import sqlite3
 import threading
 import time
 from abc import ABC, abstractmethod
+from typing import Self
 
 import httpx
+
+_logger = logging.getLogger(__name__)
 
 # Response headers not stored with a cached response's body, which is
 # stored decoded: they describe the body as it was sent.
@@ -52,6 +56,9 @@ _MAX_ERROR_SIZE = 64 * 1024
 # megabytes can take longer than sqlite3's default of 5 seconds.
 _LOCK_TIMEOUT = 60
 
+# Seconds in a day.
+_DAY = 24 * 60 * 60
+
 
 # ---- Storage
 
@@ -63,6 +70,8 @@ class Cache(ABC):
     The methods are plain functions; clients from `make_client` with
     `sync=False` call them in worker threads, so an implementation has
     to be safe to call from several threads.
+
+    A cache is a context manager; leaving the `with` block calls `close`.
     """
 
     @abstractmethod
@@ -93,13 +102,19 @@ class Cache(ABC):
     def close(self) -> None:
         """Release any resources the cache holds."""
 
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
 
 class SqliteCache(Cache):
     """A cache in an SQLite database.
 
     Args:
         path: The database file, created (with any missing directories)
-            if it doesn't exist; or `':memory:'` to keep the cache in
+            if it doesn't exist (`~` is the home directory); or `':memory:'` to keep the cache in
             memory, for as long as the cache object lasts.
 
     Example:
@@ -110,11 +125,22 @@ class SqliteCache(Cache):
         client = make_client(cache=cache, key=api_key)
         ...
         cache.clear()  # e.g. to fetch new boundary files
+
+        # Make the default cache file smaller
+        with SqliteCache(default_cache_path()) as cache:
+            cache.prune(30)
         ```
+
+    Raises:
+        TypeError: `path` isn't a path (e.g. None; for no cache, use
+            `make_client(cache=None)`).
     """
 
     def __init__(self, path: str | os.PathLike[str] = ':memory:') -> None:
-        self.path = os.fspath(path)
+        if not isinstance(path, str | os.PathLike):
+            raise TypeError(f'path must be a path or ":memory:", not {path!r}; '
+                            'for no cache, use make_client(cache=None)')
+        self.path = os.path.expanduser(os.fspath(path))
         if self.path != ':memory:' and (directory := os.path.dirname(self.path)):
             os.makedirs(directory, exist_ok=True)
         # One connection, shared by the threads async clients use, with
@@ -140,8 +166,49 @@ class SqliteCache(Cache):
                 (key, time.time(), value))
 
     def clear(self) -> None:
-        with self._lock, self._db:
-            self._db.execute('DELETE FROM responses')
+        """Remove every stored value, and make the file smaller."""
+        with self._lock:
+            with self._db:
+                self._db.execute('DELETE FROM responses')
+            self._shrink()
+
+    def prune(self, days: float) -> int:
+        """Remove the values stored more than `days` days ago, and make
+        the file smaller.
+
+        Clients ignore values older than their `cache_days`, but do not
+        remove them, since other clients may accept older ones.
+
+        Args:
+            days: The age, in days, of the oldest values to keep.
+
+        Returns:
+            How many values were removed.
+
+        Raises:
+            ValueError: `days` isn't positive.
+        """
+        if not days > 0:
+            raise ValueError(f'days must be positive, not {days}')
+        with self._lock:
+            with self._db:
+                removed = self._db.execute(
+                    'DELETE FROM responses WHERE stored < ?',
+                    (time.time() - days * _DAY,)).rowcount
+            if removed:
+                self._shrink()
+        return removed
+
+    def _shrink(self) -> None:
+        """Give the space of removed values back to the disk.  This
+        rewrites the file, which needs room for a copy and that no other
+        process is using it; otherwise SQLite reuses the space for new
+        values.
+        """
+        try:
+            self._db.execute('VACUUM')
+        except sqlite3.OperationalError as e:
+            _logger.warning('Could not make %s smaller: %s', self.path, e)
 
     def close(self) -> None:
         with self._lock:
@@ -154,13 +221,16 @@ class SqliteCache(Cache):
 class _Policy:
     """Which requests are answered from `cache`, and which responses are
     stored in it, for at most `max_age` seconds.  `owned` says whether
-    the cache was made for the client, to be closed with it.
+    the cache was made for the client, to be closed with it.  With
+    `refresh`, responses stored before now are not used.
     """
 
-    def __init__(self, cache: Cache, max_age: float, owned: bool) -> None:
+    def __init__(self, cache: Cache, max_age: float, owned: bool,
+                 refresh: bool = False) -> None:
         self.cache = cache
         self.max_age = max_age
         self.owned = owned
+        self.oldest = time.time() if refresh else 0.0
 
     @staticmethod
     def key(request: httpx.Request) -> str | None:
@@ -177,7 +247,8 @@ class _Policy:
     def lookup(self, key: str, request: httpx.Request) -> httpx.Response | None:
         """The cached response for `request`, if there's one fresh enough."""
         found = self.cache.get(key)
-        if found is None or time.time() - found[1] > self.max_age:
+        if found is None or found[1] < max(self.oldest,
+                                           time.time() - self.max_age):
             return None
         response = _decode(found[0], request)
         # Earlier versions stored error reports.

@@ -2,6 +2,8 @@ import asyncio
 import json
 import logging
 import pickle
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
@@ -16,6 +18,8 @@ from uscensus.util.errors import (
 )
 from uscensus.util.webcache import (
     DEFAULT_CACHE,
+    DEFAULT_TIMEOUT,
+    _concurrency_limit,
     afetch,
     default_cache_path,
     fetch,
@@ -494,3 +498,107 @@ def test_make_client_shares_given_cache():
     client.close()
     # Not the client's to close: still usable.
     cache.set('k', b'v')
+
+
+@pytest.mark.parametrize('timeout,expected', [
+    (DEFAULT_TIMEOUT, httpx.Timeout(connect=10, write=10, read=120, pool=None)),
+    # Waiting for a connection is not limited.
+    (600, httpx.Timeout(600, pool=None)),
+    (None, httpx.Timeout(None)),
+    (httpx.Timeout(3), httpx.Timeout(3)),
+])
+def test_make_client_timeout(timeout, expected):
+    assert make_client(timeout=timeout).timeout == expected
+    assert make_client(timeout=timeout, sync=False).timeout == expected
+
+
+def test_make_client_default_timeout():
+    assert make_client().timeout == DEFAULT_TIMEOUT
+
+
+def test_redirect_not_followed():
+    client = httpx.Client(transport=httpx.MockTransport(_redirecting))
+    with pytest.raises(CensusHTTPError, match='follow_redirects=True') as exc_info:
+        fetch(client, 'https://www2.census.gov/a.zip')
+    assert exc_info.value.status_code == 302
+
+
+# ---- Proxies
+
+
+@pytest.fixture
+def proxy(monkeypatch):
+    """A local HTTP proxy, which answers every request itself, listing
+    the URLs asked for."""
+    urls = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            urls.append(self.path)
+            self.send_response(200)
+            self.send_header('Content-Length', '5')
+            self.end_headers()
+            self.wfile.write(b'proxy')
+
+        def log_message(self, *args):
+            pass
+
+    for name in ('http', 'https', 'all', 'no'):
+        monkeypatch.delenv(f'{name}_proxy', raising=False)
+        monkeypatch.delenv(f'{name.upper()}_PROXY', raising=False)
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,))
+    thread.start()
+    # Without a scheme, as some systems set it.
+    yield f'127.0.0.1:{server.server_port}', urls
+    server.shutdown()
+    thread.join()
+    server.server_close()
+
+
+@pytest.mark.parametrize('variable', ['http_proxy', 'ALL_PROXY'])
+def test_environment_proxy(proxy, monkeypatch, variable):
+    address, urls = proxy
+    monkeypatch.setenv(variable, address)
+    with make_client() as client:
+        assert fetch(client, 'http://files.invalid/a').text == 'proxy'
+    assert urls == ['http://files.invalid/a']
+
+
+@pytest.mark.asyncio
+async def test_async_environment_proxy(proxy, monkeypatch):
+    address, urls = proxy
+    monkeypatch.setenv('HTTP_PROXY', f'http://{address}')
+    async with make_client(sync=False) as client:
+        assert (await afetch(client, 'http://files.invalid/a')).text == 'proxy'
+    assert urls == ['http://files.invalid/a']
+
+
+def test_proxy_routes(proxy, monkeypatch):
+    address, _ = proxy
+    assert isinstance(make_client()._transport, httpx.HTTPTransport)
+    monkeypatch.setenv('HTTPS_PROXY', address)
+    monkeypatch.setenv('NO_PROXY', 'census.gov')
+    with make_client() as client:
+        router = client._transport
+        secure = router.proxies['https']
+        assert router.route(httpx.URL('https://files.invalid/')) is secure
+        assert router.route(httpx.URL('http://files.invalid/')) is router.direct
+        assert router.route(
+            httpx.URL('https://www2.census.gov/')) is router.direct
+
+
+# ---- Limits
+
+
+def test_concurrency_limit():
+    client = make_client(sync=False)
+
+    async def limits():
+        first = _concurrency_limit(client, 'tigerweb', 4)
+        assert _concurrency_limit(client, 'tigerweb', 4) is first
+        assert _concurrency_limit(client, 'lodes', 4) is not first
+        return first
+
+    # Another event loop (a second asyncio.run) needs its own.
+    assert asyncio.run(limits()) is not asyncio.run(limits())

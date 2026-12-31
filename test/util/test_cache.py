@@ -351,3 +351,76 @@ async def test_async_custom_cache_left_open():
         await afetch(client, API_URL)
     assert cache.get(f'GET {API_URL}') is not None
     cache.close()
+
+
+# ---- Keeping the cache current and small
+
+
+def _age(cache, days):
+    with cache._db:
+        cache._db.execute('UPDATE responses SET stored = stored - ?',
+                          (days * 24 * 60 * 60,))
+
+
+def test_refresh():
+    server = SyncServer()
+    with SqliteCache() as cache:
+        fetch(make_client(cache=cache, transport=server), API_URL)
+        _age(cache, 1)
+        client = make_client(cache=cache, transport=server, refresh=True)
+        for _ in range(2):
+            fetch(client, API_URL)
+        assert total(server) == 2
+        # The new copy is there for other clients.
+        fetch(make_client(cache=cache, transport=server), API_URL)
+        assert total(server) == 2
+
+
+def test_prune(tmp_path):
+    path = tmp_path / 'cache.db'
+    with SqliteCache(path) as cache:
+        cache.set('old', b'x' * 1_000_000)
+        _age(cache, 40)
+        cache.set('new', b'y')
+        size = path.stat().st_size
+        assert cache.prune(50) == 0
+        assert path.stat().st_size == size
+        assert cache.prune(30) == 1
+        assert path.stat().st_size < size / 10
+        assert cache.get('old') is None
+        assert cache.get('new')[0] == b'y'
+        with pytest.raises(ValueError, match='days must be positive, not 0'):
+            cache.prune(0)
+
+
+def test_clear_shrinks_the_file(tmp_path):
+    path = tmp_path / 'cache.db'
+    with SqliteCache(path) as cache:
+        cache.set('key', b'x' * 1_000_000)
+        cache.clear()
+        assert cache.get('key') is None
+        assert path.stat().st_size < 100_000
+
+
+def test_shrinking_needs_the_file(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(cache_module, '_LOCK_TIMEOUT', 0)
+    path = tmp_path / 'cache.db'
+    with SqliteCache(path) as cache:
+        cache.set('key', b'x')
+        # Another process, in the middle of reading.
+        other = sqlite3.connect(path, isolation_level=None)
+        other.execute('BEGIN')
+        other.execute('SELECT * FROM responses').fetchone()
+        cache._shrink()
+        other.close()
+        assert 'Could not make' in caplog.text
+        assert cache.get('key')[0] == b'x'
+
+
+def test_cache_paths(monkeypatch, tmp_path):
+    monkeypatch.setenv('HOME', str(tmp_path))
+    with SqliteCache('~/cache.db') as cache:
+        assert cache.path == str(tmp_path / 'cache.db')
+    assert (tmp_path / 'cache.db').exists()
+    with pytest.raises(TypeError, match=r'make_client\(cache=None\)'):
+        SqliteCache(None)

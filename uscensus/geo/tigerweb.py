@@ -68,7 +68,7 @@ import httpx
 import pandas as pd
 
 from uscensus.util.errors import CensusError, CensusResponseError
-from uscensus.util.webcache import afetch, fetch
+from uscensus.util.webcache import _concurrency_limit, afetch, fetch
 
 _logger = logging.getLogger(__name__)
 
@@ -211,7 +211,7 @@ def _run(requests: _Requests, client: httpx.Client) -> Any:
 
 
 async def _arun(requests: _Requests, client: httpx.AsyncClient) -> Any:
-    limit = asyncio.Semaphore(MAX_CONCURRENT_PAGES)
+    limit = _concurrency_limit(client, 'tigerweb', MAX_CONCURRENT_PAGES)
 
     async def get(request: _Request) -> Any:
         url, params = request

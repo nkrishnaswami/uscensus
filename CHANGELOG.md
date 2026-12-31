@@ -15,6 +15,10 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 - `assignment_crosswalk` takes `missing`, the codes that mean "in no area",
   such as the all-nines codes in LODES crosswalks, which would otherwise be
   areas of their own.
+- `make_client` takes `timeout`, and `refresh`, to fetch new copies of cached
+  responses.
+- `SqliteCache.prune` removes old responses and makes the file smaller, and
+  caches are context managers.
 - `CensusResponseError`, for a web page that a Census service sends in place of
   data.
 - Query builders accept states' postal abbreviations, and `'zcta'` for
@@ -35,6 +39,11 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
   a code nor a postal abbreviation, and `get_state_boundaries`,
   `get_county_boundaries` and `get_county_codes` for one that is not in the
   file.  These returned no rows.
+- Clients wait up to 120 seconds for data instead of 5, 10 to connect or send
+  instead of 5, and as long as needed for a free connection.
+- `make_client` uses the proxies that `HTTPS_PROXY`, `HTTP_PROXY` and
+  `ALL_PROXY` name, except for the hosts in `NO_PROXY`; it ignored them.
+- `SqliteCache.clear` makes the file smaller.
 - With `cache=None`, tables of codes, boundary files and relationship files are
   downloaded each time they are requested.  To keep them for the length of a
   session, use `cache=':memory:'`.
@@ -43,6 +52,12 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 - State and county boundaries, and tables of codes and relationships, were also
   kept in memory until Python exited, whatever the client's cache settings, and
   changes to a table of states appeared in later results.
+- `~` in the path of a cache is the home directory; it made a directory named
+  `~`.  `SqliteCache(None)` explains the mistake.
+- `fetch` raises `CensusHTTPError` for a redirect that a client does not follow;
+  it returned the redirect as if it were the data.
+- The limits on concurrent requests to TIGERweb and LODES hold for each async
+  client, not only within each call, so calls gathered together keep to them.
 - `get_state_boundaries`, `get_county_boundaries` and `get_county_codes` ignore
   the case of states.
 - A web page sent with status 200 in place of data, such as a maintenance
