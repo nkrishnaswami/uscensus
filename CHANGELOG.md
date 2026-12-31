@@ -20,6 +20,14 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 - Query builders accept states' postal abbreviations, and `'zcta'` for
   `'zip code tabulation area'`; `apply_crosswalk`, `block_crosswalk`,
   `get_block_assignments` and `harmonize` accept `'zcta'` too.
+- `get_dataset` returns one dataset by its path and year, e.g.
+  `get_dataset(client, 'acs/acs5', 2023)`.
+- `apply_crosswalk`, `recode_counties`, `area_weights` and
+  `population_weights` accept Census Data API results without a `GEOID` column,
+  and add one.
+- Crosswalks record the level and vintage of their targets in `attrs`, and
+  `apply_crosswalk` uses them unless it is given others.  Its results then have
+  the targets' geography codes, and can go on to `with_geometry`.
 - `Persister.begin_run`, which `CensusBulkGeocoder` calls when it is used again.
 
 ### Changed

@@ -32,6 +32,7 @@ import asyncio
 import logging
 from collections.abc import Iterable, Sequence
 from functools import reduce
+from typing import Any
 
 import httpx
 import numpy as np
@@ -39,7 +40,7 @@ import pandas as pd
 
 from uscensus.geo.codes import _aget_table, _get_table
 from uscensus.geo.containment import GEOID_PARTS, LEVEL_ALIASES
-from uscensus.geo.tigerweb import _STATE_FIPS, _state_code
+from uscensus.geo.tigerweb import _STATE_FIPS, _state_code, _with_geoid
 from uscensus.util.webcache import afetch, fetch
 
 _logger = logging.getLogger(__name__)
@@ -114,6 +115,9 @@ class _Request:
             raise ValueError('ZCTAs cross state lines, so there is no '
                              'state relationship file for them')
         self.level = level
+        # What the crosswalk's targets are, for `apply_crosswalk`.
+        self.attrs: dict[Any, Any] = {
+            'level': LEVEL_ALIASES.get(level, level), 'vintage': to_year}
         self.weight = weight
         self.state = None if state is None else _state_code(state)
         self.src, self.dst = (('10', '20') if from_year == 2010
@@ -201,7 +205,9 @@ def _land_weights(raw: pd.DataFrame, request: _Request) -> pd.DataFrame:
     df['WEIGHT'] = _shares(df, 'FROM_GEOID',
                            ['AREALAND_PART', 'AREAWATER_PART'],
                            ['AREALAND', 'AREAWATER'])
-    return _with_remainder(df)[_COLUMNS]
+    df = _with_remainder(df)[_COLUMNS]
+    df.attrs = request.attrs.copy()
+    return df
 
 
 def _block_pieces(raws: list[pd.DataFrame], request: _Request) -> pd.DataFrame:
@@ -279,9 +285,10 @@ def _population_weights(
     df['WEIGHT'] = _shares(
         df, 'FROM_GEOID', ['POPULATION', 'AREALAND_PART', 'AREAWATER_PART'],
         ['FROM_POPULATION', None, None])
-    df = _with_remainder(df)
-    return df[['FROM_GEOID', 'TO_GEOID', 'AREALAND_PART', 'POPULATION',
-               'WEIGHT']]
+    df = _with_remainder(df)[['FROM_GEOID', 'TO_GEOID', 'AREALAND_PART',
+                              'POPULATION', 'WEIGHT']]
+    df.attrs = request.attrs.copy()
+    return df
 
 
 # ---------------------------------------------------------------------------
@@ -361,8 +368,8 @@ def assignment_crosswalk(
         tracts = query_features(client, tracts_url, geometry=False)
         crosswalk = assignment_crosswalk(tracts, 'GEOID', 'NTA2020',
                                          sources=geoid(data))
-        neighborhoods = apply_crosswalk(data.assign(GEOID=geoid(data)),
-                                        crosswalk, counts=['B01003_001E'],
+        neighborhoods = apply_crosswalk(data, crosswalk,
+                                        counts=['B01003_001E'],
                                         moes=['B01003_001M'])
         ```
     """
@@ -467,21 +474,23 @@ def apply_crosswalk(
 
     The result keeps `df.attrs`, except those describing the
     geographies: `level`, `geography` and `vintage` are set from
-    `level` and `vintage` when given, and dropped otherwise, since the
-    crosswalk may have changed them.  `df.attrs['vintage']`, the year of
-    the data, moves to `attrs['source_vintage']` (unless that is already
+    `level` and `vintage`, or from the crosswalk's `attrs`, where the
+    functions that make crosswalks record its targets'; and dropped if
+    neither says, since the crosswalk may have changed them.
+    `df.attrs['vintage']`, the year of the data, moves to `attrs['source_vintage']` (unless that is already
     set), for inflation adjustment (`uscensus.data.adjust_for_inflation`).
     With `level` and `vintage`, the result can go on to
     `uscensus.geo.with_geometry` or `uscensus.geo.harmonize`.
 
     Args:
         df: The data, one row per geography, or for each combination of
-            geography and `by`.
+            geography and `by`, such as results from
+            `uscensus.data.QueryBuilder.query`.
         crosswalk: From `get_crosswalk`, `assignment_crosswalk` or
             `uscensus.geo.county_crosswalk`, for example: `FROM_GEOID`, `TO_GEOID` and
             `WEIGHT`.
-        geoid: The column of GEOIDs; see `uscensus.geo.geoid` to make one
-            from Census Data API results.
+        geoid: The column of GEOIDs.  If `df` has no `GEOID` column, it
+            is added, from `uscensus.geo.geoid`.
         counts: The columns of counts (people, households, dollars of
             aggregate income, ...) to split and add up.
         moes: The columns of the margins of error of counts, to move as
@@ -493,21 +502,23 @@ def apply_crosswalk(
             columns that describe the value to keep them too, e.g.
             `['VARIABLE', 'TITLE']`.
         level: The Census Data API level of the targets (e.g.
-            `'tract'`), to record in `attrs['level']`.  Its geography
+            `'tract'`), to record in `attrs['level']`; by default the one
+            in `crosswalk.attrs`, if any.  Its geography
             code columns that `df` has (e.g. `state`, `county` and
             `tract`) are filled in from the targets' GEOIDs, and if `df`
             has all of them, they are recorded in `attrs['geography']`;
             otherwise `uscensus.geo.geoid` uses the GEOID column.
         vintage: The year of the targets' geographies, to record in
-            `attrs['vintage']`.
+            `attrs['vintage']`; by default the one in `crosswalk.attrs`,
+            if any.
 
     Returns:
         A DataFrame with a row per target geography in the data (for
-        each value of `by`), with the same columns.
+        each value of `by`), with the same columns (and `GEOID`).
 
     Raises:
-        ValueError: `df` has more than one row for a geography (and value
-            of `by`), a column is in more than one of `counts`, `moes` and
+        ValueError: `df` has no GEOIDs, or more than one row for a
+            geography (and value of `by`), a column is in more than one of `counts`, `moes` and
             `by`, a `by` column is missing or identifies the geography,
             or `level` is not a level
             whose GEOIDs can be split into codes.
@@ -515,8 +526,7 @@ def apply_crosswalk(
     Example:
         ```python
         crosswalk = get_crosswalk(client, 'tract', 2010, 2020, state='RI')
-        moved = apply_crosswalk(tracts_2010, crosswalk, counts=['P001001'],
-                                level='tract', vintage=2020)
+        moved = apply_crosswalk(tracts_2010, crosswalk, counts=['P001001'])
         moved = apply_crosswalk(acs_tracts, crosswalk,
                                 counts=['B01003_001E'],
                                 moes=['B01003_001M'])
@@ -532,8 +542,12 @@ def apply_crosswalk(
         raise ValueError(
             f'Cannot split GEOIDs of level {level!r} into codes: expected '
             f'one of {", ".join(map(repr, GEOID_PARTS))}')
+    level = level or crosswalk.attrs.get('level')
+    vintage = vintage if vintage is not None else crosswalk.attrs.get('vintage')
+    df = _with_geoid(df, geoid)
     _check_unique(df, geoid, by)
-    parts = [part for part, _ in GEOID_PARTS[level]] if level else []
+    # A crosswalk's own level may have GEOIDs without parts (blocks).
+    parts = [part for part, _ in GEOID_PARTS.get(level or '', ())]
     identifying = {*_IDENTIFIERS, *df.attrs.get('geography', ()), *parts}
     wrong = sorted({*by} & {*identifying, *counts, *moes})
     if wrong:
@@ -575,8 +589,9 @@ def apply_crosswalk(
         attrs.setdefault('source_vintage', df.attrs['vintage'])
     if level is not None:
         attrs['level'] = level
-        _fill_geography(out, geoid, level, insert=False)
-        if all(part in out.columns for part in parts):
+        if parts:
+            _fill_geography(out, geoid, level, insert=False)
+        if parts and all(part in out.columns for part in parts):
             attrs['geography'] = parts
     if vintage is not None:
         attrs['vintage'] = vintage
@@ -645,7 +660,7 @@ def chain_crosswalks(
     Returns:
         A crosswalk for `apply_crosswalk`, with `FROM_GEOID`, `TO_GEOID`
         and `WEIGHT`.  A row without a `TO_GEOID` is the part of a source
-        in no target.
+        in no target.  Its `attrs` are the last crosswalk's.
 
     Raises:
         ValueError: A crosswalk lacks one of the columns.
@@ -670,7 +685,9 @@ def chain_crosswalks(
         if absent:
             raise ValueError(f'Columns missing from crosswalk {number}: '
                              f'{absent}')
-    return reduce(_chain, crosswalks)
+    chained = reduce(_chain, crosswalks)
+    chained.attrs = dict(crosswalks[-1].attrs)
+    return chained
 
 
 # ---------------------------------------------------------------------------

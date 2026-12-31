@@ -75,6 +75,21 @@ def test_area_weights():
     assert moved.loc['Y', 'pop_moe'] == pytest.approx((25 + 4) ** 0.5)
 
 
+def test_area_weights_of_query_results():
+    source = _shapes(['44', '25'], [_box(0, 2), _box(2, 4)], column='state')
+    source.attrs['geography'] = ['state']
+    target = _shapes(['X'], [_box(0, 3)])
+    target.attrs = {'level': 'county', 'vintage': 2023, 'dataset': 'acs/acs5'}
+    weights = area_weights(source, target)
+    assert _weights(weights) == {('44', 'X'): 1.0, ('25', 'X'): 0.5,
+                                 ('25', None): 0.5}
+    assert weights.attrs == {'level': 'county', 'vintage': 2023}
+    # Named by another column, the targets need not be of that level.
+    named = area_weights(source, target.rename(columns={'GEOID': 'NAME'}),
+                         target_geoid='NAME')
+    assert named.attrs == {}
+
+
 def test_area_weights_empty():
     empty = _shapes([], [])
     weights = area_weights(empty, _shapes(['X'], [_box(0, 1)]))

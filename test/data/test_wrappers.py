@@ -3,10 +3,13 @@ import copy
 import logging
 from importlib.resources import files
 
+import httpx
 import pytest
 
 from uscensus.data import model, wrappers
-from uscensus.util.errors import CensusError
+from uscensus.data.wrappers import aget_dataset, get_dataset
+from uscensus.util.errors import CensusError, CensusHTTPError
+from uscensus.util.webcache import make_client
 
 _logger = logging.getLogger(__name__)
 
@@ -292,3 +295,72 @@ def test_async_cached_property_read_only():
     obj = _Counter()
     with pytest.raises(AttributeError, match="'value' is read-only"):
         obj.value = 1
+
+
+# ---------------------------------------------------------------------------
+# One dataset
+# ---------------------------------------------------------------------------
+
+CATALOG = {'@context': '', '@id': '', '@type': '', 'conformsTo': '',
+           'describedBy': ''}
+
+
+def _entry(path, vintage=None):
+    base = f"http://api.census.gov/data/{vintage or ''}/{path}"
+    return {'title': path, 'c_dataset': path.split('/'), 'c_vintage': vintage,
+            'c_geographyLink': f'{base}/geography.json',
+            'c_variablesLink': f'{base}/variables.json',
+            'c_groupsLink': f'{base}/groups.json'}
+
+
+def _dataset_api(request):
+    """Lists datasets whose paths begin with the one asked for."""
+    path = request.url.path
+    if path == '/data/2023/acs/acs5.json':
+        return httpx.Response(200, json={**CATALOG, 'dataset': [
+            _entry('acs/acs5/profile', 2023), _entry('acs/acs5', 2023)]})
+    if path == '/data/2023/acs.json':
+        return httpx.Response(200, json={**CATALOG, 'dataset': [_entry('acs/acs5', 2023)]})
+    if path == '/data/timeseries/healthins/sahie.json':
+        return httpx.Response(200, json={**CATALOG, 'dataset': [
+            _entry('timeseries/healthins/sahie')]})
+    if path.endswith('/variables.json'):
+        return httpx.Response(200, json={'variables': {}})
+    if path.endswith('/groups.json'):
+        return httpx.Response(200, json={'groups': []})
+    if path.endswith('/geography.json'):
+        return httpx.Response(200, json={'fips': []})
+    return httpx.Response(403 if path == '/data/refused.json' else 404)
+
+
+DATASET_ERRORS = [
+    (('acs/acs5', 1999), ValueError, "No dataset 'acs/acs5' for 1999"),
+    (('acs', 2023), ValueError, "No dataset 'acs' for 2023"),
+    (('acs/acs5',), ValueError, "No dataset 'acs/acs5' without a vintage"),
+    (('2023/acs/acs5',), ValueError, 'Leave the year out'),
+    (('refused',), CensusHTTPError, '403'),
+]
+
+
+def test_get_dataset():
+    client = make_client(transport=httpx.MockTransport(_dataset_api))
+    acs = get_dataset(client, 'acs/acs5', 2023)
+    assert (acs.c_dataset, acs.c_vintage) == (['acs', 'acs5'], 2023)
+    sahie = get_dataset(client, 'timeseries/healthins/sahie')
+    assert sahie.c_vintage is None
+    for args, error, match in DATASET_ERRORS:
+        with pytest.raises(error, match=match):
+            get_dataset(client, *args)
+
+
+@pytest.mark.asyncio
+async def test_aget_dataset():
+    async with make_client(transport=httpx.MockTransport(_dataset_api),
+                           sync=False) as client:
+        acs = await aget_dataset(client, 'acs/acs5', 2023)
+        # Loaded, so the sync properties work.
+        assert acs.c_vintage == 2023
+        assert acs.variables == {}
+        for args, error, match in DATASET_ERRORS:
+            with pytest.raises(error, match=match):
+                await aget_dataset(client, *args)

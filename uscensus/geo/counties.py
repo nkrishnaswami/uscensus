@@ -228,12 +228,14 @@ def county_crosswalk(from_year: int, to_year: int) -> pd.DataFrame:
                 for to, share in moves.get(county, [(county, 1.0)]):
                     moved[to] = moved.get(to, 0.0) + weight * share
             pieces[original] = moved
-    return pd.DataFrame(
+    crosswalk = pd.DataFrame(
         [(original, to, weight)
          for original, current in sorted(pieces.items())
          for to, weight in sorted(current.items())
          if weight > 0],
         columns=['FROM_GEOID', 'TO_GEOID', 'WEIGHT'])
+    crosswalk.attrs = {'level': 'county', 'vintage': to_year}
+    return crosswalk
 
 
 def recode_counties(
@@ -265,9 +267,8 @@ def recode_counties(
         df: The data, one row per county.
         from_year: The year of the data's counties.
         to_year: The year to recode to.
-        geoid: The column of five-digit county GEOIDs; see
-            `uscensus.geo.geoid` to make one from Census Data API
-            results.
+        geoid: The column of five-digit county GEOIDs.  If `df` has no
+            `GEOID` column, it is added, from `uscensus.geo.geoid`.
         counts: The columns of counts (people, households, dollars of
             aggregate income, ...) to split and add up.
         moes: The columns of the margins of error of counts, to move as
@@ -287,8 +288,8 @@ def recode_counties(
         ```python
         # 2021 ACS county populations, on 2022's counties (Connecticut's
         # planning regions)
-        recoded = recode_counties(population.assign(GEOID=geoid(population)),
-                                  2021, 2022, counts=['B01003_001E'])
+        recoded = recode_counties(population, 2021, 2022,
+                                  counts=['B01003_001E'])
         ```
     """
     return apply_crosswalk(df, county_crosswalk(from_year, to_year),

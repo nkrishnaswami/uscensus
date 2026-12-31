@@ -173,6 +173,7 @@ Everything that moves data between geographies produces the same table, applied 
 - **The weights of each source add up to 1.** A part outside every target has a row without a `TO_GEOID`. Without that row, the loss would be invisible.
 - **Sources missing from the crosswalk pass through unchanged.** This lets county recodes list only the changes. It also means that a crosswalk must include the sources that have no target; `metro_crosswalk` therefore lists every county, and `assignment_crosswalk` takes the data's GEOIDs as `sources`.
 - **Local areas are not built in.** `query_features` reads any ArcGIS layer by URL, and `assignment_crosswalk` accepts any table, so the package holds no city's codes or addresses, which would need upkeep. `apply_crosswalk` still accepts only Census Data API levels as `level`, so that a misspelled one is an error; leave it out for local areas.
+- **Targets are recorded** in a crosswalk's `attrs` (`level` and `vintage`), which `apply_crosswalk` copies to its result. District crosswalks record only the level, because a plan covers several vintages.
 - **Margins of error** are scaled by the weights and combined in quadrature. `harmonize` first chains its steps into one crosswalk, then applies it once, and `chain_crosswalks` does the same for crosswalks that users combine. Applied separately, a split followed by a merge would shrink the margin, as though the parts were independent.
 
 Weights come from several sources, in decreasing order of precision:

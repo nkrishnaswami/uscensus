@@ -21,7 +21,7 @@ import httpx
 import pandas as pd
 
 from uscensus.data import model, search
-from uscensus.util.errors import CensusError
+from uscensus.util.errors import CensusError, CensusHTTPError
 from uscensus.util.webcache import afetch, fetch
 
 _logger = logging.getLogger(__name__)
@@ -608,3 +608,92 @@ class Catalog(_ModelDelegate):
         """
         return self._dataset_index.search(
             query, vintage=vintage, latest=latest, match=match, limit=limit)
+
+
+# ---------------------------------------------------------------------------
+# One dataset
+# ---------------------------------------------------------------------------
+
+def _dataset_path(path: str, vintage: int | None) -> tuple[list[str], str]:
+    """A dataset's path as in `c_dataset`, and its catalog's subpath."""
+    parts = path.strip('/').split('/')
+    if parts[0].isdigit():
+        raise ValueError(f'Leave the year out of the path {path!r}, and give '
+                         'it as vintage')
+    subpath = '/'.join(parts)
+    return parts, subpath if vintage is None else f'{vintage}/{subpath}'
+
+
+def _unknown_dataset(path: str, vintage: int | None) -> ValueError:
+    when = ('without a vintage' if vintage is None else f'for {vintage}')
+    return ValueError(f'No dataset {path!r} {when}: Catalog.get_catalog lists '
+                      'the datasets, and Catalog.search finds them')
+
+
+def _pick_dataset(catalog: Catalog, parts: list[str], path: str,
+                  vintage: int | None) -> Dataset:
+    """The dataset itself, from a catalog that also lists those whose
+    paths begin with its path (e.g. `acs/acs5/profile`).
+    """
+    for dataset in catalog.dataset:
+        if dataset.c_dataset == parts:
+            return dataset
+    raise _unknown_dataset(path, vintage)
+
+
+def get_dataset(
+        client: httpx.Client,
+        path: str,
+        vintage: int | None = None,
+) -> Dataset:
+    """Return one dataset, by its path and year.
+
+    Args:
+        client: A client from `uscensus.util.make_client`.
+        path: The dataset's path in the Census Data API, without the
+            year, e.g. `'acs/acs5'`, `'acs/acs5/profile'` or `'dec/pl'`.
+        vintage: Its year; none for time series, e.g.
+            `'timeseries/healthins/sahie'`.
+
+    Returns:
+        The dataset.
+
+    Raises:
+        ValueError: There is no such dataset for the year, or `path`
+            begins with a year.
+
+    Example:
+        ```python
+        acs = get_dataset(client, 'acs/acs5', 2023)
+        rent = (QueryBuilder(acs)
+                .set_fields('NAME', 'B25064_001E')
+                .set_geo_for('state', '*')
+                .query())
+        ```
+    """
+    parts, subpath = _dataset_path(path, vintage)
+    try:
+        catalog = Catalog.get_catalog(client, catalog_subpath=subpath)
+    except CensusHTTPError as e:
+        if e.status_code == 404:
+            raise _unknown_dataset(path, vintage) from e
+        raise
+    return _pick_dataset(catalog, parts, path, vintage)
+
+
+async def aget_dataset(
+        client: httpx.AsyncClient,
+        path: str,
+        vintage: int | None = None,
+) -> Dataset:
+    """See `get_dataset`.  The dataset's metadata is loaded (as by
+    `await dataset.aload()`), ready for query builders and filters.
+    """
+    parts, subpath = _dataset_path(path, vintage)
+    try:
+        catalog = await Catalog.aget_catalog(client, catalog_subpath=subpath)
+    except CensusHTTPError as e:
+        if e.status_code == 404:
+            raise _unknown_dataset(path, vintage) from e
+        raise
+    return await _pick_dataset(catalog, parts, path, vintage).aload()
