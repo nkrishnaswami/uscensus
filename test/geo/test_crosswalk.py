@@ -14,6 +14,7 @@ from uscensus.geo.crosswalk import (
     _Request,
     aget_crosswalk,
     apply_crosswalk,
+    assignment_crosswalk,
     get_crosswalk,
 )
 from uscensus.geo.tigerweb import _STATE_FIPS, geoid
@@ -575,3 +576,50 @@ def test_live_population_crosswalk():
     assert np.allclose(crosswalk.groupby('FROM_GEOID').WEIGHT.sum(), 1)
     # A few dozen people are in pieces now in Massachusetts.
     assert 1052000 < crosswalk['POPULATION'].sum() <= 1052567
+
+
+# ---------------------------------------------------------------------------
+# Crosswalks from assignments
+# ---------------------------------------------------------------------------
+
+def test_assignment_crosswalk():
+    assignments = pd.DataFrame({'tract': ['01', '02', '03', '04', '01'],
+                                'area': ['X', 'X', ' ', None, 'X']})
+    crosswalk = assignment_crosswalk(assignments, 'tract', 'area',
+                                     sources=['01', '05', '05'])
+    assert crosswalk.FROM_GEOID.tolist() == ['01', '02', '03', '04', '05']
+    assert crosswalk.TO_GEOID.tolist() == ['X', 'X', None, None, None]
+    assert crosswalk.WEIGHT.tolist() == [1.0] * 5
+    df = pd.DataFrame({'GEOID': ['01', '02', '03', '05'],
+                       'pop': [1, 2, 4, 8], 'moe': [3, 4, 5, 6]})
+    moved = apply_crosswalk(df, crosswalk, counts=['pop'], moes=['moe'])
+    assert moved.to_dict('list') == {'GEOID': ['X'], 'pop': [3.0],
+                                     'moe': [5.0]}
+    # Without sources, a tract that is not listed passes through.
+    crosswalk = assignment_crosswalk(assignments, 'tract', 'area')
+    moved = apply_crosswalk(df, crosswalk, counts=['pop'])
+    assert moved.GEOID.tolist() == ['X', '05']
+
+
+def test_assignment_crosswalk_numbered_targets():
+    # A missing value makes a column of integers floating point.
+    assignments = pd.DataFrame({'tract': ['01', '02'], 'area': [60, None]})
+    crosswalk = assignment_crosswalk(assignments, 'tract', 'area')
+    assert crosswalk.TO_GEOID.tolist() == ['60', None]
+
+
+@pytest.mark.parametrize(('columns', 'sources', 'error', 'match'), [
+    ({'tract': ['01']}, None, ValueError, r"missing from assignments: \['area'\]"),
+    ({'tract': ['01', None], 'area': ['X', 'Y']}, None, ValueError,
+     "no 'tract'"),
+    ({'tract': [1], 'area': ['X']}, None, TypeError, 'must be strings'),
+    ({'tract': ['01'], 'area': ['X']}, [1], TypeError, 'must be strings'),
+    ({'tract': ['01', '01'], 'area': ['X', 'Y']}, None, ValueError,
+     r"more than one target, e.g. \['01'\]"),
+    ({'tract': ['01', '01'], 'area': ['X', None]}, None, ValueError,
+     'more than one target'),
+])
+def test_assignment_crosswalk_invalid(columns, sources, error, match):
+    with pytest.raises(error, match=match):
+        assignment_crosswalk(pd.DataFrame(columns), 'tract', 'area',
+                             sources=sources)

@@ -29,6 +29,20 @@ gdf = tracts.join(data.set_index(geoid(data)), how='inner')
 
 Each function has an `a`-prefixed async twin for async clients.
 
+State and local governments publish boundaries of their own, such as
+neighborhoods and council districts, on servers of the same kind.
+`query_features` reads those too, given a layer's URL:
+
+```python
+ntas = query_features(
+    client, 'https://services5.arcgis.com/GfwWNkhOj9bNBqoJ/arcgis/rest/'
+    'services/NYC_Neighborhood_Tabulation_Areas_2020/FeatureServer/0')
+```
+
+To move data to such areas, see `uscensus.geo.assignment_crosswalk` (for
+areas made of whole tracts or other census geographies) and
+`uscensus.geo.population_weights` (for any others).
+
 TIGERweb geometry is full resolution (TIGER/Line), which suits
 tract-level and local maps and spatial lookups.  For national or
 state-wide maps pass `generalized=True` (cartographic boundary
@@ -88,8 +102,14 @@ _STATE_FIPS = {
 }
 
 
+# The URL of a layer on any ArcGIS server.
+_LAYER_URL = re.compile(r'https?://[^/?#]+/[^?#]+/(?:Map|Feature)Server/\d+')
+
+
 class TigerWebError(CensusError):
-    """TIGERweb reported an error or returned an unusable response."""
+    """TIGERweb, or another ArcGIS server that `query_features` was given
+    the URL of, reported an error or returned an unusable response.
+    """
 
 
 @dataclass(frozen=True)
@@ -111,6 +131,25 @@ class Layer:
     def url(self) -> str:
         """The layer's REST endpoint."""
         return f'{TIGERWEB_URL}/{self.service}/MapServer/{self.id}'
+
+
+class _UrlLayer:
+    """A layer of any ArcGIS server, by its URL."""
+
+    def __init__(self, url: str) -> None:
+        self.url = url.rstrip('/')
+        if not _LAYER_URL.fullmatch(self.url):
+            raise ValueError(
+                f'Not the URL of a layer: {url!r}; expected one ending in '
+                'FeatureServer/ or MapServer/ and the number of the layer, '
+                "e.g. '.../FeatureServer/0', without /query or parameters")
+        self.name = self.url
+
+
+def _server(url: str) -> str:
+    """What to call the server of a URL in messages."""
+    return ('TIGERweb' if url.startswith(TIGERWEB_URL)
+            else httpx.URL(url).host)
 
 
 # Request/response plumbing.  The functions below are written once, as
@@ -135,7 +174,8 @@ def _parse(resp: httpx.Response) -> Any:
         error = doc['error']
         details = '; '.join(d for d in error.get('details', []) if d)
         raise TigerWebError(
-            f'TIGERweb error {error.get("code")}: {error.get("message")}'
+            f'{_server(str(resp.request.url))} error {error.get("code")}: '
+            f'{error.get("message")}'
             + (f' ({details})' if details else ''))
     return doc
 
@@ -403,7 +443,21 @@ def _to_geodataframe(features: list[dict[str, Any]],
     return gdf[[c for c in gdf.columns if c != 'geometry'] + ['geometry']]
 
 
-def _query_features(layer: Layer, *, where: str | None, state: str | None,
+def _check_queryable(meta: dict[str, Any], layer: _UrlLayer) -> None:
+    """Refuse a layer that cannot be read as TIGERweb's are, as on some
+    old servers, if its description says so.
+    """
+    formats = meta.get('supportedQueryFormats')
+    if formats is not None and 'geojson' not in formats.lower():
+        raise TigerWebError(f'{layer.name} does not offer GeoJSON, only '
+                            f'{formats}')
+    capabilities = meta.get('advancedQueryCapabilities') or {}
+    if capabilities.get('supportsPagination') is False:
+        raise TigerWebError(f'{layer.name} does not support reading '
+                            'features in pages')
+
+
+def _query_features(layer: Layer | _UrlLayer, *, where: str | None, state: str | None,
                     county: str | None,
                     point: tuple[float, float] | None,
                     bbox: tuple[float, float, float, float] | None,
@@ -411,7 +465,9 @@ def _query_features(layer: Layer, *, where: str | None, state: str | None,
                     simplify: float | None,
                     page_size: int | None) -> _Requests:
     meta = _required((yield layer.url, {'f': 'json'}), layer.name)
-    layer_fields = [f['name'] for f in meta.get('fields', [])
+    if isinstance(layer, _UrlLayer):
+        _check_queryable(meta, layer)
+    layer_fields = [f['name'] for f in meta.get('fields') or []
                     if f.get('type') != 'esriFieldTypeGeometry']
     unknown = [f for f in fields if f != '*' and f not in layer_fields]
     if unknown:
@@ -469,19 +525,19 @@ def _page(params: dict[str, Any], offset: int, size: int) -> dict[str, Any]:
             'resultRecordCount': str(size)}
 
 
-def _smaller(layer: Layer, size: int) -> int:
+def _smaller(layer: Layer | _UrlLayer, size: int) -> int:
     """The page size to retry with after an empty response."""
     if size <= MIN_PAGE_SIZE:
         raise TigerWebError(
-            f'TIGERweb returned no data for {layer.name}, even '
+            f'{_server(layer.url)} returned no data for {layer.name}, even '
             f'{size} features at a time; try simplify')
     size = max(size // 2, MIN_PAGE_SIZE)
-    _logger.info('Empty TIGERweb response; retrying %d features at a time',
-                 size)
+    _logger.info('Empty response from %s; retrying %d features at a time',
+                 _server(layer.url), size)
     return size
 
 
-def _pages(layer: Layer, url: str, params: dict[str, Any], offset: int,
+def _pages(layer: Layer | _UrlLayer, url: str, params: dict[str, Any], offset: int,
            size: int, limit: int | None
            ) -> Generator[_Request, Any,
                           tuple[list[dict[str, Any]], int, bool]]:
@@ -506,8 +562,23 @@ def _pages(layer: Layer, url: str, params: dict[str, Any], offset: int,
             return features, size, more and bool(batch)
 
 
-def _layer_or_name(layer: Layer | str) -> Layer | None:
-    return layer if isinstance(layer, Layer) else None
+def _known_layer(layer: Layer | str, vintage: int | str, generalized: bool,
+                 resolution: str | None, state: str | None,
+                 county: str | None) -> Layer | _UrlLayer | None:
+    """The layer, if it is one or a URL; None for a name to look up."""
+    if isinstance(layer, Layer):
+        return layer
+    if not re.match('https?://', layer):
+        return None
+    given = [name for name, value in (
+        ('vintage', vintage != 'current'), ('generalized', generalized),
+        ('resolution', resolution is not None), ('state', state is not None),
+        ('county', county is not None)) if value]
+    if given:
+        raise ValueError(f'{", ".join(given)}: only for TIGERweb layers, not '
+                         'the URL of a layer; use where, point or bbox to '
+                         'filter its features')
+    return _UrlLayer(layer)
 
 
 def query_features(
@@ -534,8 +605,11 @@ def query_features(
 
     Args:
         client: A sync client from `uscensus.util.make_client`.
-        layer: A `Layer`, or a name to look up with `find_layer`, using
-            `vintage`, `generalized` and `resolution`.
+        layer: A `Layer`; a name to look up with `find_layer`, using
+            `vintage`, `generalized` and `resolution`; or the URL of a
+            layer on any public ArcGIS server, e.g.
+            `'https://.../FeatureServer/0'`, for which those three,
+            `state` and `county` cannot be used.
         vintage: As for `list_layers`.
         generalized: As for `find_layer`.
         resolution: As for `find_layer`.
@@ -562,10 +636,11 @@ def query_features(
     Raises:
         ValueError: An invalid argument, e.g. `county` without `state`,
             both `point` and `bbox`, or a field the layer doesn't have.
-        TigerWebError: TIGERweb reported an error or returned an
-            unusable response.
+        TigerWebError: The server reported an error or returned an
+            unusable response, or cannot return GeoJSON in pages.
     """
-    resolved = _layer_or_name(layer) or find_layer(
+    resolved = _known_layer(layer, vintage, generalized, resolution, state,
+                            county) or find_layer(
         client, str(layer), vintage, generalized=generalized,
         resolution=resolution)
     return _run(_query_features(
@@ -591,7 +666,8 @@ async def aquery_features(
         simplify: float | None = None,
         page_size: int | None = None) -> gpd.GeoDataFrame:
     """See `query_features`."""
-    resolved = _layer_or_name(layer) or await afind_layer(
+    resolved = _known_layer(layer, vintage, generalized, resolution, state,
+                            county) or await afind_layer(
         client, str(layer), vintage, generalized=generalized,
         resolution=resolution)
     return await _arun(_query_features(

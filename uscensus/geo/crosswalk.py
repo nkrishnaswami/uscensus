@@ -10,6 +10,9 @@ says how much of each source geography is in each target geography:
    relationship files, or (for tracts and block groups) by population,
    splitting each block's census population by land among the blocks
    it became.
+ * `assignment_crosswalk`: a crosswalk from a table that assigns each
+   source geography to one area, such as a city's list of the tracts in
+   each of its neighborhoods.
  * `apply_crosswalk`: move data with a crosswalk, splitting count
    columns by the weights and adding them up.
 
@@ -24,7 +27,7 @@ Each download is cached for the client; `get_crosswalk` has an async
 twin, `aget_crosswalk`, which queries the counties concurrently.
 """
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 import httpx
 import numpy as np
@@ -283,6 +286,99 @@ def _by_columns(by: str | Sequence[str]) -> list[str]:
     return [by] if isinstance(by, str) else list(by)
 
 
+def _codes(column: pd.Series) -> pd.Series:
+    """Codes as strings, with blank ones missing.  Whole numbers that
+    missing values made floating point are written without a decimal
+    point.
+    """
+    codes = column.convert_dtypes().astype('string').str.strip()
+    return codes.mask(codes == '').astype(object)
+
+
+def assignment_crosswalk(
+        assignments: pd.DataFrame,
+        source: str,
+        target: str,
+        *,
+        sources: Iterable[str] | None = None,
+) -> pd.DataFrame:
+    """Make a crosswalk from a table that assigns each source geography
+    to one target area.
+
+    Many local areas are made of whole census geographies: New York
+    City's Neighborhood Tabulation Areas, for example, are groups of
+    census tracts.  Data for them is the sum of their parts, so each
+    source goes wholly to its target.  For areas that divide tracts, as
+    Houston's super neighborhoods do, use
+    `uscensus.geo.population_weights` with their boundaries instead.
+
+    The assignments must be of the same census's geographies as the
+    data: tracts, for example, were redrawn for 2020 (see
+    `uscensus.geo.census_geography`).
+
+    Args:
+        assignments: A table with a row for each source geography.
+        source: The column of the sources' GEOIDs, as strings.
+        target: The column of the targets' codes.  Sources whose code is
+            missing or blank belong to no target.
+        sources: The GEOIDs of all the sources in the data, e.g.
+            `geoid(df)`.  Those without an assignment are listed as in no
+            target, so that `apply_crosswalk` drops them.  Without this
+            it passes them through unchanged, among the targets, so give
+            it unless `assignments` lists every geography in the data.
+
+    Returns:
+        A crosswalk for `apply_crosswalk`: `FROM_GEOID`, `TO_GEOID` and
+        `WEIGHT` (always 1), with no `TO_GEOID` for sources in no target.
+
+    Raises:
+        TypeError: The GEOIDs are not strings (as numbers, they lose
+            their leading zeros).
+        ValueError: A column is missing, a row has no source GEOID, or a
+            source is assigned to more than one target.
+
+    Example:
+        ```python
+        tracts = query_features(client, tracts_url, geometry=False)
+        crosswalk = assignment_crosswalk(tracts, 'GEOID', 'NTA2020',
+                                         sources=geoid(data))
+        neighborhoods = apply_crosswalk(data.assign(GEOID=geoid(data)),
+                                        crosswalk, counts=['B01003_001E'],
+                                        moes=['B01003_001M'])
+        ```
+    """
+    missing = [c for c in (source, target) if c not in assignments.columns]
+    if missing:
+        raise ValueError(f'Columns missing from assignments: {missing}')
+    geoids = assignments[source]
+    if geoids.isna().any():
+        raise ValueError(f'Some rows of assignments have no {source!r}')
+    listed = [] if sources is None else list(sources)
+    if not all(isinstance(g, str) for g in (*geoids, *listed)):
+        raise TypeError('The GEOIDs of the sources must be strings: numbers '
+                        'lose their leading zeros')
+    crosswalk = pd.DataFrame({
+        'FROM_GEOID': geoids.to_numpy(dtype=object),
+        'TO_GEOID': _codes(assignments[target]).to_numpy(dtype=object),
+    }).drop_duplicates()
+    repeated = crosswalk.loc[crosswalk['FROM_GEOID'].duplicated(),
+                             'FROM_GEOID'].unique()
+    if len(repeated):
+        raise ValueError(
+            'Some sources are assigned to more than one target, e.g. '
+            f'{sorted(repeated)[:3]}; a crosswalk that splits them needs '
+            'weights, e.g. from population_weights')
+    assigned = set(crosswalk['FROM_GEOID'])
+    others = [g for g in dict.fromkeys(listed) if g not in assigned]
+    crosswalk = pd.concat([crosswalk, pd.DataFrame(
+        {'FROM_GEOID': others, 'TO_GEOID': None}, dtype=object)],
+        ignore_index=True)
+    crosswalk['TO_GEOID'] = crosswalk['TO_GEOID'].where(
+        crosswalk['TO_GEOID'].notna(), None)
+    crosswalk['WEIGHT'] = 1.0
+    return crosswalk
+
+
 def _check_unique(df: pd.DataFrame, geoid: str, by: Sequence[str]) -> None:
     """Refuse data with several rows for a geography, e.g. one for each
     variable, which would be added up as if they were parts of it, unless
@@ -350,8 +446,8 @@ def apply_crosswalk(
     Args:
         df: The data, one row per geography, or for each combination of
             geography and `by`.
-        crosswalk: From `get_crosswalk` or
-            `uscensus.geo.county_crosswalk`: `FROM_GEOID`, `TO_GEOID` and
+        crosswalk: From `get_crosswalk`, `assignment_crosswalk` or
+            `uscensus.geo.county_crosswalk`, for example: `FROM_GEOID`, `TO_GEOID` and
             `WEIGHT`.
         geoid: The column of GEOIDs; see `uscensus.geo.geoid` to make one
             from Census Data API results.
