@@ -34,6 +34,12 @@ import shapely
 import sqlalchemy
 
 from uscensus.util.errors import CensusHTTPError, _connection_error
+from uscensus.util.webcache import (
+    _asks_too_long,
+    _requested_wait_note,
+    _user_agent,
+    _wait,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -417,7 +423,8 @@ class CensusBulkGeocoder:
     def _client_settings(self) -> dict[str, Any]:
         """The settings of a client the geocoder creates."""
         return {'limits': httpx.Limits(max_connections=self.concurrency),
-                'timeout': self.timeout}
+                'timeout': self.timeout,
+                'headers': {'User-Agent': _user_agent()}}
 
     def geocode_rows(
             self,
@@ -432,7 +439,9 @@ class CensusBulkGeocoder:
         threads; each chunk's results are saved (on the calling thread)
         as it finishes.  Failed chunks, whether from an error response
         or a transport error such as a timeout, are retried up to
-        `retries` times, waiting 1, 3, 9, ... seconds between tries.
+        `retries` times, waiting about 2, 6, 18, ... seconds between
+        tries, or longer if the service asks for it (but not for more
+        than 60 seconds: its error is raised instead).
 
         Args:
             rows: Each address as (key, street, city, state, ZIP), where
@@ -621,7 +630,8 @@ def _outcome(result: httpx.Response | httpx.RequestError,
              retries: int) -> list[dict[str, Any]] | None:
     """Decide what to do with attempt `attempt` (from 0) to send chunk
     `chunkno`: return its rows to save, raise its error after the last
-    retry, or return None to retry after 3**attempt seconds.
+    retry (or if the service asks for a long wait), or return None to
+    retry after the delay that `_wait` gives.
     """
     if isinstance(result, httpx.RequestError):
         _logger.warning('Failed request for chunk %d: %s: %s', chunkno,
@@ -637,11 +647,13 @@ def _outcome(result: httpx.Response | httpx.RequestError,
                                    fieldnames=CENSUS_GEO_COLNAMES))
     _logger.warning('Failed request for chunk %d: status_code=%d', chunkno,
                     result.status_code)
-    if attempt >= retries:
+    if attempt >= retries or _asks_too_long(result):
         # Don't silently return results missing this chunk.
         raise CensusHTTPError(
             f'{result.status_code} {result.reason_phrase} for chunk '
-            f'{chunkno} after {retries + 1} attempts: '
+            f'{chunkno} after {attempt + 1} '
+            f'{"attempts" if attempt else "attempt"}'
+            f'{_requested_wait_note(result)}: '
             f'{result.text.strip()[:500]}',
             url=str(result.request.url), response=result)
     return None
@@ -659,7 +671,7 @@ def _send_chunk(client: httpx.Client, chunkno: int, request: httpx.Request,
         if (rows := _outcome(result, request, chunkno, attempt,
                              retries)) is not None:
             return rows
-        time.sleep(3**attempt)
+        time.sleep(_wait(result, attempt))
     raise AssertionError('unreachable: the last attempt returns or raises')
 
 
@@ -676,7 +688,7 @@ async def _asend_chunk(client: httpx.AsyncClient, chunkno: int,
         if (rows := _outcome(result, request, chunkno, attempt,
                              retries)) is not None:
             return rows
-        await asyncio.sleep(3**attempt)
+        await asyncio.sleep(_wait(result, attempt))
     raise AssertionError('unreachable: the last attempt returns or raises')
 
 

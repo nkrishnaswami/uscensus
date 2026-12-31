@@ -54,13 +54,13 @@ Example:
 import datetime
 import io
 from collections.abc import Iterator, Mapping
-from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
 import httpx
 import pandas as pd
 
 from uscensus.util import CensusError, CensusHTTPError, afetch, fetch
+from uscensus.util.webcache import _user_agent
 
 # ----------------------------------------------------------------------
 # Series
@@ -122,14 +122,8 @@ def _check_email(email: str | None) -> str:
 
 
 def _spreadsheet_headers(email: str) -> dict[str, str]:
-    # The BLS asks automated clients to identify a contact.  The
-    # package's version is unknown when it is imported from a source
-    # tree that was never installed.
-    try:
-        release = version('uscensus')
-    except PackageNotFoundError:
-        release = 'unknown'
-    return {'User-Agent': f'uscensus/{release} ({email})'}
+    # The BLS asks automated clients to identify a contact.
+    return {'User-Agent': _user_agent(email)}
 
 
 def _spreadsheet_error(error: CensusHTTPError) -> BLSError:
