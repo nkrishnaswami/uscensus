@@ -6,6 +6,13 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 [MIGRATING.md](https://github.com/nkrishnaswami/uscensus/blob/main/MIGRATING.md), which describes the changes by task.
 
+## [Unreleased]
+
+### Fixed
+- Errors from TIGERweb are no longer cached.  TIGERweb sends them with status
+  200, so a temporary one was returned again for up to 30 days.  Those already
+  in a cache are ignored.
+
 ## [1.9.1] - 2026-12-30
 
 ### Added

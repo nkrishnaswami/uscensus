@@ -115,6 +115,54 @@ def test_not_cached(status, headers):
     assert total(server) == 2
 
 
+ERROR = b'{"error": {"code": 504, "message": "Timed out", "details": []}}'
+
+
+def test_arcgis_error_not_cached():
+    # ArcGIS servers send errors with status 200.
+    server = SyncServer(body=ERROR)
+    client = make_client(cache=':memory:', transport=server)
+    assert 'error' in fetch(client, API_URL).json()
+    server.body = b'{"features": []}'
+    for _ in range(2):
+        assert fetch(client, API_URL).json() == {'features': []}
+    assert total(server) == 2
+
+
+@pytest.mark.asyncio
+async def test_async_arcgis_error_not_cached():
+    server = AsyncServer(body=ERROR)
+    async with make_client(cache=':memory:', sync=False, transport=server) as client:
+        await afetch(client, API_URL)
+        await afetch(client, API_URL)
+    assert total(server) == 2
+
+
+def test_arcgis_error_cached_by_earlier_versions_ignored():
+    cache = SqliteCache()
+    cache.set(f'GET {API_URL}', cache_module._encode(
+        httpx.Response(200, content=ERROR)))
+    server = SyncServer()
+    client = make_client(cache=cache, transport=server)
+    assert fetch(client, API_URL).json() == {'ok': True}
+    assert fetch(client, API_URL).extensions['from_cache']
+    assert total(server) == 1
+
+
+@pytest.mark.parametrize('body', [
+    b'[["error"], ["1"]]',
+    b'{"error": null, "features": []}',
+    b'not JSON: "error"',
+    b'{"error": {}, "padding": "' + b'x' * cache_module._MAX_ERROR_SIZE + b'"}',
+], ids=['data', 'null', 'text', 'large'])
+def test_other_mentions_of_errors_cached(body):
+    server = SyncServer(body=body)
+    client = make_client(cache=':memory:', transport=server)
+    fetch(client, API_URL)
+    assert fetch(client, API_URL).content == body
+    assert total(server) == 1
+
+
 def test_redirect_not_cached():
     # Like the Census Data API's redirect for a missing key: the page
     # it redirects to may be cached, but not the redirect itself.
