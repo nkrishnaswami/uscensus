@@ -7,7 +7,9 @@ cache.  A response is kept when:
 
  * the request is a GET and the response's status is 200 (so errors,
    and the Census Data API's redirects for a missing or invalid key, are
-   never kept); and
+   never kept);
+ * the body isn't an error report: ArcGIS servers, such as TIGERweb,
+   send errors, even passing ones, with status 200; and
  * the response doesn't say `Cache-Control: no-store` (the geocoder's
    do).
 
@@ -37,6 +39,11 @@ import httpx
 # stored decoded: they describe the body as it was sent.
 _TRANSFER_HEADERS = frozenset({'content-encoding', 'content-length',
                                'transfer-encoding'})
+
+# The longest body, in bytes, to check for an error report.  ArcGIS's are
+# a message and a few details, and parsing every response, some of them
+# many megabytes, would be slow.
+_MAX_ERROR_SIZE = 64 * 1024
 
 # How many seconds to wait for another process to finish with the cache
 # file.  Sessions share the default one, and storing files of hundreds of
@@ -170,12 +177,28 @@ class _Policy:
         found = self.cache.get(key)
         if found is None or time.time() - found[1] > self.max_age:
             return None
-        return _decode(found[0], request)
+        response = _decode(found[0], request)
+        # Earlier versions stored error reports.
+        return None if _reports_error(response) else response
 
     @staticmethod
     def storable(response: httpx.Response) -> bool:
         cache_control = response.headers.get('cache-control', '').lower()
         return response.status_code == 200 and 'no-store' not in cache_control
+
+
+def _reports_error(response: httpx.Response) -> bool:
+    """Whether a read response is an ArcGIS error report: a JSON object
+    with an object `error`, whatever its status.
+    """
+    body = response.content
+    if len(body) > _MAX_ERROR_SIZE or b'"error"' not in body:
+        return False
+    try:
+        doc = json.loads(body)
+    except ValueError:
+        return False
+    return isinstance(doc, dict) and isinstance(doc.get('error'), dict)
 
 
 def _encode(response: httpx.Response) -> bytes:
@@ -215,7 +238,8 @@ class _CachingTransport(httpx.BaseTransport):
         response = self.transport.handle_request(request)
         if key is not None and self.policy.storable(response):
             response.read()
-            self.policy.cache.set(key, _encode(response))
+            if not _reports_error(response):
+                self.policy.cache.set(key, _encode(response))
         return response
 
     def close(self) -> None:
@@ -241,7 +265,9 @@ class _AsyncCachingTransport(httpx.AsyncBaseTransport):
         response = await self.transport.handle_async_request(request)
         if key is not None and self.policy.storable(response):
             await response.aread()
-            await asyncio.to_thread(self.policy.cache.set, key, _encode(response))
+            if not _reports_error(response):
+                await asyncio.to_thread(self.policy.cache.set, key,
+                                        _encode(response))
         return response
 
     async def aclose(self) -> None:

@@ -18,6 +18,11 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
   Tabulation Areas and Houston's super neighborhoods
   (`Custom geography example.ipynb`).
 
+### Fixed
+- Errors from TIGERweb are no longer cached.  TIGERweb sends them with status
+  200, so a temporary one was returned again for up to 30 days.  Those already
+  in a cache are ignored.
+
 ## [1.9.1] - 2026-12-30
 
 ### Added

@@ -69,7 +69,7 @@ The BLS registration key is sent in a POST body, which is neither logged nor cac
 
 ### The cache
 
-`uscensus/util/cache.py` is a small cache written for this package. HTTP caching libraries follow the servers' caching headers, which are of no use here: the Census Data API sends no lifetime, TIGERweb declares yearly data stale at once, and neither supports revalidation. The policy is instead to keep every 200 response to a GET for a fixed time, unless the response says `no-store`, as the geocoder's do.
+`uscensus/util/cache.py` is a small cache written for this package. HTTP caching libraries follow the servers' caching headers, which are of no use here: the Census Data API sends no lifetime, TIGERweb declares yearly data stale at once, and neither supports revalidation. The policy is instead to keep every 200 response to a GET for a fixed time, unless the response says `no-store`, as the geocoder's do, or its body is an ArcGIS error report. ArcGIS servers, such as TIGERweb, send errors with status 200, and a temporary one would otherwise be repeated until it expired.
 
 - The default cache is one file in the home directory, shared by all sessions, so that rerunning a notebook sends few requests to shared public services.
 - Storage is behind the `Cache` class. `SqliteCache` uses one connection and a lock; async clients call it in worker threads, so it does not block the event loop. Other processes sharing the file wait for each other's writes.
