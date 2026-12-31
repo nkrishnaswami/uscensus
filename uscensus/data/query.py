@@ -35,6 +35,7 @@ from uscensus.data.specialvalues import CONTROLLED_MOE, special_values
 from uscensus.geo.containment import (
     AIANNH_RESERVATION,
     AIANNH_TRUST_LAND,
+    LEVEL_ALIASES,
     _data_requests,
     _join_data,
     _query_parts,
@@ -43,6 +44,7 @@ from uscensus.geo.containment import (
     contained_within,
 )
 from uscensus.geo.maps import awith_geometry, with_geometry
+from uscensus.geo.tigerweb import _state_code
 from uscensus.util.errors import CensusError
 from uscensus.util.webcache import afetch, fetch
 
@@ -216,6 +218,17 @@ def _all_string(values: Iterable[PredicateScalarValue]) -> bool:
     return all(type(value) in [str, int, float] for value in values)
 
 
+def _geography_codes(level: str, values: Iterable[str]) -> list[str]:
+    """The codes to send for geographies.  The API answers a query for a
+    state it does not know with no data, so replace postal abbreviations
+    with FIPS codes, and refuse other words.
+    """
+    if level != 'state':
+        return list(values)
+    return [_state_code(value) if value[:1].isalpha() else value
+            for value in values]
+
+
 class QueryBuilderBase(ABC):
     """What `QueryBuilder` and `TabulationQueryBuilder` share: the
     geography, predicates and running the query.
@@ -269,17 +282,21 @@ class QueryBuilderBase(ABC):
 
         Args:
             geo_for: A geography level the dataset offers, e.g.
-                `'state'`, `'county'` or `'tract'`.
+                `'state'`, `'county'` or `'tract'` (or `'zcta'`, for
+                `'zip code tabulation area'`).
             *values: Codes of the geographies, usually FIPS codes (e.g.
                 `'36'` for New York State), or `'*'` for all of them.
+                States may also be postal abbreviations (`'NY'`).
 
         Returns:
             The builder, for chaining.
 
         Raises:
             ValueError: The dataset doesn't offer the level, no values
-                were given, or `'*'` was given with other values.
+                were given, `'*'` was given with other values, or a
+                state is not a code or postal abbreviation.
         """
+        geo_for = LEVEL_ALIASES.get(geo_for, geo_for)
         geo_level = self.dataset.geography.levels.get(geo_for)
         if not geo_level:
             raise ValueError(f'Invalid "for" geography "{geo_for}"')
@@ -292,7 +309,7 @@ class QueryBuilderBase(ABC):
                 'Cannot specify wildcard "for" geography with other values')
 
         self.geo_for_level = geo_for
-        self.geo_for_values = list(values)
+        self.geo_for_values = _geography_codes(geo_for, values)
         return self
 
     def add_geo_in(self, geo_in: str, *values: str) -> Self:
@@ -306,14 +323,16 @@ class QueryBuilderBase(ABC):
         Args:
             geo_in: An enclosing geography level, e.g. `'state'`.
             *values: Codes of the geographies, or `'*'` where the level
-                accepts a wildcard.
+                accepts a wildcard.  States may also be postal
+                abbreviations.
 
         Returns:
             The builder, for chaining.
 
         Raises:
-            ValueError: No values were given, or `'*'` was given with
-                other values.
+            ValueError: No values were given, `'*'` was given with
+                other values, or a state is not a code or postal
+                abbreviation.
         """
         if not values:
             raise ValueError(
@@ -322,7 +341,7 @@ class QueryBuilderBase(ABC):
         if '*' in values and len(values) > 1:
             raise ValueError(
                 'Cannot specify wildcard "in" predicate with other values')
-        self.geo_in[geo_in] = list(values)
+        self.geo_in[geo_in] = _geography_codes(geo_in, values)
         return self
 
     def add_predicate(self,

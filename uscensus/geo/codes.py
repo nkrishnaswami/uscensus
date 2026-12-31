@@ -14,12 +14,10 @@ The Census Bureau's `*NS` codes (e.g. `PLACENS`, `COUSUBNS`) are GNIS
 feature IDs, so the tables join on `GNIS_ID`.  Match names to codes
 with `uscensus.geo.names`.
 
-Each download is cached for the client; each function has an
-`a`-prefixed async twin for async clients.
+Each function has an `a`-prefixed async twin for async clients.
 """
 import io
 import zipfile
-from functools import cache
 
 import httpx
 import pandas as pd
@@ -60,10 +58,6 @@ _GNIS_COLUMNS = {
     'COUNTY_NAME': 'county_name', 'LATITUDE': 'prim_lat_dec',
     'LONGITUDE': 'prim_long_dec',
 }
-
-# Downloads by the async functions, keyed like the functools.cache keys
-# of the sync ones: by client (identity) and URL.
-_async_tables: dict[tuple, pd.DataFrame] = {}
 
 
 # ---------------------------------------------------------------------------
@@ -106,17 +100,12 @@ def _gnis(raw: pd.DataFrame) -> pd.DataFrame:
 # Downloads
 # ---------------------------------------------------------------------------
 
-@cache
 def _get_table(client: httpx.Client, url: str) -> pd.DataFrame:
     return _read_table(fetch(client, url).content)
 
 
 async def _aget_table(client: httpx.AsyncClient, url: str) -> pd.DataFrame:
-    key = (client, url)
-    if key not in _async_tables:
-        response = await afetch(client, url)
-        _async_tables[key] = _read_table(response.content)
-    return _async_tables[key]
+    return _read_table((await afetch(client, url)).content)
 
 
 def _gnis_url(state: str | None) -> str:

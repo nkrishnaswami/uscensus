@@ -18,6 +18,7 @@ from uscensus.geo.boundaries import (
     get_state_boundaries,
     get_state_codes,
 )
+from uscensus.util.cache import SqliteCache
 from uscensus.util.errors import CensusHTTPError
 from uscensus.util.webcache import make_client
 
@@ -183,13 +184,13 @@ def test_get_county_boundaries_fips_state(client):
 
 
 def test_get_county_boundaries_bad_fips_state(client):
-    df = get_county_boundaries(client, state='99')
-    assert len(df.index) == 0
+    with pytest.raises(ValueError, match=r"No state '99' .* one of AL, RI$"):
+        get_county_boundaries(client, state='99')
 
 
 def test_get_county_boundaries_bad_usps_state(client):
-    df = get_county_boundaries(client, state='ZZ')
-    assert len(df.index) == 0
+    with pytest.raises(ValueError, match=r"No state 'ZZ' .* one of AL, RI$"):
+        get_county_boundaries(client, state='ZZ')
 
 
 def test_get_state_boundaries_no_state_bad_res(client):
@@ -208,13 +209,13 @@ def test_get_state_boundaries_no_state(client):
 
 
 def test_get_state_boundaries_bad_fips_state(client):
-    df = get_state_boundaries(client, state='99')
-    assert len(df.index) == 0
+    with pytest.raises(ValueError, match=r"No state '99' .* one of AL, RI$"):
+        get_state_boundaries(client, state='99')
 
 
 def test_get_state_boundaries_bad_usps_state(client):
-    df = get_state_boundaries(client, state='ZZ')
-    assert len(df.index) == 0
+    with pytest.raises(ValueError, match=r"No state 'ZZ' .* one of AL, RI$"):
+        get_state_boundaries(client, state='ZZ')
 
 
 def test_get_county_codes_no_state(client):
@@ -252,13 +253,13 @@ def test_get_county_codes_fips_state(client):
 
 
 def test_get_county_codes_bad_fips_state(client):
-    df = get_county_codes(client, state='99')
-    assert len(df.index) == 0
+    with pytest.raises(ValueError, match=r"No state '99' .* one of AL, RI$"):
+        get_county_codes(client, state='99')
 
 
 def test_get_county_codes_bad_usps_state(client):
-    df = get_county_codes(client, state='ZZ')
-    assert len(df.index) == 0
+    with pytest.raises(ValueError, match=r"No state 'ZZ' .* one of AL, RI$"):
+        get_county_codes(client, state='ZZ')
 
 
 def test_get_state_codes(client):
@@ -313,23 +314,40 @@ async def test_async_twins_match_sync(client, aclient):
             async_df.drop(columns='geometry', errors='ignore'))
 
 
-def test_download_cached_per_client(client, server):
-    get_state_boundaries(client)
-    get_county_boundaries(client, state='RI')
-    get_county_codes(client)
-    # Downloads are cached per client, vintage, resolution and layer
-    # kind: once for the state layer and once for the county layer.
+def test_state_case_ignored(client):
+    for state in ('ri', 'RI', '44', 'rhode island', ' Rhode Island '):
+        assert set(get_county_boundaries(client, state=state).STUSPS) == {'RI'}
+        assert get_state_boundaries(client, state=state).STATEFP.tolist() == ['44']
+
+
+def test_downloads_follow_the_clients_cache(client, server):
     url = boundaries._boundaries_url('20m', DEFAULT)
+    # This client has no cache, and nothing else keeps the files.
+    states = get_state_boundaries(client)
+    states['EXTRA'] = 1
+    assert 'EXTRA' not in get_state_boundaries(client)
     assert server.requests == {url: 2}
-    get_state_boundaries(client, resolution='5m')
-    assert server.requests[boundaries._boundaries_url('5m', DEFAULT)] == 1
+    cache = SqliteCache()
+    cached = make_client(transport=server, cache=cache)
+    get_state_boundaries(cached)
+    get_county_boundaries(cached, state='RI')
+    assert server.requests == {url: 3}
+    cache.clear()
+    get_county_codes(cached)
+    assert server.requests == {url: 4}
 
 
 @pytest.mark.asyncio
-async def test_async_download_cached(aclient, aserver):
+async def test_async_downloads_follow_the_clients_cache(aclient, aserver):
+    url = boundaries._boundaries_url('20m', DEFAULT)
     await aget_state_boundaries(aclient)
     await aget_state_boundaries(aclient, state='RI')
-    assert aserver.requests == {boundaries._boundaries_url('20m', DEFAULT): 1}
+    assert aserver.requests == {url: 2}
+    async with make_client(transport=aserver, cache=':memory:',
+                           sync=False) as cached:
+        await aget_state_boundaries(cached)
+        await aget_state_boundaries(cached)
+    assert aserver.requests == {url: 3}
 
 
 def test_missing_vintage_raises(client):

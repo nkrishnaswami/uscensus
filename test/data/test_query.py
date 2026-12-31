@@ -641,6 +641,32 @@ def test_set_geo_for_without_values_raises(httpx_client_full_sync):
         query.QueryBuilder(ds).add_geo_in('state')
 
 
+def test_state_abbreviations(httpx_client_full_sync):
+    ds = _planning_dataset(httpx_client_full_sync)
+    qb = query.QueryBuilder(ds).set_fields(
+        'pct_US_Cit_Nat_ACSMOE_16_20',
+    ).set_geo_for('tract', '*').add_geo_in('state', 'vt')
+    assert _request_url(qb).params['in'] == 'state:50'
+    ds.geography.levels['state'] = ds.geography.levels['tract']
+    qb = query.QueryBuilder(ds)
+    assert qb.set_geo_for('state', 'NY', '50').geo_for_values == ['36', '50']
+    assert qb.set_geo_for('state', '*').geo_for_values == ['*']
+    # The API would answer these with no data.
+    for state in ('ZZ', 'Vermont'):
+        with pytest.raises(ValueError, match=f"Invalid state '{state}'"):
+            qb.add_geo_in('state', state)
+        with pytest.raises(ValueError, match=f"Invalid state '{state}'"):
+            qb.set_geo_for('state', state)
+
+
+def test_zcta_alias(httpx_client_full_sync):
+    ds = _planning_dataset(httpx_client_full_sync)
+    name = 'zip code tabulation area'
+    ds.geography.levels[name] = ds.geography.levels['tract']
+    qb = query.QueryBuilder(ds).set_geo_for('zcta', '02801')
+    assert qb.geo_for_level == name
+
+
 def test_geo_level_picks_variant_matching_in(httpx_client_full_sync):
     ds = _planning_dataset(httpx_client_full_sync)
     state_only = model.GeographyLevel(name='tract', requires=['state'])

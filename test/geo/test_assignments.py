@@ -501,7 +501,7 @@ def test_crosswalks_across_state_lines(client, level):
 
 def test_repeated_states(client):
     pd.testing.assert_frame_equal(
-        block_crosswalk(client, ZCTA, 'county', state=['RI', '44', 'ri']),
+        block_crosswalk(client, 'zcta', 'county', state=['RI', '44', 'ri']),
         block_crosswalk(client, ZCTA, 'county', state='RI'))
 
 

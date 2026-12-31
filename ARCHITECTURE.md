@@ -58,6 +58,7 @@ Services report errors in different ways, and each is translated where it is rea
 - The Census Data API explains bad requests in the response body, which is included in the message.
 - It answers a data query without a valid key by redirecting to an HTML page.
 - TIGERweb returns errors with status 200 (`TigerWebError`).
+- A web page from one of the services the package reads, though its URL is not a page's, is a notice such as one about maintenance. It is retried, and then a `CensusResponseError`.
 
 ### The API key
 
@@ -69,7 +70,7 @@ The BLS registration key is sent in a POST body, which is neither logged nor cac
 
 ### The cache
 
-`uscensus/util/cache.py` is a small cache written for this package. HTTP caching libraries follow the servers' caching headers, which are of no use here: the Census Data API sends no lifetime, TIGERweb declares yearly data stale at once, and neither supports revalidation. The policy is instead to keep every 200 response to a GET for a fixed time, unless the response says `no-store`, as the geocoder's do, or its body is an ArcGIS error report. ArcGIS servers, such as TIGERweb, send errors with status 200, and a temporary one would otherwise be repeated until it expired.
+`uscensus/util/cache.py` is a small cache written for this package. HTTP caching libraries follow the servers' caching headers, which are of no use here: the Census Data API sends no lifetime, TIGERweb declares yearly data stale at once, and neither supports revalidation. The policy is instead to keep every 200 response to a GET for a fixed time, unless the response says `no-store`, as the geocoder's do, or its body is an ArcGIS error report, or a web page in place of data, such as a maintenance notice. ArcGIS servers, such as TIGERweb, send errors with status 200, and a temporary one would otherwise be repeated until it expired.
 
 - The default cache is one file in the home directory, shared by all sessions, so that rerunning a notebook sends few requests to shared public services.
 - Storage is behind the `Cache` class. `SqliteCache` uses one connection and a lock; async clients call it in worker threads, so it does not block the event loop. Other processes sharing the file wait for each other's writes.
@@ -172,7 +173,7 @@ Everything that moves data between geographies produces the same table, applied 
 - **The weights of each source add up to 1.** A part outside every target has a row without a `TO_GEOID`. Without that row, the loss would be invisible.
 - **Sources missing from the crosswalk pass through unchanged.** This lets county recodes list only the changes. It also means that a crosswalk must include the sources that have no target; `metro_crosswalk` therefore lists every county, and `assignment_crosswalk` takes the data's GEOIDs as `sources`.
 - **Local areas are not built in.** `query_features` reads any ArcGIS layer by URL, and `assignment_crosswalk` accepts any table, so the package holds no city's codes or addresses, which would need upkeep. `apply_crosswalk` still accepts only Census Data API levels as `level`, so that a misspelled one is an error; leave it out for local areas.
-- **Margins of error** are scaled by the weights and combined in quadrature. `harmonize` first chains its steps into one crosswalk, then applies it once. Applied separately, a split followed by a merge would shrink the margin, as though the parts were independent.
+- **Margins of error** are scaled by the weights and combined in quadrature. `harmonize` first chains its steps into one crosswalk, then applies it once, and `chain_crosswalks` does the same for crosswalks that users combine. Applied separately, a split followed by a merge would shrink the margin, as though the parts were independent.
 
 Weights come from several sources, in decreasing order of precision:
 

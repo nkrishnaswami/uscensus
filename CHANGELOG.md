@@ -6,6 +6,44 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 [MIGRATING.md](https://github.com/nkrishnaswami/uscensus/blob/main/MIGRATING.md), which describes the changes by task.
 
+## [Unreleased]
+
+### Added
+- `chain_crosswalks` combines crosswalks that follow one another into one, to
+  apply once.  Applying them in turn makes margins of error too small wherever
+  one splits a geography and a later one puts its parts back together.
+- `assignment_crosswalk` takes `missing`, the codes that mean "in no area",
+  such as the all-nines codes in LODES crosswalks, which would otherwise be
+  areas of their own.
+- `CensusResponseError`, for a web page that a Census service sends in place of
+  data.
+- Query builders accept states' postal abbreviations, and `'zcta'` for
+  `'zip code tabulation area'`; `apply_crosswalk`, `block_crosswalk`,
+  `get_block_assignments` and `harmonize` accept `'zcta'` too.
+- `Persister.begin_run`, which `CensusBulkGeocoder` calls when it is used again.
+
+### Changed
+- `add_geo_in` and `set_geo_for` raise `ValueError` for a state that is neither
+  a code nor a postal abbreviation, and `get_state_boundaries`,
+  `get_county_boundaries` and `get_county_codes` for one that is not in the
+  file.  These returned no rows.
+- With `cache=None`, tables of codes, boundary files and relationship files are
+  downloaded each time they are requested.  To keep them for the length of a
+  session, use `cache=':memory:'`.
+
+### Fixed
+- State and county boundaries, and tables of codes and relationships, were also
+  kept in memory until Python exited, whatever the client's cache settings, and
+  changes to a table of states appeared in later results.
+- `get_state_boundaries`, `get_county_boundaries` and `get_county_codes` ignore
+  the case of states.
+- A web page sent with status 200 in place of data, such as a maintenance
+  notice, is no longer cached.  It is retried, and then raises
+  `CensusResponseError`; it caused unrelated errors.
+- A `CensusBulkGeocoder` that is used again returns only the new results, not
+  those of its earlier calls as well.
+- `census_geography` accepts `'zcta'`; it returned `None`.
+
 ## [1.10.0] - 2026-12-31
 
 ### Added

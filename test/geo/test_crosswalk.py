@@ -10,11 +10,11 @@ import pandas as pd
 import pytest
 
 from uscensus.geo.crosswalk import (
-    _chain,
     _Request,
     aget_crosswalk,
     apply_crosswalk,
     assignment_crosswalk,
+    chain_crosswalks,
     get_crosswalk,
 )
 from uscensus.geo.tigerweb import _STATE_FIPS, geoid
@@ -293,7 +293,8 @@ def test_population_weights_backward(client, server):
     assert np.allclose(crosswalk.groupby('FROM_GEOID').WEIGHT.sum(), 1)
 
 
-def test_population_weights_national(client, server):
+def test_population_weights_national(server):
+    client = make_client(transport=server, cache=':memory:')
     crosswalk = get_crosswalk(client, 'tract', weight='population')
     weights = _weights(crosswalk)
     state = _weights(get_crosswalk(client, 'tract', weight='population',
@@ -331,7 +332,8 @@ def test_invalid_arguments(client, server, args, kwargs, match):
     assert server.requests == []
 
 
-def test_download_cached_per_client(client, server):
+def test_download_cached(server):
+    client = make_client(transport=server, cache=':memory:')
     get_crosswalk(client, 'tract', state='RI')
     get_crosswalk(client, 'tract', 2020, 2010, state='RI')
     assert server.requests == [f'{REL}tract/tab20_tract20_tract10_st44.txt']
@@ -536,7 +538,7 @@ def test_chain_crosswalks():
     second = pd.DataFrame({'FROM_GEOID': ['X', 'Y', 'Y'],
                            'TO_GEOID': ['Z', 'Z', None],
                            'WEIGHT': [1.0, 0.5, 0.5]})
-    chained = _chain(first, second)
+    chained = chain_crosswalks(first, second)
     weights = {(f, t): round(w, 9) for f, t, w in chained.itertuples(index=False)}
     # A's halves join again in Z; W isn't in the second, so passes
     # through; what goes nowhere stays nowhere.
@@ -551,6 +553,13 @@ def test_chain_crosswalks():
     df = pd.DataFrame({'GEOID': ['A'], 'moe': [100.0]})
     moved = apply_crosswalk(df, chained, moes=['moe']).set_index('GEOID')
     assert moved.loc['Z', 'moe'] == pytest.approx(65.0)
+    third = pd.DataFrame({'FROM_GEOID': ['Z', 'W'], 'TO_GEOID': 'V',
+                          'WEIGHT': 1.0})
+    whole = chain_crosswalks(first, second, third)
+    assert whole.dropna().set_index('FROM_GEOID')['WEIGHT'].to_dict() == {
+        'A': pytest.approx(0.65), 'B': 1.0}
+    with pytest.raises(ValueError, match=r"crosswalk 2: \['WEIGHT'\]"):
+        chain_crosswalks(first, second.drop(columns='WEIGHT'))
 
 
 # ---------------------------------------------------------------------------
@@ -601,6 +610,27 @@ def test_assignment_crosswalk(caplog):
     crosswalk = assignment_crosswalk(assignments, 'tract', 'area')
     moved = apply_crosswalk(df, crosswalk, counts=['pop'])
     assert moved.GEOID.tolist() == ['X', '05']
+
+
+@pytest.mark.parametrize('missing,expected', [
+    ((), ['4459000', '9999999', 'none']),
+    ('9999999', ['4459000', None, 'none']),
+    (['9999999', 'none'], ['4459000', None, None]),
+])
+def test_assignment_crosswalk_missing_codes(missing, expected):
+    assignments = pd.DataFrame({'tabblk2020': ['1', '2', '3'],
+                                'stplc': ['4459000', '9999999', 'none']})
+    crosswalk = assignment_crosswalk(assignments, 'tabblk2020', 'stplc',
+                                     missing=missing)
+    assert crosswalk.TO_GEOID.tolist() == expected
+
+
+def test_apply_crosswalk_level_alias():
+    df = pd.DataFrame({'GEOID': ['02801'], 'pop': [1]})
+    crosswalk = pd.DataFrame({'FROM_GEOID': ['02801'], 'TO_GEOID': ['02802'],
+                              'WEIGHT': [1.0]})
+    moved = apply_crosswalk(df, crosswalk, counts=['pop'], level='zcta')
+    assert moved.attrs['level'] == 'zip code tabulation area'
 
 
 def test_assignment_crosswalk_numbered_targets():

@@ -102,6 +102,7 @@ from uscensus.geo.crosswalk import (
     aget_crosswalk,
     apply_crosswalk,
     assignment_crosswalk,
+    chain_crosswalks,
     get_crosswalk,
 )
 from uscensus.geo.gazetteer import aget_gazetteer, get_gazetteer
@@ -196,6 +197,7 @@ __all__ = [
     'awith_geometry',
     'block_crosswalk',
     'census_geography',
+    'chain_crosswalks',
     'contained_within',
     'county_changes',
     'county_crosswalk',

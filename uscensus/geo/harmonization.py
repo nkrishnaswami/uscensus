@@ -47,7 +47,7 @@ from uscensus.geo.assignments import (
     block_crosswalk,
 )
 from uscensus.geo.codes import _aget_table, _get_table
-from uscensus.geo.containment import GEOID_PARTS
+from uscensus.geo.containment import GEOID_PARTS, LEVEL_ALIASES
 from uscensus.geo.counties import county_changes, county_crosswalk
 from uscensus.geo.crosswalk import (
     _IDENTIFIERS,
@@ -130,7 +130,8 @@ def census_geography(dataset: str, vintage: int, level: str) -> int | None:
         dataset: The dataset's path, e.g. `'acs/acs5'` or `'dec/pl'`, or
             `'lodes'`.
         vintage: Its year.
-        level: The geography level.
+        level: The geography level, e.g. `'tract'` or `'zip code
+            tabulation area'` (or `'zcta'`).
 
     Returns:
         2010 or 2020, or None for other geographies, which aren't tied
@@ -147,6 +148,7 @@ def census_geography(dataset: str, vintage: int, level: str) -> int | None:
         census_geography('acs/acs5', 2020, 'zip code tabulation area') # 2010
         ```
     """
+    level = LEVEL_ALIASES.get(level, level)
     if level not in ('tract', 'block group', ZCTA):
         return None
     if dataset.startswith('dec/') and vintage in (2010, 2020):
@@ -217,6 +219,7 @@ class _Side:
 
     def __init__(self, level: str, dataset: str, vintage: int,
                  plan: int | None = None) -> None:
+        level = LEVEL_ALIASES.get(level, level)
         if level not in _LEVELS:
             raise ValueError(f'Harmonizing {level!r} geographies is not '
                              'supported: expected one of '

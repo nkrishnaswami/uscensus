@@ -14,6 +14,7 @@ from uscensus.geo.tigerweb import (
     TigerWebError,
     afind_layer,
     aget_boundaries,
+    alist_layers,
     find_layer,
     geoid,
     get_boundaries,
@@ -617,6 +618,24 @@ def test_errors_name_the_server():
     server.empty = True
     with pytest.raises(TigerWebError, match='^gis.city.invalid returned no'):
         query_features(_city_client(server), CITY)
+
+
+def _maintenance(request):
+    return httpx.Response(200, html='<html>Down for maintenance</html>')
+
+
+@pytest.mark.asyncio
+async def test_web_page_in_place_of_data(monkeypatch):
+    async def no_sleep(seconds):
+        pass
+    monkeypatch.setattr('time.sleep', lambda seconds: None)
+    monkeypatch.setattr('asyncio.sleep', no_sleep)
+    with pytest.raises(TigerWebError, match='Down for maintenance'):
+        list_layers(make_client(transport=httpx.MockTransport(_maintenance)))
+    async with make_client(transport=httpx.MockTransport(_maintenance),
+                           sync=False) as client:
+        with pytest.raises(TigerWebError, match='Down for maintenance'):
+            await alist_layers(client)
 
 
 @pytest.mark.network

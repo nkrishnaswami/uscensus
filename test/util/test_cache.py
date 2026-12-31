@@ -138,6 +138,34 @@ async def test_async_arcgis_error_not_cached():
     assert total(server) == 2
 
 
+HTML = [('content-type', 'text/html; charset=UTF-8')]
+FILE_URL = 'https://files.invalid/geo/places.txt'
+
+
+def test_web_page_in_place_of_data_not_cached():
+    server = SyncServer(body=b'\r\n<!DOCTYPE html><p>Maintenance</p>', headers=HTML)
+    client = make_client(cache=':memory:', transport=server)
+    fetch(client, FILE_URL)
+    server.body, server.headers = b'STATE|PLACE', []
+    for _ in range(2):
+        assert fetch(client, FILE_URL).content == b'STATE|PLACE'
+    assert total(server) == 2
+
+
+@pytest.mark.parametrize('url,body', [
+    ('https://files.invalid/geo/', b'<html>listing</html>'),
+    ('https://files.invalid/geo/About.HTML', b'<html>about</html>'),
+    # Data with the wrong type.
+    (FILE_URL, b'STATE|PLACE'),
+])
+def test_other_html_cached(url, body):
+    server = SyncServer(body=body, headers=HTML)
+    client = make_client(cache=':memory:', transport=server)
+    for _ in range(2):
+        assert fetch(client, url).content == body
+    assert total(server) == 1
+
+
 def test_arcgis_error_cached_by_earlier_versions_ignored():
     cache = SqliteCache()
     cache.set(f'GET {API_URL}', cache_module._encode(

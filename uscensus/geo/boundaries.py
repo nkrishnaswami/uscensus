@@ -11,9 +11,7 @@ Each function has an `a`-prefixed async twin for async clients; the
 twins share everything but the download.
 """
 
-import re
 import zipfile
-from functools import cache
 from tempfile import NamedTemporaryFile
 
 import geopandas as gpd
@@ -28,10 +26,6 @@ BOUNDARY_RESOLUTIONS = ('20m', '5m', '500k')
 # published (GENZ2025) when this release was made.  Later releases may
 # move it forward; pass `vintage` to pin one.
 DEFAULT_VINTAGE = 2025
-
-# Downloads by _aget_boundaries, keyed like functools.cache keys
-# _get_boundaries: by client (identity) and arguments.
-_async_boundaries: dict[tuple, gpd.GeoDataFrame] = {}
 
 _STATE_CODE_COLUMNS = ['STATEFP', 'STATENS', 'STUSPS', 'NAME']
 _COUNTY_CODE_COLUMNS = ['GEOID', 'STATEFP', 'STUSPS', 'STATE_NAME',
@@ -67,7 +61,6 @@ def _read_layer(content: bytes, layer: str) -> gpd.GeoDataFrame:
         return gpd.read_file(f'/vsizip/{tempzip.name}/{gdbname}', layer=layer)
 
 
-@cache
 def _get_boundaries(client: httpx.Client, resolution: str,
                     vintage: str | int, kind: str) -> gpd.GeoDataFrame:
     """Retrieve a cartographic boundary file geodatabase, and extract
@@ -79,45 +72,29 @@ def _get_boundaries(client: httpx.Client, resolution: str,
 
 async def _aget_boundaries(client: httpx.AsyncClient, resolution: str,
                            vintage: str | int, kind: str) -> gpd.GeoDataFrame:
-    """See `_get_boundaries`.  (async-cache's AsyncLRU, used before,
-    recursed forever hashing the client.)
-    """
-    key = (client, resolution, vintage, kind)
-    if key not in _async_boundaries:
-        response = await afetch(client, _boundaries_url(resolution, vintage))
-        _async_boundaries[key] = _read_layer(
-            response.content, _layer_name(kind, resolution, vintage))
-    return _async_boundaries[key]
+    """See `_get_boundaries`."""
+    response = await afetch(client, _boundaries_url(resolution, vintage))
+    return _read_layer(response.content, _layer_name(kind, resolution, vintage))
 
 
-def _filter_states(boundaries: gpd.GeoDataFrame,
-                   state: str | None) -> gpd.GeoDataFrame:
-    """Select a state by postal abbreviation, FIPS code, GNIS code or
-    name.
+def _filter_state(boundaries: gpd.GeoDataFrame, state: str | None,
+                  name: str) -> gpd.GeoDataFrame:
+    """Select the rows of a state, given as any of its postal
+    abbreviation, FIPS code, GNIS code (if the layer has them) or name
+    (in the column `name`), ignoring case.
     """
     if not state:
         return boundaries
-    if re.match(r'^[A-Z]{2}$', state):
-        return boundaries[boundaries['STUSPS'] == state]
-    if re.match(r'^[0-9]{2}$', state):
-        return boundaries[boundaries['STATEFP'] == state]
-    if re.match(r'^[0-9]{8}$', state):
-        return boundaries[boundaries['STATENS'] == state]
-    return boundaries[boundaries['NAME'] == state]
-
-
-def _filter_counties(boundaries: gpd.GeoDataFrame,
-                     state: str | None) -> gpd.GeoDataFrame:
-    """Select a state's counties by its postal abbreviation, FIPS code
-    or name.
-    """
-    if not state:
-        return boundaries
-    if re.match(r'^[A-Z]{2}$', state):
-        return boundaries[boundaries['STUSPS'] == state]
-    if re.match(r'^[0-9]{2}$', state):
-        return boundaries[boundaries['STATEFP'] == state]
-    return boundaries[boundaries['STATE_NAME'] == state]
+    wanted = state.strip().casefold()
+    for column in ('STUSPS', 'STATEFP', 'STATENS', name):
+        if column in boundaries.columns:
+            found = boundaries[boundaries[column].str.casefold() == wanted]
+            if len(found):
+                return found
+    raise ValueError(
+        f'No state {state!r} in the boundary file: expected a postal '
+        'abbreviation, FIPS code or name of one of '
+        f'{", ".join(sorted(boundaries["STUSPS"].unique()))}')
 
 
 def get_county_boundaries(
@@ -127,10 +104,15 @@ def get_county_boundaries(
         vintage: str | int = DEFAULT_VINTAGE,
         resolution: str = '20m') -> gpd.GeoDataFrame:
     """Return county boundaries for `vintage`, for one state if `state`
-    (postal abbreviation, FIPS code or name) is given.
+    (postal abbreviation, FIPS code or name, ignoring case) is given.
+
+    Raises:
+        ValueError: The resolution is invalid, or the file has no such
+            state.
     """
-    return _filter_counties(
-        _get_boundaries(client, resolution, vintage, 'county'), state)
+    return _filter_state(
+        _get_boundaries(client, resolution, vintage, 'county'), state,
+        'STATE_NAME')
 
 
 async def aget_county_boundaries(
@@ -140,8 +122,9 @@ async def aget_county_boundaries(
         vintage: str | int = DEFAULT_VINTAGE,
         resolution: str = '20m') -> gpd.GeoDataFrame:
     """See `get_county_boundaries`."""
-    return _filter_counties(
-        await _aget_boundaries(client, resolution, vintage, 'county'), state)
+    return _filter_state(
+        await _aget_boundaries(client, resolution, vintage, 'county'), state,
+        'STATE_NAME')
 
 
 def get_state_boundaries(
@@ -152,10 +135,14 @@ def get_state_boundaries(
         resolution: str = '20m') -> gpd.GeoDataFrame:
     """Return state and territory boundaries for `vintage`, or one
     state's if `state` (postal abbreviation, FIPS code, GNIS code or
-    name) is given.
+    name, ignoring case) is given.
+
+    Raises:
+        ValueError: The resolution is invalid, or the file has no such
+            state.
     """
-    return _filter_states(
-        _get_boundaries(client, resolution, vintage, 'state'), state)
+    return _filter_state(
+        _get_boundaries(client, resolution, vintage, 'state'), state, 'NAME')
 
 
 async def aget_state_boundaries(
@@ -165,8 +152,8 @@ async def aget_state_boundaries(
         vintage: str | int = DEFAULT_VINTAGE,
         resolution: str = '20m') -> gpd.GeoDataFrame:
     """See `get_state_boundaries`."""
-    return _filter_states(
-        await _aget_boundaries(client, resolution, vintage, 'state'), state)
+    return _filter_state(
+        await _aget_boundaries(client, resolution, vintage, 'state'), state, 'NAME')
 
 
 def get_state_codes(
@@ -199,6 +186,9 @@ def get_county_codes(
     `NAME` is the county's name without its description ("Richmond"),
     and `NAMELSAD` with it ("Richmond city" or "Richmond County"), which
     `uscensus.geo.names.match_names` matches against.
+
+    Raises:
+        ValueError: The file has no such state.
     """
     boundaries = get_county_boundaries(client, vintage=vintage, state=state)
     return boundaries[_COUNTY_CODE_COLUMNS]

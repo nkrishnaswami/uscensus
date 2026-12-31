@@ -126,7 +126,17 @@ class Persister(ABC):
         """Combine the saved chunks.
 
         Returns:
-            All the rows saved since `prepare`.
+            The rows saved since `begin_run`, or since `prepare` if it
+            has not been called.
+        """
+
+    def begin_run(self) -> None:
+        """Leave the rows saved so far out of what `finish` returns.
+
+        `CensusBulkGeocoder` calls this when it is used again, so that
+        each call returns only its own results; the earlier ones stay
+        saved.  By default it does nothing, so a persister that does not
+        implement it returns the earlier results too.
         """
 
     def close(self) -> None:
@@ -148,7 +158,8 @@ class FilePersister(Persister):
             the chunk number, e.g. `'parts/part-{}.csv'`.  `prepare`
             deletes files matching the template, so an earlier run's
             chunks aren't merged into this run's output.
-        path: The filename of the combined CSV file.
+        path: The filename of the combined CSV file, which has the
+            results of every run since `prepare`.
 
     Missing directories in either path are created.
     """
@@ -158,11 +169,13 @@ class FilePersister(Persister):
     cols: list[str]
     dtypes: Mapping[str, type[str]]
     idx: int
+    start: int
 
     def __init__(self, chunk_template: str, path: str) -> None:
         self.temp = chunk_template
         self.final = path
         self.idx = 0
+        self.start = 0
         for filename in (self.temp, self.final):
             if directory := os.path.dirname(filename):
                 os.makedirs(directory, exist_ok=True)
@@ -181,6 +194,10 @@ class FilePersister(Persister):
         for stale in self._parts():
             os.remove(stale)
         self.idx = 0
+        self.start = 0
+
+    def begin_run(self) -> None:
+        self.start = self.idx
 
     def save_chunk(self, rows: Iterable[Mapping[str, Any]]) -> None:
         with open(self.temp.format(f'{self.idx:04}'), 'w') as f:
@@ -189,18 +206,23 @@ class FilePersister(Persister):
         self.idx += 1
 
     def finish(self) -> pd.DataFrame:
+        header = ','.join(self.cols) + '\n'
         with open(self.final, 'w') as f:
-            f.write(','.join(self.cols))
-            f.write('\n')
+            f.write(header)
             for fn in sorted(self._parts()):
                 # csv.DictWriter ends every row, so the parts join
                 # cleanly.
                 with open(fn) as part:
                     f.write(part.read())
-        return pd.read_csv(
-            self.final,
-            dtype=self.dtypes,
-        )
+        if not self.start:
+            return pd.read_csv(self.final, dtype=self.dtypes)
+        run = StringIO()
+        run.write(header)
+        for idx in range(self.start, self.idx):
+            with open(self.temp.format(f'{idx:04}')) as part:
+                run.write(part.read())
+        run.seek(0)
+        return pd.read_csv(run, dtype=self.dtypes)
 
 
 class SqlAlchemyPersister(Persister):
@@ -224,6 +246,7 @@ class SqlAlchemyPersister(Persister):
     table: sqlalchemy.Table | None
     cols: list[str] | None
     dtypes: Mapping[str, type[str]] | None
+    run: list[dict[str, Any]] | None
 
     def __init__(self,
                  connstr: str,
@@ -237,10 +260,14 @@ class SqlAlchemyPersister(Persister):
         self.table = None
         self.cols = None
         self.dtypes = None
+        # The rows saved since begin_run: a table does not record which
+        # run its rows are from.
+        self.run = None
 
     def prepare(self, cols: list[str], dtypes: Mapping[str, type[str]]) -> None:
         self.cols = cols
         self.dtypes = dtypes
+        self.run = None
         with self.engine.begin() as conn:
             md = sqlalchemy.MetaData()
             md.reflect(bind=conn)
@@ -269,15 +296,24 @@ class SqlAlchemyPersister(Persister):
         with self.engine.begin() as conn:
             # SQLAlchemy 2 takes the rows as a single list ("executemany").
             conn.execute(self.table.insert(), values)
+        if self.run is not None:
+            self.run += values
+
+    def begin_run(self) -> None:
+        self.run = []
 
     def finish(self) -> pd.DataFrame:
-        """Return every row in the table, as strings.
+        """Return the rows saved, as strings.
 
         Returns:
-            The table's rows, including any it held before this run.
+            The rows saved since `begin_run`; or if it has not been
+            called, every row in the table, including any it held before
+            `prepare`.
         """
         if self.table is None:
             raise ValueError('prepare() has not been called')
+        if self.run is not None:
+            return pd.DataFrame(self.run, columns=self.cols, dtype=object)
         return pd.read_sql(
             self.table.select(),
             self.engine,
@@ -300,7 +336,9 @@ class CensusBulkGeocoder:
     10,000 addresses per batch.
 
     Each chunk's results are saved with `persister` as it finishes; the
-    `geocode_*` methods return them all once every chunk is done.
+    `geocode_*` methods return them all once every chunk is done.  A
+    geocoder can be used again: each call returns only its own results,
+    and the persister's file or table collects those of every call.
 
     Args:
         persister: Where to save results as chunks finish.
@@ -343,6 +381,7 @@ class CensusBulkGeocoder:
         self.chunksize = chunksize
         self.concurrency = concurrency
         self.timeout = timeout
+        self._used = False
         # set headers
         self.persister.prepare(
             CENSUS_GEO_COLNAMES,
@@ -368,6 +407,12 @@ class CensusBulkGeocoder:
                 files={'addressFile': ('Addresses.csv', BytesIO(body),
                                        'text/csv')}))
         return requests
+
+    def _begin_run(self) -> None:
+        """Leave earlier calls' rows out of the results of this one."""
+        if self._used:
+            self.persister.begin_run()
+        self._used = True
 
     def _client_settings(self) -> dict[str, Any]:
         """The settings of a client the geocoder creates."""
@@ -401,7 +446,9 @@ class CensusBulkGeocoder:
 
         Returns:
             The results, one row per address, with the columns in
-            `CENSUS_GEO_COLNAMES`.
+            `CENSUS_GEO_COLNAMES`.  The first call with a
+            `SqlAlchemyPersister` whose table already had rows returns
+            those too.
 
         Raises:
             uscensus.util.CensusHTTPError: A chunk still got an error
@@ -422,6 +469,7 @@ class CensusBulkGeocoder:
     def _geocode_rows(self, rows: Iterable[Iterable[Any]], retries: int,
                       client: httpx.Client) -> pd.DataFrame:
         requests = self._requests(rows, client)
+        self._begin_run()
         with ThreadPoolExecutor(max_workers=self.concurrency) as pool:
             futures = [pool.submit(_send_chunk, client, chunkno, request,
                                    retries)
@@ -457,6 +505,7 @@ class CensusBulkGeocoder:
                              retries: int,
                              client: httpx.AsyncClient) -> pd.DataFrame:
         requests = self._requests(rows, client)
+        self._begin_run()
         for done in asyncio.as_completed(
                 [_asend_chunk(client, chunkno, request, retries)
                  for chunkno, request in enumerate(requests)]):

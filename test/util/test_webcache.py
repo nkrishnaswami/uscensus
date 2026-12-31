@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import pickle
 
 import httpx
 import pytest
@@ -11,6 +12,7 @@ from uscensus.util.errors import (
     CensusError,
     CensusHTTPError,
     CensusKeyError,
+    CensusResponseError,
 )
 from uscensus.util.webcache import (
     DEFAULT_CACHE,
@@ -239,6 +241,8 @@ class ScriptedTransport:
         self.calls += 1
         if isinstance(outcome, Exception):
             raise outcome
+        if isinstance(outcome, str):
+            return httpx.Response(200, html=outcome, request=req)
         return httpx.Response(outcome, text='body', request=req)
 
 
@@ -329,6 +333,53 @@ def test_server_error_raised_after_last_attempt(run_fetch):
     assert exc_info.value.url.startswith('https://')
     assert transport.calls == 3
     assert delays == [1, 3]
+
+
+MAINTENANCE = '<html>Down for maintenance, see /x?key=SECRET</html>'
+
+
+@both
+def test_web_page_in_place_of_data(run_fetch):
+    call, transport, delays = run_fetch(MAINTENANCE)
+    with pytest.raises(CensusResponseError, match='Down for maintenance') as exc_info:
+        call()
+    assert 'SECRET' not in str(exc_info.value)
+    assert exc_info.value.url == 'https://api.census.gov/data'
+    assert exc_info.value.response.status_code == 200
+    assert transport.calls == 3
+    assert delays == [1, 3]
+    pickled = pickle.loads(pickle.dumps(CensusResponseError('m', url='u')))
+    assert (str(pickled), pickled.url) == ('m', 'u')
+
+
+@both
+def test_web_page_in_place_of_data_retried(run_fetch):
+    call, transport, _ = run_fetch(MAINTENANCE, 200)
+    assert call().text == 'body'
+    assert transport.calls == 2
+
+
+def _redirecting(request):
+    """Redirects a directory without its slash to the one with it, and
+    a file to a notice."""
+    target = {'/geo': '/geo/', '/a.zip': '/sorry.html'}.get(request.url.path)
+    if target:
+        return httpx.Response(302, headers={'location': target})
+    return httpx.Response(200, html='<html>page</html>')
+
+
+@pytest.mark.parametrize('url', [
+    'https://www2.census.gov/geo', 'https://www2.census.gov/geo/',
+    'https://www2.census.gov/about.html', 'https://www.census.gov/topics'])
+def test_web_pages_asked_for(url):
+    client = make_client(transport=httpx.MockTransport(_redirecting))
+    assert fetch(client, url).text == '<html>page</html>'
+
+
+def test_redirect_to_a_notice():
+    client = make_client(transport=httpx.MockTransport(_redirecting))
+    with pytest.raises(CensusResponseError, match=r'url https://www2.*/a\.zip'):
+        fetch(client, 'https://www2.census.gov/a.zip', retries=1)
 
 
 @both
