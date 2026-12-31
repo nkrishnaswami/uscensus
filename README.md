@@ -192,6 +192,28 @@ Results are paged automatically. Pass `generalized=True` with
 and `get_county_boundaries` download the cartographic boundary files
 instead.
 
+## Caching, timeouts and proxies
+
+Clients from `make_client` keep responses for 30 days in
+`~/.uscensus-cache.db`, which all sessions share. To change that:
+
+```python
+from uscensus.util import SqliteCache, default_cache_path, make_client
+
+make_client(cache='census.db', cache_days=7)  # another file, another age
+make_client(cache=':memory:')                 # only as long as the client
+make_client(cache=None)                       # no cache
+make_client(refresh=True)                     # new copies of everything
+
+# Remove responses older than 30 days from the default file
+with SqliteCache(default_cache_path()) as cache:
+    cache.prune(30)
+```
+
+Clients wait up to two minutes for data (`timeout=` changes this), try failed
+requests again, and use the proxies that `HTTPS_PROXY` and similar environment
+variables name.
+
 ## Geography codes and names
 
 `uscensus.geo` also downloads code lists: states and counties

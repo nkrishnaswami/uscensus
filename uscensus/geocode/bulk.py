@@ -442,7 +442,9 @@ class CensusBulkGeocoder:
             client: An `httpx.Client` to use, which keeps its own
                 timeouts and stays open.  By default the geocoder
                 creates one with the constructor's `timeout` and closes
-                it when done.
+                it when done.  Make one from `uscensus.util.make_client`
+                with `timeout=600`, since a chunk can take minutes when
+                the service is busy.
 
         Returns:
             The results, one row per address, with the columns in

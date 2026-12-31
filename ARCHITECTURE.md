@@ -27,7 +27,8 @@ fetch / afetch              retries, error translation
   httpx client              redirects
     _CachingTransport       answers from the cache, stores responses
       _KeyTransport         adds the API key
-        HTTPTransport       the network
+        _ProxyTransport     the proxies the environment names, if any
+          HTTPTransport     the network
 ```
 
 ### Retries
@@ -48,6 +49,12 @@ The delay before the next attempt is 3 to the power of the attempt number, count
 - The bulk geocoder retries every error response, including 4xx. When a chunk fails for good it raises an error, so that results are never silently missing addresses.
 - A `Retry-After` header is not used, and the delays have no random variation.
 - TIGERweb signals a response too large for it with an empty body and status 200. That is not a transport failure, so `tigerweb.py` handles it separately, by requesting smaller pages.
+
+### Timeouts and proxies
+
+Clients wait 120 seconds for data by default, because TIGERweb can take longer than a minute to begin a large answer. Waiting for a free connection is not limited: when many requests are made at once, the last ones wait for all the others, which is not a failure.
+
+httpx applies the proxy environment variables only when it creates the transport itself. `make_client` supplies one, so `_ProxyTransport` applies them, with the standard library's reading of `NO_PROXY`.
 
 ### Errors
 
@@ -74,7 +81,8 @@ The BLS registration key is sent in a POST body, which is neither logged nor cac
 
 - The default cache is one file in the home directory, shared by all sessions, so that rerunning a notebook sends few requests to shared public services.
 - Storage is behind the `Cache` class. `SqliteCache` uses one connection and a lock; async clients call it in worker threads, so it does not block the event loop. Other processes sharing the file wait for each other's writes.
-- Responses are stored and read whole. Expired entries are ignored, and replaced when fetched again, but are not otherwise deleted, so the file does not shrink by itself.
+- Responses are stored and read whole. Expired entries are ignored, and replaced when fetched again, but are not otherwise deleted, because another client that shares the file may accept older ones. `SqliteCache.prune` deletes them.
+- `refresh=True` ignores entries stored before the client was made, rather than all entries, so a client still fetches each URL only once.
 
 ## One implementation for sync and async
 
@@ -136,7 +144,7 @@ A generator receives each response whole, so compressed files must fit in memory
 
 The Census Bureau's services are public and shared, which shapes several decisions:
 
-- Concurrent requests are limited to a few at a time in each module. TIGERweb dropped connections at higher numbers. The first page of a TIGERweb query is requested alone, because most queries need no more.
+- Concurrent requests are limited to a few at a time in each module. For async clients, the limits on TIGERweb and LODES are kept for each client, so they hold however many calls are gathered. TIGERweb dropped connections at higher numbers. The first page of a TIGERweb query is requested alone, because most queries need no more.
 - Requests are combined where the API allows it. `set_geo_within` sends one request for many counties of a state, not one for each.
 - The single geocoding functions accept exactly one address or point and refuse lists. Volume belongs in `CensusBulkGeocoder`, which sends addresses in batches.
 - The BLS website blocks automated clients that do not identify a contact, so the R-CPI-U-RS spreadsheet requires the caller to supply an email address.

@@ -1,3 +1,5 @@
+import asyncio
+
 """Tests for uscensus.geo.tigerweb against a fake TIGERweb server."""
 import json
 from urllib.parse import parse_qs
@@ -636,6 +638,25 @@ async def test_web_page_in_place_of_data(monkeypatch):
                            sync=False) as client:
         with pytest.raises(TigerWebError, match='Down for maintenance'):
             await alist_layers(client)
+
+
+@pytest.mark.asyncio
+async def test_limit_holds_across_calls():
+    now = peak = 0
+
+    async def respond(request):
+        nonlocal now, peak
+        now += 1
+        peak = max(peak, now)
+        await asyncio.sleep(0.001)
+        now -= 1
+        return httpx.Response(200, json={'services': [], 'folders': []})
+
+    async with make_client(transport=httpx.MockTransport(respond),
+                           sync=False) as client:
+        await asyncio.gather(*(alist_layers(client) for _ in range(20)),
+                             return_exceptions=True)
+    assert peak == tigerweb.MAX_CONCURRENT_PAGES
 
 
 @pytest.mark.network

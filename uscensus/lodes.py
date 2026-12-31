@@ -63,7 +63,7 @@ import pandas as pd
 from uscensus.geo.containment import LEVEL_ALIASES
 from uscensus.geo.tigerweb import _STATE_FIPS, _state_code
 from uscensus.util.errors import CensusHTTPError
-from uscensus.util.webcache import afetch, fetch
+from uscensus.util.webcache import _concurrency_limit, afetch, fetch
 
 LODES_URL = 'https://lehd.ces.census.gov/data/lodes/LODES8/'
 
@@ -418,7 +418,7 @@ def _run(client: httpx.Client,
 async def _arun(client: httpx.AsyncClient,
                 steps: Generator[list[str], list[bytes], pd.DataFrame]
                 ) -> pd.DataFrame:
-    limit = asyncio.Semaphore(MAX_CONCURRENT_DOWNLOADS)
+    limit = _concurrency_limit(client, 'lodes', MAX_CONCURRENT_DOWNLOADS)
 
     async def get(url: str) -> bytes:
         async with limit:

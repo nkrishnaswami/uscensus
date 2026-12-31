@@ -14,6 +14,7 @@ from .errors import (
 )
 from .webcache import (
     DEFAULT_CACHE,
+    DEFAULT_TIMEOUT,
     afetch,
     default_cache_path,
     fetch,
@@ -22,6 +23,7 @@ from .webcache import (
 
 __all__ = [
     'DEFAULT_CACHE',
+    'DEFAULT_TIMEOUT',
     'Cache',
     'CensusConnectionError',
     'CensusError',
