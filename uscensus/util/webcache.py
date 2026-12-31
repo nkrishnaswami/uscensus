@@ -44,6 +44,11 @@ def _redacted_url(url: httpx.URL) -> httpx.URL:
 # The host the API key is meant for.
 API_HOST = 'api.census.gov'
 
+TIGERWEB_HOST = 'tigerweb.geo.census.gov'
+
+# In the page TIGERweb sends in place of an answer too large for it.
+_REJECTION_TITLE = b'<title>Request Rejected</title>'
+
 # The hosts the package reads data from.  A web page from one of them,
 # unless its URL is a page's, is a notice in place of the data.  Other
 # hosts' pages are left to the caller.
@@ -53,7 +58,7 @@ _DATA_HOSTS = frozenset({
     'geocoding.geo.census.gov',
     'lehd.ces.census.gov',
     'prd-tnm.s3.amazonaws.com',
-    'tigerweb.geo.census.gov',
+    TIGERWEB_HOST,
     'www2.census.gov',
 })
 
@@ -113,12 +118,22 @@ def _is_notice(r: httpx.Response) -> bool:
             and _key_page(r) is None)
 
 
+def _is_rejection(r: httpx.Response | None) -> bool:
+    """Whether a response is the page TIGERweb sends, with status 200, in
+    place of an answer that is too large for it.
+    """
+    return (r is not None and _is_notice(r)
+            and _original_url(r).host == TIGERWEB_HOST
+            and _REJECTION_TITLE in r.content)
+
+
 def _is_retryable(r: httpx.Response) -> bool:
     """Server errors, rate limiting and maintenance pages may be
     transient; other client errors (bad variables, geographies, etc.)
-    will not succeed on retry.
+    and answers too large for TIGERweb will not succeed on retry.
     """
-    return r.status_code >= 500 or r.status_code == 429 or _is_notice(r)
+    return (r.status_code >= 500 or r.status_code == 429
+            or (_is_notice(r) and not _is_rejection(r)))
 
 
 def _check_response(r: httpx.Response) -> httpx.Response:
@@ -279,12 +294,15 @@ def _async_network(limits: httpx.Limits) -> httpx.AsyncBaseTransport:
 
 # ---- Making clients
 
-# The timeouts of the clients `make_client` makes, in seconds.  A service
-# may take a minute or more to begin a large answer, such as a TIGERweb
-# page of detailed boundaries, and httpx gives up after 5 seconds.  There
-# is no limit on waiting for a free connection: with many requests at
-# once, that depends on how long the ones before take.
-DEFAULT_TIMEOUT = httpx.Timeout(10.0, read=120.0, pool=None)
+# The timeouts of the clients `make_client` makes, in seconds.  Services
+# paused for up to 15 seconds in the largest answers timed (microdata
+# records and TIGERweb boundaries), and httpx gives up after 5.  The limit
+# is several times that, since a request that always takes longer fails;
+# a much longer one would delay retrying requests that hang, as some do
+# when the Census Data API is busy.  There is no limit on waiting for a
+# free connection: with many requests at once, that depends on how long
+# the ones before take.
+DEFAULT_TIMEOUT = httpx.Timeout(10.0, read=60.0, pool=None)
 
 
 def _timeout(timeout: httpx.Timeout | float | None) -> httpx.Timeout:
@@ -401,7 +419,7 @@ def make_client(
         timeout: How long to wait: seconds, for each of connecting,
             sending and receiving more data; an `httpx.Timeout`; or None
             for no limit.  By default, 10 seconds to connect or send and
-            120 to receive.  `fetch` tries a request that times out again.
+            60 to receive.  `fetch` tries a request that times out again.
             Give a client for the bulk geocoder 600 seconds or so.
         max_connections: The most connections open at once.
         sync: Whether to create an `httpx.Client` (True) or an

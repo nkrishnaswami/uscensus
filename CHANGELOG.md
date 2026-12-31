@@ -6,7 +6,7 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 [MIGRATING.md](https://github.com/nkrishnaswami/uscensus/blob/main/MIGRATING.md), which describes the changes by task.
 
-## [Unreleased]
+## [1.11.0] - 2026-12-31
 
 ### Added
 - `chain_crosswalks` combines crosswalks that follow one another into one, to
@@ -39,7 +39,7 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
   a code nor a postal abbreviation, and `get_state_boundaries`,
   `get_county_boundaries` and `get_county_codes` for one that is not in the
   file.  These returned no rows.
-- Clients wait up to 120 seconds for data instead of 5, 10 to connect or send
+- Clients wait up to 60 seconds for more data instead of 5, 10 to connect or send
   instead of 5, and as long as needed for a free connection.
 - `make_client` uses the proxies that `HTTPS_PROXY`, `HTTP_PROXY` and
   `ALL_PROXY` name, except for the hosts in `NO_PROXY`; it ignored them.
@@ -63,6 +63,10 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 - A web page sent with status 200 in place of data, such as a maintenance
   notice, is no longer cached.  It is retried, and then raises
   `CensusResponseError`; it caused unrelated errors.
+- TIGERweb queries whose answers are too large for the server, such as every
+  state's full-resolution boundary, are retried with smaller pages again.
+  TIGERweb now sends a "Request Rejected" web page for them, not an empty
+  response.
 - A `CensusBulkGeocoder` that is used again returns only the new results, not
   those of its earlier calls as well.
 - `census_geography` accepts `'zcta'`; it returned `None`.

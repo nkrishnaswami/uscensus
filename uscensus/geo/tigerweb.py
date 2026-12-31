@@ -68,14 +68,15 @@ import httpx
 import pandas as pd
 
 from uscensus.util.errors import CensusError, CensusResponseError
-from uscensus.util.webcache import _concurrency_limit, afetch, fetch
+from uscensus.util.webcache import _concurrency_limit, _is_rejection, afetch, fetch
 
 _logger = logging.getLogger(__name__)
 
 TIGERWEB_URL = 'https://tigerweb.geo.census.gov/arcgis/rest/services'
 
 # Features per request when geometry is returned.  TIGERweb fails
-# (an empty response) when a response is too large; full-resolution
+# (an empty response, or a web page titled "Request Rejected") when a
+# response is too large; full-resolution
 # tracts for a whole state, for instance, are around 40 MB.
 DEFAULT_PAGE_SIZE = 1000
 # Halve the page size on a failed page down to this.
@@ -155,7 +156,7 @@ def _server(url: str) -> str:
 
 # Request/response plumbing.  The functions below are written once, as
 # generators that yield the (url, params) of each request and receive
-# its parsed JSON (None for an empty response), or yield a list of them
+# its parsed JSON (None if it was too large to send), or yield a list of them
 # to send at once (up to `MAX_CONCURRENT_PAGES` at a time) and receive
 # a list; `_run` and `_arun` drive them with a sync or async client.
 
@@ -163,9 +164,14 @@ _Request = tuple[str, dict[str, Any]]
 _Requests = Generator[_Request | list[_Request], Any, Any]
 
 
-def _not_data(error: CensusResponseError) -> TigerWebError:
-    """The error for a web page in place of data."""
-    return TigerWebError(str(error))
+def _check_too_large(error: CensusResponseError,
+                     params: dict[str, Any]) -> None:
+    """Return if the web page sent in place of data means that a page of
+    features was too large for the server, which is handled like an
+    empty response; otherwise raise the error for it.
+    """
+    if not ('resultRecordCount' in params and _is_rejection(error.response)):
+        raise TigerWebError(str(error)) from error
 
 
 def _parse(resp: httpx.Response) -> Any:
@@ -195,7 +201,8 @@ def _run(requests: _Requests, client: httpx.Client) -> Any:
         try:
             return _parse(fetch(client, url, params=params))
         except CensusResponseError as e:
-            raise _not_data(e) from e
+            _check_too_large(e, params)
+            return None
 
     try:
         request = next(requests)
@@ -219,7 +226,8 @@ async def _arun(requests: _Requests, client: httpx.AsyncClient) -> Any:
             try:
                 return _parse(await afetch(client, url, params=params))
             except CensusResponseError as e:
-                raise _not_data(e) from e
+                _check_too_large(e, params)
+                return None
 
     try:
         request = next(requests)
@@ -556,13 +564,13 @@ def _page(params: dict[str, Any], offset: int, size: int) -> dict[str, Any]:
 
 
 def _smaller(layer: Layer | _UrlLayer, size: int) -> int:
-    """The page size to retry with after an empty response."""
+    """The page size to retry with after a response was too large."""
     if size <= MIN_PAGE_SIZE:
         raise TigerWebError(
             f'{_server(layer.url)} returned no data for {layer.name}, even '
             f'{size} features at a time; try simplify')
     size = max(size // 2, MIN_PAGE_SIZE)
-    _logger.info('Empty response from %s; retrying %d features at a time',
+    _logger.info('Response too large for %s; retrying %d features at a time',
                  _server(layer.url), size)
     return size
 
@@ -572,7 +580,7 @@ def _pages(layer: Layer | _UrlLayer, url: str, params: dict[str, Any], offset: i
            ) -> Generator[_Request, Any,
                           tuple[list[dict[str, Any]], int, bool]]:
     """Features from `offset` one page after another, up to `limit` of
-    them (or all), shrinking the page on empty responses.  Returns them,
+    them (or all), shrinking the page when a response is too large.  Returns them,
     the page size reached, and whether the server has more.
     """
     features: list[dict[str, Any]] = []
