@@ -43,7 +43,7 @@ fetch / afetch              retries, error translation
 | Other 4xx | `CensusHTTPError` at once: a request for an unknown variable will not succeed later |
 | Redirect to the missing or invalid key page | `CensusKeyError` at once |
 
-`fetch` makes four attempts by default, and waits about 2, 6 and 18 seconds between them (`_wait`): long enough to outlast a short busy period, without sending more to a service that is struggling. Each wait varies at random by up to a quarter, so that requests that fail together are not all sent again together.
+`fetch` makes three attempts by default, and waits about 5 and 20 seconds between them (`_wait`; later waits are about 60): long enough to outlast a short busy period. More attempts would add to the load of a service that is struggling. Each wait varies at random by up to a quarter, so that requests that fail together are not all sent again together.
 
 - The `retries` argument of `fetch` is the total number of attempts. In the bulk geocoder it is the number of attempts after the first.
 - The bulk geocoder retries every error response, including 4xx. When a chunk fails for good it raises an error, so that results are never silently missing addresses.

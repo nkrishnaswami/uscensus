@@ -122,10 +122,12 @@ def _is_notice(r: httpx.Response) -> bool:
             and _key_page(r) is None)
 
 
-# The seconds to wait before the first retry; each later wait is three
-# times the one before (2, 6, 18, ...), so that the four attempts `fetch`
-# makes outlast a service that is busy for some 20 seconds.
-_FIRST_WAIT = 2.0
+# The seconds to wait before the first retry; each later wait is four
+# times the one before, up to the longest (5, 20, 60, 60, ...).  The three
+# attempts `fetch` makes are far apart, to outlast a service that is busy
+# for some 20 seconds without adding more requests to its load.
+_FIRST_WAIT = 5.0
+_LONGEST_WAIT = 60.0
 # How much each wait varies at random, as a fraction, so that requests
 # that fail together are not all sent again together.
 _WAIT_VARIATION = 0.25
@@ -167,7 +169,7 @@ def _wait(result: httpx.Response | httpx.RequestError, attempt: int) -> float:
     """The seconds to wait after attempt `attempt` (from 0) gave `result`:
     longer after each, and no less than the service asks for.
     """
-    wait = _FIRST_WAIT * 3**attempt * random.uniform(
+    wait = min(_FIRST_WAIT * 4**attempt, _LONGEST_WAIT) * random.uniform(
         1 - _WAIT_VARIATION, 1 + _WAIT_VARIATION)
     if isinstance(result, httpx.Response) and (
             requested := _requested_wait(result)) is not None:
@@ -656,7 +658,7 @@ async def afetch(
         url: str,
         *,
         method: str = 'GET',
-        retries: int = 4,
+        retries: int = 3,
         **kwargs) -> httpx.Response:
     """Request a URL, retrying failures.
 
@@ -664,8 +666,8 @@ async def afetch(
     other requests (e.g. POST) are never cached.
     Connection errors, server errors (5xx), rate limiting (429) and web
     pages that a Census service sends in place of data are retried,
-    waiting about 2, 6, 18, ... seconds between attempts, or longer if
-    the service asks for it with a `Retry-After` header.  Other error
+    waiting about 5, 20, 60, 60, ... seconds between attempts, or longer
+    if the service asks for it with a `Retry-After` header.  Other error
     responses, such as a request for an unknown variable, are raised at
     once, as are those that ask for a wait of more than 60 seconds.
 
@@ -712,7 +714,7 @@ def fetch(
         url: str,
         *,
         method: str = 'GET',
-        retries: int = 4,
+        retries: int = 3,
         **kwargs) -> httpx.Response:
     """Request a URL, retrying failures.
 

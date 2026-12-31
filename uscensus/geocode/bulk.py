@@ -439,7 +439,7 @@ class CensusBulkGeocoder:
         threads; each chunk's results are saved (on the calling thread)
         as it finishes.  Failed chunks, whether from an error response
         or a transport error such as a timeout, are retried up to
-        `retries` times, waiting about 2, 6, 18, ... seconds between
+        `retries` times, waiting about 5, 20, 60, 60, ... seconds between
         tries, or longer if the service asks for it (but not for more
         than 60 seconds: its error is raised instead).
 
