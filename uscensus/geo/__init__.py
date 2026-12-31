@@ -1,7 +1,8 @@
 """Census geography boundaries and codes.
 
  * `uscensus.geo.tigerweb`: boundaries of any Census geography, for
-   any vintage, from the TIGERweb REST services.
+   any vintage, from the TIGERweb REST services, and layers of other
+   ArcGIS servers, such as a city's neighborhoods.
  * `uscensus.geo.assignments`: the geographies of census blocks (places,
    county subdivisions, school districts, and every congressional and
    state legislative district plan since 2020), and exact crosswalks
@@ -15,7 +16,8 @@
  * `uscensus.geo.counties`: county code changes since 1990, and
    recoding county data to a later year's counties.
  * `uscensus.geo.crosswalk`: crosswalks between 2010 and 2020 census
-   geographies, by land or population, and moving data with them.
+   geographies, by land or population, or from a table of assignments,
+   and moving data with them.
  * `uscensus.geo.gazetteer`: the land and water area and internal point
    of every geography of a level, for a year (the Gazetteer files).
  * `uscensus.geo.harmonization`: moving Census Data API results onto another
@@ -99,6 +101,7 @@ from uscensus.geo.counties import (
 from uscensus.geo.crosswalk import (
     aget_crosswalk,
     apply_crosswalk,
+    assignment_crosswalk,
     get_crosswalk,
 )
 from uscensus.geo.gazetteer import aget_gazetteer, get_gazetteer
@@ -189,6 +192,7 @@ __all__ = [
     'aquery_features',
     'area_weights',
     'assign_zips',
+    'assignment_crosswalk',
     'awith_geometry',
     'block_crosswalk',
     'census_geography',

@@ -12,8 +12,8 @@ uscensus wraps the Census Bureau's web services (the Census Data API, TIGERweb, 
 | **Variables across vintages** | `variable_history` follows a table's variables by their labels when IDs are renumbered, and flags IDs reused for other data; `variable_renames` queries each vintage under the same names |
 | **Statistics** | The ACS handbook's methods: margins of error for sums, proportions, ratios, percent change and products (chapter 8); significance tests with an adjustment for overlapping periods, p-values, confidence intervals and multiple-comparison corrections (chapter 7); inflation adjustment with the R-CPI-U-RS or any BLS series (chapter 10); margins of error for microdata (PUMS) tabulations from replicate weights; exact margins for sums and ratios of 5-year estimates from the Variance Replicate Tables |
 | **Changing geographies** | `harmonize` moves counts and margins of error between vintages: county code changes since 1990, Connecticut's planning regions, the 2010–2020 census crosswalks, and congressional and state legislative districts across redistricting (116th–120th Congress) |
-| **Custom crosswalks** | Exact block-based crosswalks between places, county subdivisions, voting districts, school districts, American Indian areas, ZCTAs and district plans; weights by area or by block population for any other geographies, optionally scaled to population estimates |
-| **Boundaries and maps** | Any TIGERweb layer for any vintage, or the cartographic boundary files; boundaries attached to query results, including American Indian, Alaska Native and Native Hawaiian areas; national maps with Alaska, Hawaii and Puerto Rico moved into view, water removed, and choropleth plotting |
+| **Custom crosswalks** | Exact block-based crosswalks between places, county subdivisions, voting districts, school districts, American Indian areas, ZCTAs and district plans; crosswalks from a table of assignments, such as a city's list of the tracts in each neighborhood; weights by area or by block population for any other geographies, optionally scaled to population estimates |
+| **Boundaries and maps** | Any TIGERweb layer for any vintage, layers of other ArcGIS servers by URL, or the cartographic boundary files; boundaries attached to query results, including American Indian, Alaska Native and Native Hawaiian areas; national maps with Alaska, Hawaii and Puerto Rico moved into view, water removed, and choropleth plotting |
 | **Codes, names and ZIP codes** | State, county, county subdivision, place and GNIS code tables; land and water areas and internal points from the Gazetteer files; the counties of metropolitan areas in each delineation; fuzzy matching of place names to codes; ZCTA relationships and assigning ZIP codes to geographies |
 | **Jobs and commutes** | LODES jobs by workplace, by home and between them, for every block from 2002, added up to tracts, counties, places, ZCTAs, CBSAs or districts while reading, so even California's gigabyte of commutes fits in memory |
 | **Geocoding** | The Census bulk geocoder (chunked, concurrent, with results saved as it goes), plus single address and coordinate lookups |
@@ -32,6 +32,9 @@ The example notebooks show every part of the package:
   matching names, ZIP codes, county changes, crosswalks, `harmonize`, block
   assignments and district plans, and testing a change across vintages and
   geographies.
+* [Custom geography example.ipynb](https://github.com/nkrishnaswami/uscensus/blob/main/Custom%20geography%20example.ipynb): ACS data
+  for areas that cities define: New York City's Neighborhood Tabulation Areas
+  and Houston's super neighborhoods.
 * [Maps example.ipynb](https://github.com/nkrishnaswami/uscensus/blob/main/Maps%20example.ipynb): mapping Census Data API results:
   attaching boundaries, national maps with Alaska, Hawaii and Puerto Rico moved,
   removing water, and choropleth maps.

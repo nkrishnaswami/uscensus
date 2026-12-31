@@ -6,6 +6,18 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
 [MIGRATING.md](https://github.com/nkrishnaswami/uscensus/blob/main/MIGRATING.md), which describes the changes by task.
 
+## [Unreleased]
+
+### Added
+- `query_features` reads a layer of any public ArcGIS server, given its URL,
+  so boundaries that cities and states publish can be used like TIGERweb's.
+- `assignment_crosswalk` makes a crosswalk from a table that assigns each
+  tract (or other geography) to one area, such as New York City's
+  Neighborhood Tabulation Areas.
+- An example notebook that estimates ACS data for New York City's Neighborhood
+  Tabulation Areas and Houston's super neighborhoods
+  (`Custom geography example.ipynb`).
+
 ## [1.9.1] - 2026-12-30
 
 ### Added

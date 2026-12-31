@@ -325,6 +325,11 @@ def population_weights(
     its tracts) are exact, and others are close.  A source with no
     population (or no blocks) is split by area, as `area_weights` does.
 
+    The boundaries can come from `uscensus.geo.query_features`, or from a
+    GeoJSON, TopoJSON or shapefile read with `geopandas.read_file`.  If
+    the file does not record a coordinate reference system, as TopoJSON
+    does not, set it with `set_crs`.
+
     The blocks come from TIGERweb's block layer for `year`'s census, one
     county at a time (about 10 MB for the largest), for the counties the
     sources overlap.  Use the census nearest the data's year.
