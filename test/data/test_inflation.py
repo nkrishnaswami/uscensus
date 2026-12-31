@@ -24,7 +24,7 @@ from uscensus.data import (
     inflation,
     inflation_factor,
 )
-from uscensus.util import CensusConnectionError, make_client
+from uscensus.util import CensusConnectionError, make_client, webcache
 
 EMAIL = 'analyst@example.org'
 
@@ -285,7 +285,7 @@ def test_spreadsheet_user_agent_without_package_metadata(monkeypatch) -> None:
     def missing(name: str) -> str:
         raise PackageNotFoundError(name)
 
-    monkeypatch.setattr(inflation, 'version', missing)
+    monkeypatch.setattr(webcache, 'version', missing)
     assert inflation._spreadsheet_headers(EMAIL) == {
         'User-Agent': f'uscensus/unknown ({EMAIL})'}
 

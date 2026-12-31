@@ -43,12 +43,17 @@ fetch / afetch              retries, error translation
 | Other 4xx | `CensusHTTPError` at once: a request for an unknown variable will not succeed later |
 | Redirect to the missing or invalid key page | `CensusKeyError` at once |
 
-The delay before the next attempt is 3 to the power of the attempt number, counted from 0: 1, 3, 9 seconds, and so on.
+`fetch` makes three attempts by default, and waits about 5 and 20 seconds between them (`_wait`; later waits are about 60): long enough to outlast a short busy period. More attempts would add to the load of a service that is struggling. Each wait varies at random by up to a quarter, so that requests that fail together are not all sent again together.
 
 - The `retries` argument of `fetch` is the total number of attempts. In the bulk geocoder it is the number of attempts after the first.
 - The bulk geocoder retries every error response, including 4xx. When a chunk fails for good it raises an error, so that results are never silently missing addresses.
-- A `Retry-After` header is not used, and the delays have no random variation.
+- A `Retry-After` header makes the wait at least as long as the service asks, up to 60 seconds. If it asks for more, the error is raised at once and gives the wait, because a call that is silent for minutes looks as if it has stopped.
+- The bulk geocoder uses the same waits.
 - TIGERweb signals a response too large for it with status 200 and an empty body or a web page titled "Request Rejected". That is not a transport failure, so `tigerweb.py` handles it separately, by requesting smaller pages.
+
+### Identification
+
+Clients from `make_client`, and those the bulk geocoder creates, send a `User-Agent` with the name, version and web page of the package, so that the services can tell where the requests come from and report a problem. It says nothing about the user. The R-CPI-U-RS download gives an email address in place of the web page, because the BLS requires a contact.
 
 ### Timeouts and proxies
 

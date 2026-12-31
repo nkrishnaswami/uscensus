@@ -41,6 +41,12 @@ To upgrade from version 0.2.4, the last release on PyPI before 1.0.1, see
   file.  These returned no rows.
 - Clients wait up to 60 seconds for more data instead of 5, 10 to connect or send
   instead of 5, and as long as needed for a free connection.
+- The three attempts at a request that fails are about 5 and 20 seconds apart
+  instead of 1 and 3.  The waits vary at random, and are as long
+  as the service asks for with `Retry-After`; if that is more than 60 seconds,
+  the error is raised at once.  `CensusBulkGeocoder` waits in the same way.
+- Requests identify the package, its version and its web page in their
+  `User-Agent` header, instead of httpx.
 - `make_client` uses the proxies that `HTTPS_PROXY`, `HTTP_PROXY` and
   `ALL_PROXY` name, except for the hosts in `NO_PROXY`; it ignored them.
 - `SqliteCache.clear` makes the file smaller.

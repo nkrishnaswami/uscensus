@@ -8,10 +8,14 @@ a client from `make_client`, which caches responses (see
 import asyncio
 import logging
 import os
+import random
 import re
 import time
 import urllib.request
 import weakref
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from importlib.metadata import PackageNotFoundError, version
 from typing import Literal, overload
 
 import httpx
@@ -118,6 +122,62 @@ def _is_notice(r: httpx.Response) -> bool:
             and _key_page(r) is None)
 
 
+# The seconds to wait before the first retry; each later wait is four
+# times the one before, up to the longest (5, 20, 60, 60, ...).  The three
+# attempts `fetch` makes are far apart, to outlast a service that is busy
+# for some 20 seconds without adding more requests to its load.
+_FIRST_WAIT = 5.0
+_LONGEST_WAIT = 60.0
+# How much each wait varies at random, as a fraction, so that requests
+# that fail together are not all sent again together.
+_WAIT_VARIATION = 0.25
+# The longest wait, in seconds, that a service can ask for with a
+# Retry-After header.  If it asks for more, its error is raised instead.
+_MAX_REQUESTED_WAIT = 60.0
+
+
+def _requested_wait(r: httpx.Response) -> float | None:
+    """The seconds a response asks to wait before another request, in a
+    Retry-After header (a number of seconds or a date), if it has a valid
+    one.
+    """
+    value = r.headers.get('retry-after', '').strip()
+    try:
+        if value.isdigit():
+            return float(value)
+        until = parsedate_to_datetime(value)
+    except (ValueError, OverflowError):
+        return None
+    if until.tzinfo is None:
+        until = until.replace(tzinfo=UTC)
+    return max((until - datetime.now(UTC)).total_seconds(), 0.0)
+
+
+def _asks_too_long(r: httpx.Response) -> bool:
+    """Whether a response asks for a longer wait than is worth making."""
+    return (_requested_wait(r) or 0.0) > _MAX_REQUESTED_WAIT
+
+
+def _requested_wait_note(r: httpx.Response) -> str:
+    """What an error message says of the wait a response asks for."""
+    wait = _requested_wait(r)
+    return '' if not wait else (
+        f' (the service asks to wait {wait:.0f} seconds before trying again)')
+
+
+def _wait(result: httpx.Response | httpx.RequestError, attempt: int) -> float:
+    """The seconds to wait after attempt `attempt` (from 0) gave `result`:
+    longer after each, and no less than the service asks for.
+    """
+    wait = min(_FIRST_WAIT * 4**attempt, _LONGEST_WAIT) * random.uniform(
+        1 - _WAIT_VARIATION, 1 + _WAIT_VARIATION)
+    if isinstance(result, httpx.Response) and (
+            requested := _requested_wait(result)) is not None:
+        # Vary this too, but only upward.
+        wait = max(wait, requested * random.uniform(1, 1 + _WAIT_VARIATION))
+    return wait
+
+
 def _is_rejection(r: httpx.Response | None) -> bool:
     """Whether a response is the page TIGERweb sends, with status 200, in
     place of an answer that is too large for it.
@@ -163,7 +223,8 @@ def _check_response(r: httpx.Response) -> httpx.Response:
             'follow_redirects=True', url=str(url), response=r)
     if r.is_error:
         raise CensusHTTPError(
-            f'{r.status_code} {r.reason_phrase} for url {url}: '
+            f'{r.status_code} {r.reason_phrase} for url {url}'
+            f'{_requested_wait_note(r)}: '
             f'{_error_text(r)}',
             url=str(url), response=r)
     if _is_notice(r):
@@ -293,6 +354,23 @@ def _async_network(limits: httpx.Limits) -> httpx.AsyncBaseTransport:
 
 
 # ---- Making clients
+
+# Where the services can read about the package that sends requests.
+_HOMEPAGE = 'https://github.com/nkrishnaswami/uscensus'
+
+
+def _user_agent(contact: str = f'+{_HOMEPAGE}') -> str:
+    """The User-Agent header that identifies the package (not who uses
+    it, unless `contact` does) to the services.
+    """
+    # The version is unknown when the package is imported from a source
+    # tree that was never installed.
+    try:
+        release = version('uscensus')
+    except PackageNotFoundError:
+        release = 'unknown'
+    return f'uscensus/{release} ({contact})'
+
 
 # The timeouts of the clients `make_client` makes, in seconds.  Services
 # paused for up to 15 seconds in the largest answers timed (microdata
@@ -434,6 +512,10 @@ def make_client(
     `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY` name, except to the hosts
     in `NO_PROXY`.
 
+    Requests have a `User-Agent` header with the name, version and web
+    page of this package, and nothing about you.  To send another, set
+    `client.headers['User-Agent']`.
+
     Functions that take a client also accept a plain `httpx.Client` (or
     `httpx.AsyncClient`), but it does not cache responses, follow
     redirects (unless made with `follow_redirects=True`) or keep the API
@@ -477,6 +559,7 @@ def make_client(
         if policy:
             transport = _CachingTransport(transport, policy)
         return httpx.Client(follow_redirects=True, transport=transport,
+                            headers={'User-Agent': _user_agent()},
                             timeout=_timeout(timeout))
     if transport is None:
         transport = _async_network(limits)
@@ -487,6 +570,7 @@ def make_client(
     if policy:
         transport = _AsyncCachingTransport(transport, policy)
     return httpx.AsyncClient(follow_redirects=True, transport=transport,
+                             headers={'User-Agent': _user_agent()},
                              timeout=_timeout(timeout))
 
 
@@ -535,10 +619,11 @@ def _outcome(result: httpx.Response | httpx.RequestError,
              attempt: int, retries: int) -> httpx.Response | None:
     """Decide what to do with the result of attempt `attempt` (from 0)
     of `retries`: return the response to give the caller, raise its
-    error, or return None to retry after a delay of 3**attempt seconds.
+    error, or return None to retry after the delay that `_wait` gives.
 
     Requests fail transiently sometimes, so connection errors, server
-    errors and rate limiting are retried; other client errors are not.
+    errors and rate limiting are retried, unless the service asks for a
+    long wait; other client errors are not.
     """
     last = attempt == retries - 1
     if isinstance(result, httpx.RequestError):
@@ -552,7 +637,7 @@ def _outcome(result: httpx.Response | httpx.RequestError,
         _logger.warning('%s for %s; retrying: %s', type(result).__name__,
                         _redacted_url(result.request.url), result)
         return None
-    if last or not _is_retryable(result):
+    if last or not _is_retryable(result) or _asks_too_long(result):
         return _check_response(result)
     if _is_notice(result):
         _logger.warning('A web page instead of data for %s; retrying',
@@ -581,9 +666,10 @@ async def afetch(
     other requests (e.g. POST) are never cached.
     Connection errors, server errors (5xx), rate limiting (429) and web
     pages that a Census service sends in place of data are retried,
-    waiting 1, 3, 9, ... seconds between attempts; other error
+    waiting about 5, 20, 60, 60, ... seconds between attempts, or longer
+    if the service asks for it with a `Retry-After` header.  Other error
     responses, such as a request for an unknown variable, are raised at
-    once.
+    once, as are those that ask for a wait of more than 60 seconds.
 
     Args:
         client: An `httpx.AsyncClient`, usually from `make_client`,
@@ -619,7 +705,7 @@ async def afetch(
             result = e
         if (response := _outcome(result, attempt, retries)) is not None:
             return response
-        await asyncio.sleep(3**attempt)
+        await asyncio.sleep(_wait(result, attempt))
     raise AssertionError('unreachable: the last attempt returns or raises')
 
 
@@ -646,5 +732,5 @@ def fetch(
             result = e
         if (response := _outcome(result, attempt, retries)) is not None:
             return response
-        time.sleep(3**attempt)
+        time.sleep(_wait(result, attempt))
     raise AssertionError('unreachable: the last attempt returns or raises')

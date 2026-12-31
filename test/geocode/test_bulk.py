@@ -284,6 +284,7 @@ def test_geocode_creates_and_closes_client(persister, monkeypatch, sync):
     [client] = clients
     assert client.is_closed
     assert client.timeout == httpx.Timeout(12.5)
+    assert client.headers['User-Agent'].startswith('uscensus/')
     # Long enough for a full-size chunk, unlike httpx's 5s default.
     assert bulk.DEFAULT_TIMEOUT.read >= 60
 
@@ -383,6 +384,17 @@ def test_geocode_raises_after_retries(no_sleep, geocode):
     assert service.failures == 7  # the first try plus two retries
     assert exc_info.value.status_code >= 500
     assert 'after 3 attempts' in str(exc_info.value)
+
+
+def test_geocode_gives_up_when_asked_for_a_long_wait():
+    def service(request):
+        return httpx.Response(503, text='busy', headers={'retry-after': '3600'})
+
+    with (SqlAlchemyPersister('sqlite://', 'geocoded') as pers,
+          httpx.Client(transport=httpx.MockTransport(service)) as client,
+          pytest.raises(CensusHTTPError, match=(
+              r'after 1 attempt \(the service asks to wait 3600 seconds'))):
+        CensusBulkGeocoder(pers).geocode_rows(ADDRESSES, client=client)
 
 
 def test_geocode_failure_cancels_waiting_chunks(monkeypatch):

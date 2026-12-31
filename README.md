@@ -209,7 +209,7 @@ with SqliteCache(default_cache_path()) as cache:
 ```
 
 Clients wait up to 60 seconds for more data (`timeout=` changes this), try failed
-requests again, and use the proxies that `HTTPS_PROXY` and similar environment
+requests again up to twice, waiting longer each time, and use the proxies that `HTTPS_PROXY` and similar environment
 variables name.
 
 ## Geography codes and names

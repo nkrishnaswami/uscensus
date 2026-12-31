@@ -3,11 +3,14 @@ import json
 import logging
 import pickle
 import threading
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.metadata import version
 
 import httpx
 import pytest
 
+from uscensus.util import webcache
 from uscensus.util.cache import SqliteCache, _AsyncCachingTransport, _CachingTransport
 from uscensus.util.errors import (
     CensusConnectionError,
@@ -273,6 +276,7 @@ def run_fetch(monkeypatch, request):
     """
     delays = []
     monkeypatch.setattr('time.sleep', delays.append)
+    monkeypatch.setattr('random.uniform', lambda low, high: 1)
 
     async def no_sleep(seconds):
         delays.append(seconds)
@@ -301,7 +305,7 @@ def test_connection_error_retried(run_fetch, caplog):
     with caplog.at_level(logging.WARNING, logger='uscensus.util.webcache'):
         assert call().status_code == 200
     assert transport.calls == 2
-    assert delays == [1]
+    assert delays == [5]
     # A warning, with no (absent) traceback.
     (record,) = caplog.records
     assert record.levelno == logging.WARNING and record.exc_info is None
@@ -315,7 +319,7 @@ def test_connection_error_raised_after_last_attempt(run_fetch):
     with pytest.raises(CensusConnectionError) as exc_info:
         call()
     assert transport.calls == 3
-    assert delays == [1, 3]
+    assert delays == [5, 20]
     # A CensusError, not an httpx one; the httpx error is the cause.
     error = exc_info.value
     assert isinstance(error, CensusError)
@@ -336,7 +340,7 @@ def test_server_error_raised_after_last_attempt(run_fetch):
     assert exc_info.value.response.status_code == 503
     assert exc_info.value.url.startswith('https://')
     assert transport.calls == 3
-    assert delays == [1, 3]
+    assert delays == [5, 20]
 
 
 MAINTENANCE = '<html>Down for maintenance, see /x?key=SECRET</html>'
@@ -351,7 +355,7 @@ def test_web_page_in_place_of_data(run_fetch):
     assert exc_info.value.url == 'https://api.census.gov/data'
     assert exc_info.value.response.status_code == 200
     assert transport.calls == 3
-    assert delays == [1, 3]
+    assert delays == [5, 20]
     pickled = pickle.loads(pickle.dumps(CensusResponseError('m', url='u')))
     assert (str(pickled), pickled.url) == ('m', 'u')
 
@@ -390,6 +394,78 @@ def test_redirect_to_a_notice():
 def test_rate_limit_retried(run_fetch):
     call, transport, _ = run_fetch(429, 429, 200)
     assert call().status_code == 200
+    assert transport.calls == 3
+
+
+@pytest.mark.parametrize('sync', [True, False])
+def test_user_agent_names_the_package(sync):
+    client = make_client(key='SECRETKEY', sync=sync)
+    assert client.headers['User-Agent'] == (
+        f'uscensus/{version("uscensus")} '
+        '(+https://github.com/nkrishnaswami/uscensus)')
+
+
+def _busy(retry_after):
+    return httpx.Response(429, text='busy', headers={'retry-after': retry_after})
+
+
+def _date(seconds, zone='GMT'):
+    """An HTTP date `seconds` from now."""
+    when = datetime.now(UTC) + timedelta(seconds=seconds)
+    return when.strftime(f'%a, %d %b %Y %H:%M:%S {zone}')
+
+
+@pytest.mark.parametrize('retry_after, expected', [
+    ('30', 30), ('1', 5), ('0', 5), ('soon', 5), ('-5', 5), ('', 5),
+    (_date(-100), 5)])
+def test_waits_as_long_as_asked(monkeypatch, retry_after, expected):
+    monkeypatch.setattr('random.uniform', lambda low, high: 1)
+    assert webcache._wait(_busy(retry_after), 0) == expected
+
+
+@pytest.mark.parametrize('zone', ['GMT', '-0000'])
+def test_waits_until_the_date_asked(zone):
+    assert 25 < webcache._requested_wait(_busy(_date(30, zone))) <= 30
+
+
+def test_waits_grow_up_to_a_minute(monkeypatch):
+    monkeypatch.setattr('random.uniform', lambda low, high: 1)
+    error = httpx.ConnectError('down')
+    assert [webcache._wait(error, i) for i in range(5)] == [5, 20, 60, 60, 60]
+
+
+def test_waits_vary():
+    waits = [webcache._wait(httpx.ConnectError('down'), 1) for _ in range(200)]
+    assert len(set(waits)) > 100
+    assert 15 <= min(waits) < max(waits) <= 25
+    # Never sooner than the service asks.
+    waits = [webcache._wait(_busy('40'), 0) for _ in range(200)]
+    assert 40 <= min(waits) < max(waits) <= 50
+
+
+def test_fetch_follows_retry_after(monkeypatch):
+    delays = []
+    monkeypatch.setattr('time.sleep', delays.append)
+    responses = iter([_busy('60'), httpx.Response(200, text='data')])
+    client = make_client(transport=httpx.MockTransport(lambda _: next(responses)))
+    assert fetch(client, 'https://api.census.gov/data').text == 'data'
+    assert 60 <= delays[0] <= 75
+
+
+def test_fetch_gives_up_when_asked_for_a_long_wait():
+    # Without waiting: time.sleep is not replaced.
+    client = make_client(transport=httpx.MockTransport(lambda _: _busy('3600')))
+    with pytest.raises(CensusHTTPError, match=(
+            r'data \(the service asks to wait 3600 seconds before trying '
+            r'again\): busy')):
+        fetch(client, 'https://api.census.gov/data')
+
+
+def test_fetch_makes_three_attempts(monkeypatch):
+    monkeypatch.setattr('time.sleep', lambda s: None)
+    transport = StatusTransport(503)
+    with pytest.raises(CensusHTTPError):
+        fetch(make_client(transport=transport), 'https://api.census.gov/data')
     assert transport.calls == 3
 
 
