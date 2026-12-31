@@ -479,3 +479,153 @@ def test_geoid_ignores_columns_without_us():
     data = pd.DataFrame({'GEO_ID': ['36', '44'], 'state': ['36', '44']})
     data.attrs['geography'] = ['state']
     assert geoid(data).tolist() == ['36', '44']
+
+
+# ---------------------------------------------------------------------------
+# Layers of other ArcGIS servers
+# ---------------------------------------------------------------------------
+
+CITY = 'https://gis.city.invalid/arcgis/rest/services/Areas/FeatureServer/0'
+
+
+class FakeCityServer:
+    """A layer of three areas, served two at a time."""
+
+    def __init__(self, count=3, cap=None, **meta):
+        # Features there are; the most in any page after the first.
+        self.count = count
+        self.cap = cap
+        self.meta = {'maxRecordCount': 2, 'objectIdField': 'FID',
+                     'supportedQueryFormats': 'JSON, geoJSON, PBF',
+                     'advancedQueryCapabilities': {'supportsPagination': True},
+                     'fields': [{'name': 'CODE', 'type': 'esriFieldTypeString'}],
+                     **meta}
+        self.empty = False
+
+    def __call__(self, request):
+        assert request.url.host == 'gis.city.invalid'
+        params = request.url.params
+        if not request.url.path.endswith('/query'):
+            return httpx.Response(200, json=self.meta)
+        if self.empty:
+            return httpx.Response(200, content=b'')
+        if 'BAD' in params['where']:
+            return httpx.Response(200, json={'error': {
+                'code': 400, 'message': 'Invalid query'}})
+        assert params['orderByFields'] == 'FID'
+        if params.get('returnCountOnly') == 'true':
+            return httpx.Response(200, json={'count': self.count})
+        start = int(params['resultOffset'])
+        size = int(params['resultRecordCount'])
+        if start and self.cap is not None:
+            size = min(size, self.cap)
+        end = start + size
+        return httpx.Response(200, json={
+            'type': 'FeatureCollection',
+            'properties': {'exceededTransferLimit': end < self.count},
+            'features': [{**_tract(i), 'properties': {'CODE': f'A{i}'}}
+                         for i in range(self.count)][start:end]})
+
+
+def _city_client(server):
+    return make_client(transport=SyncTransport(server), sync=True)
+
+
+@pytest.mark.parametrize('url', [CITY, CITY + '/', ' ' + CITY,
+                                 CITY.replace('https', 'HTTPS')])
+def test_query_features_by_url(url):
+    areas = query_features(_city_client(FakeCityServer()), url)
+    assert areas.CODE.tolist() == ['A0', 'A1', 'A2']
+    assert areas.crs == 'EPSG:4326'
+
+
+@pytest.mark.asyncio
+async def test_aquery_features_by_url():
+    client = make_client(transport=AsyncTransport(FakeCityServer()), sync=False)
+    areas = await tigerweb.aquery_features(client, CITY, fields=['CODE'])
+    assert areas.CODE.tolist() == ['A0', 'A1', 'A2']
+
+
+@pytest.mark.parametrize('url', [
+    CITY + '/query?where=1=1&f=pgeojson', CITY.removesuffix('/0'),
+    'https://city.invalid/areas.zip'])
+def test_not_a_layer_url(url):
+    with pytest.raises(ValueError, match='Not the URL of a layer'):
+        query_features(_city_client(FakeCityServer()), url)
+
+
+def test_url_refuses_tigerweb_arguments():
+    client = _city_client(FakeCityServer())
+    with pytest.raises(ValueError, match='^vintage, state: not allowed with the URL'):
+        query_features(client, CITY, vintage=2020, state='36')
+    with pytest.raises(ValueError, match='^generalized, resolution, county: '):
+        query_features(client, CITY, generalized=True, resolution='5M',
+                       county='061')
+
+
+@pytest.mark.parametrize(('meta', 'match'), [
+    ({'supportedQueryFormats': 'JSON, AMF'}, 'only JSON, AMF'),
+    ({'advancedQueryCapabilities': {'supportsPagination': False}},
+     'reading features in pages')])
+def test_unusable_layers(meta, match):
+    with pytest.raises(TigerWebError, match=match):
+        query_features(_city_client(FakeCityServer(**meta)), CITY)
+
+
+def test_layer_without_capabilities():
+    # Servers that do not say what they support are tried.
+    server = FakeCityServer(supportedQueryFormats=None,
+                            advancedQueryCapabilities=None)
+    assert len(query_features(_city_client(server), CITY)) == 3
+
+
+def test_object_id_field_by_type():
+    # As map services give it.
+    server = FakeCityServer(objectIdField=None, fields=[
+        {'name': 'CODE', 'type': 'esriFieldTypeString'},
+        {'name': 'FID', 'type': 'esriFieldTypeOID'}])
+    assert len(query_features(_city_client(server), CITY)) == 3
+
+
+def test_short_pages_are_completed():
+    areas = query_features(_city_client(
+        FakeCityServer(count=10, cap=3, maxRecordCount=4)), CITY)
+    assert areas.CODE.tolist() == [f'A{i}' for i in range(10)]
+
+
+def test_missing_features_are_an_error():
+    with pytest.raises(TigerWebError, match='^gis.city.invalid returned only '
+                       '4 of the 10 features'):
+        query_features(_city_client(
+            FakeCityServer(count=10, cap=0, maxRecordCount=4)), CITY)
+
+
+@pytest.mark.parametrize(('details', 'message'), [
+    (None, 'Unable$'), ('Bad field', r'Unable \(Bad field\)$'),
+    (['Bad', '', 'field'], r'Unable \(Bad; field\)$')])
+def test_error_details(details, message):
+    response = httpx.Response(200, request=httpx.Request('GET', CITY), json={
+        'error': {'code': 400, 'message': 'Unable', 'details': details}})
+    with pytest.raises(TigerWebError, match=message):
+        tigerweb._parse(response)
+
+
+def test_errors_name_the_server():
+    server = FakeCityServer()
+    with pytest.raises(TigerWebError, match='^gis.city.invalid error 400: '):
+        query_features(_city_client(server), CITY, where='BAD')
+    server.empty = True
+    with pytest.raises(TigerWebError, match='^gis.city.invalid returned no'):
+        query_features(_city_client(server), CITY)
+
+
+@pytest.mark.network
+def test_live_city_layer():
+    """New York City's tracts, each with its neighborhood."""
+    tracts = query_features(
+        make_client(), 'https://services5.arcgis.com/GfwWNkhOj9bNBqoJ/arcgis/'
+        'rest/services/NYC_Census_Tracts_for_2020_US_Census_Water_Included/'
+        'FeatureServer/0', fields=('GEOID', 'NTA2020'), geometry=False)
+    assert len(tracts) == 2327  # more than one page
+    assert tracts.GEOID.is_unique
+    assert tracts.NTA2020.nunique() == 262
